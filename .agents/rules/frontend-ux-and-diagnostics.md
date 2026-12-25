@@ -1,0 +1,32 @@
+---
+
+trigger: glob
+globs:
+
+- "**/apps/web/**"
+- "**/components/**"
+- "**/features/**"
+
+description: Next.js, TanStack Query/Virtual, RHF+Zod, Zustand+Immer, nuqs, Radix UI, Tailwind v4, Motion, Sonner, Embla, and Vidstack frontend standards.
+
+---
+
+# Frontend, Diagnostics & UI Standards
+
+## Data Fetching, URL State & Client State
+
+- Fetch Hono API endpoints using `ofetch` wrapped inside `@tanstack/react-query` hooks (enable `@tanstack/react-query-devtools` in development only).
+- Sync all filter controls (vertical category, horizontal tag, gender, 36 States/UTs or 21 RRB Zones, 15 paper languages, shift filter, raw vs. normalized view) with URL query parameters via `nuqs` so scorecards and analytics views are cleanly shareable and bookmarkable.
+- Build submission forms, custom marking schemes, and dynamic exam-specific fields (`CCAA Qualified`, `NAC Percentage`) with `react-hook-form` + `@hookform/resolvers/zod` driven directly by the exam cycle's JSON config—never hardcode exam slugs.
+- Use `zustand` + `immer` for ephemeral diagnostic state:
+  - **What-If Sliders (`@radix-ui/react-slider`):** `Guesses Skipped` (wrong -> unattempted) and `Silly Mistakes Flipped` (wrong -> right) live-recalculate raw score, accuracy %, shift rank, and category rank without mutating saved scorecards.
+  - **Multi-Attempt Progress Tracker:** Store and link multiple saved roll numbers under one local profile across cycles/tiers (e.g., SSC CHSL Tier 1 -> SSC CGL Tier 1) to compare accuracy %, unattempted rate, and shift percentile side by side.
+  - **Post-Preference & Zone Cutoff Simulator:** Manage ranked user choices with `immer` transitions and render `Safe`, `Borderline`, or `Reach` badges against projected normalized mark bands.
+
+## Rendering, Primitives, Media & Performance
+
+- **Virtualization:** Always render long tables/lists (Top Rankers Board, Mark-by-Mark breakdowns, Question-by-Question Score Diffs, Admin Quarantine & Review Queues) using `@tanstack/react-virtual`.
+- **UI Primitives & Styling:** Compose modals, menus, popovers, selects, sliders, tabs, and tooltips strictly from `@radix-ui/react-*` primitives styled with **Tailwind CSS v4** (`@tailwindcss/postcss`, CSS-first `@theme`) plus a shared `cn()` helper (`clsx` + `tailwind-merge`). Support dark/light mode via `next-themes`.
+- **Icons, Motion, Feedback & Carousels:** Use `lucide-react` (or `reicon-react` where designated), subtle UI transitions from `motion/react` (never `framer-motion`), toast notifications from `sonner` (copy scorecard link, download confirmation, URL fallback prompts), and swipeable mobile shift/comparison cards via `embla-carousel-react`.
+- **Instructional & Analysis Video:** Embed response-sheet download walkthroughs or cutoff explainer videos (HLS streams) using `@vidstack/react` + `vidstack` + `hls.js`.
+- **Dates & Sharing:** Format exam dates, shift times, and next scheduled rank-refresh countdowns with `date-fns`. Surface category-wise cutoff notes and `@Rankmitra` Telegram updates cleanly alongside Copy Link / Download / Share actions.
