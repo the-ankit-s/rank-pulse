@@ -1,6 +1,7 @@
 import type {
   ExtraFieldDef,
   MarkingScheme,
+  ObjectionThresholds,
   PaperLanguage,
   TieBreakerRule,
 } from "@repo/shared";
@@ -50,6 +51,10 @@ export const examCycles = pgTable(
     // Active pointers swapped atomically inside db.transaction() to avoid circular FK DDL deadlocks.
     activeParserProfileId: uuid("active_parser_profile_id"),
     activeNormalizationFormulaId: uuid("active_normalization_formula_id"),
+    activeAnswerKeyReleaseId: uuid("active_answer_key_release_id"),
+    objectionThresholds: jsonb(
+      "objection_thresholds",
+    ).$type<ObjectionThresholds>(),
     status: examCycleStatusEnum("status").notNull().default("DRAFT"),
     examStartAt: timestamp("exam_start_at", { withTimezone: true }),
     examEndAt: timestamp("exam_end_at", { withTimezone: true }),

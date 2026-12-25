@@ -70,3 +70,15 @@ export const authRateLimiter = createScopedRateLimiter({
   windowMs: 60_000,
   limit: 30,
 });
+
+export const rescoreRateLimiter = createScopedRateLimiter({
+  scope: "admin-rescore",
+  windowMs: 60_000,
+  limit: 5,
+});
+
+export const broadcastRateLimiter = createScopedRateLimiter({
+  scope: "admin-broadcast",
+  windowMs: 60_000,
+  limit: 10,
+});

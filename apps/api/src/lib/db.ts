@@ -1,4 +1,16 @@
-import { and, createDb, type Database, desc, eq } from "@repo/db";
+import {
+  and,
+  createDb,
+  type Database,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lte,
+  or,
+  sql,
+} from "@repo/db";
 import * as schema from "@repo/db/schema";
 import { env } from "../env";
 
@@ -6,7 +18,7 @@ type DbHandle = ReturnType<typeof createDb>;
 
 let dbHandle: DbHandle | null = null;
 
-export { and, createDb, desc, eq, schema };
+export { and, createDb, desc, eq, gte, ilike, inArray, lte, or, schema, sql };
 
 export function getDb(): Database | null {
   if (!env.DATABASE_URL) return null;
@@ -14,6 +26,14 @@ export function getDb(): Database | null {
     dbHandle = createDb(env.DATABASE_URL);
   }
   return dbHandle.db;
+}
+
+export function getDbClient(): DbHandle["client"] | null {
+  if (!env.DATABASE_URL) return null;
+  if (!dbHandle) {
+    dbHandle = createDb(env.DATABASE_URL);
+  }
+  return dbHandle.client;
 }
 
 export async function disconnectDb(): Promise<void> {

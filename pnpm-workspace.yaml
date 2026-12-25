@@ -6,6 +6,7 @@ allowBuilds:
   esbuild: true
 
 catalog:
+  better-auth: "^1.7.32"
   date-fns: "^4.4.0"
   drizzle-kit: "^0.31.11"
   drizzle-orm: "^0.45.4"

@@ -15,6 +15,13 @@
       "when": 1798185488828,
       "tag": "0001_clear_loa",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798186888329,
+      "tag": "0002_even_nightcrawler",
+      "breakpoints": true
     }
   ]
 }

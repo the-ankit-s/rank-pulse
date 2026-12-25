@@ -1,13 +1,18 @@
 import {
   goldenTestCaseSchema,
   normalizationFormulaConfigSchema,
+  normalizationPublishRequestSchema,
   normalizationVariablesSchema,
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import { and, desc, eq, getDb, schema } from "../lib/db";
-import { requireRole } from "../middleware/rbac";
+import {
+  type AuthVariables,
+  getAuthUser,
+  requireRole,
+} from "../middleware/rbac";
 import {
   AstValidationError,
   parseNormalizationAst,
@@ -38,19 +43,47 @@ const dryRunBodySchema = z.object({
     .max(10_000),
 });
 
-const publishBodySchema = z.object({
-  examCycleId: z.uuid(),
-  config: normalizationFormulaConfigSchema,
-  goldenTestsPassed: z.boolean(),
-  shadowDryRunPassed: z.boolean(),
-});
-
 const rollbackBodySchema = z.object({
   examCycleId: z.uuid(),
   targetVersion: z.number().int().positive(),
 });
 
-export const adminNormalizationRouter = new Hono()
+export const adminNormalizationRouter = new Hono<{
+  Variables: AuthVariables;
+}>()
+  .get(
+    "/versions/:examCycleId",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    async (c) => {
+      const examCycleId = c.req.param("examCycleId");
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const versions = await db
+        .select({
+          id: schema.normalizationFormulas.id,
+          examCycleId: schema.normalizationFormulas.examCycleId,
+          version: schema.normalizationFormulas.version,
+          presetName: schema.normalizationFormulas.presetName,
+          expression: schema.normalizationFormulas.expression,
+          scoreFloor: schema.normalizationFormulas.scoreFloor,
+          scoreCeiling: schema.normalizationFormulas.scoreCeiling,
+          minSampleCount: schema.normalizationFormulas.minSampleCount,
+          goldenTestsPassed: schema.normalizationFormulas.goldenTestsPassed,
+          shadowDryRunPassed: schema.normalizationFormulas.shadowDryRunPassed,
+          notes: schema.normalizationFormulas.notes,
+          createdBy: schema.normalizationFormulas.createdBy,
+          createdAt: schema.normalizationFormulas.createdAt,
+        })
+        .from(schema.normalizationFormulas)
+        .where(eq(schema.normalizationFormulas.examCycleId, examCycleId))
+        .orderBy(desc(schema.normalizationFormulas.version));
+
+      return c.json({ examCycleId, versions });
+    },
+  )
   .post(
     "/validate",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
@@ -86,20 +119,10 @@ export const adminNormalizationRouter = new Hono()
   )
   .post(
     "/publish",
-    defineHandler({ json: publishBodySchema })(
-      requireRole("SUPER_ADMIN"),
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: normalizationPublishRequestSchema })(
       async (c, { json }) => {
-        // Hard publish gate: both golden-dataset (0.00001 precision) and shadow dry-run must pass.
-        if (!json.goldenTestsPassed || !json.shadowDryRunPassed) {
-          return c.json(
-            {
-              error:
-                "Publish blocked: goldenTestsPassed and shadowDryRunPassed must both be true",
-            },
-            400,
-          );
-        }
-
+        // Hard publish gate: verify AST safety and run golden-dataset verification server-side.
         try {
           parseNormalizationAst(json.config.expression);
         } catch (err) {
@@ -109,12 +132,35 @@ export const adminNormalizationRouter = new Hono()
           throw err;
         }
 
+        const goldenResult = runGoldenDataset(json.config, json.goldenCases);
+        if (!goldenResult.passed) {
+          return c.json(
+            {
+              error:
+                "Publish blocked: server-side golden dataset verification failed (tolerance 0.00001)",
+              code: "GOLDEN_TEST_FAILED",
+              goldenResult,
+            },
+            422,
+          );
+        }
+
+        if (!json.shadowDryRunPassed) {
+          return c.json(
+            {
+              error: "Publish blocked: shadowDryRunPassed must be true",
+              code: "SHADOW_DRY_RUN_REQUIRED",
+            },
+            400,
+          );
+        }
+
         const db = getDb();
         if (!db) {
           return c.json({ error: "Database is not configured" }, 503);
         }
 
-        const actor = c.get("authUser");
+        const actor = getAuthUser(c);
         const requestId = c.res.headers.get("x-request-id") ?? null;
 
         const published = await db.transaction(async (tx) => {
@@ -146,7 +192,7 @@ export const adminNormalizationRouter = new Hono()
               scoreCeiling: json.config.scoreCeiling,
               minSampleCount: json.config.minSampleCount,
               shadowDryRunPassed: json.shadowDryRunPassed,
-              goldenTestsPassed: json.goldenTestsPassed,
+              goldenTestsPassed: goldenResult.passed,
               notes: json.config.notes ?? null,
               createdBy: actor.id,
             })
@@ -174,6 +220,9 @@ export const adminNormalizationRouter = new Hono()
             afterJson: {
               activeNormalizationFormulaId: inserted.id,
               version: inserted.version,
+              goldenTotalCases: goldenResult.totalCases,
+              goldenFailedCases: goldenResult.failedCases,
+              tolerance: goldenResult.tolerance,
             },
             requestId,
           });
@@ -186,79 +235,77 @@ export const adminNormalizationRouter = new Hono()
         }
 
         await invalidateFormulaCache(json.examCycleId);
-        return c.json({ formula: published }, 201);
+        return c.json({ formula: published, goldenResult }, 201);
       },
     ),
   )
   .post(
     "/rollback",
-    defineHandler({ json: rollbackBodySchema })(
-      requireRole("SUPER_ADMIN"),
-      async (c, { json }) => {
-        const db = getDb();
-        if (!db) {
-          return c.json({ error: "Database is not configured" }, 503);
-        }
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: rollbackBodySchema })(async (c, { json }) => {
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
 
-        const actor = c.get("authUser");
-        const requestId = c.res.headers.get("x-request-id") ?? null;
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
 
-        const target = await db.transaction(async (tx) => {
-          const [cycle] = await tx
-            .select()
-            .from(schema.examCycles)
-            .where(eq(schema.examCycles.id, json.examCycleId))
-            .limit(1);
-          if (!cycle) return null;
+      const target = await db.transaction(async (tx) => {
+        const [cycle] = await tx
+          .select()
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.id, json.examCycleId))
+          .limit(1);
+        if (!cycle) return null;
 
-          const [formula] = await tx
-            .select()
-            .from(schema.normalizationFormulas)
-            .where(
-              and(
-                eq(schema.normalizationFormulas.examCycleId, json.examCycleId),
-                eq(schema.normalizationFormulas.version, json.targetVersion),
-              ),
-            )
-            .limit(1);
-          if (!formula) return null;
+        const [formula] = await tx
+          .select()
+          .from(schema.normalizationFormulas)
+          .where(
+            and(
+              eq(schema.normalizationFormulas.examCycleId, json.examCycleId),
+              eq(schema.normalizationFormulas.version, json.targetVersion),
+            ),
+          )
+          .limit(1);
+        if (!formula) return null;
 
-          await tx
-            .update(schema.examCycles)
-            .set({
-              activeNormalizationFormulaId: formula.id,
-              updatedAt: new Date(),
-            })
-            .where(eq(schema.examCycles.id, json.examCycleId));
+        await tx
+          .update(schema.examCycles)
+          .set({
+            activeNormalizationFormulaId: formula.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.examCycles.id, json.examCycleId));
 
-          await tx.insert(schema.auditLogs).values({
-            actorUserId: actor.id,
-            actorRole: "SUPER_ADMIN",
-            action: "NORMALIZATION_FORMULA_ROLLBACK",
-            targetType: "exam_cycle",
-            targetId: json.examCycleId,
-            beforeJson: {
-              activeNormalizationFormulaId: cycle.activeNormalizationFormulaId,
-            },
-            afterJson: {
-              activeNormalizationFormulaId: formula.id,
-              version: formula.version,
-            },
-            requestId,
-          });
-
-          return formula;
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "NORMALIZATION_FORMULA_ROLLBACK",
+          targetType: "exam_cycle",
+          targetId: json.examCycleId,
+          beforeJson: {
+            activeNormalizationFormulaId: cycle.activeNormalizationFormulaId,
+          },
+          afterJson: {
+            activeNormalizationFormulaId: formula.id,
+            version: formula.version,
+          },
+          requestId,
         });
 
-        if (!target) {
-          return c.json(
-            { error: "Exam cycle or target formula version not found" },
-            404,
-          );
-        }
+        return formula;
+      });
 
-        await invalidateFormulaCache(json.examCycleId);
-        return c.json({ formula: target });
-      },
-    ),
+      if (!target) {
+        return c.json(
+          { error: "Exam cycle or target formula version not found" },
+          404,
+        );
+      }
+
+      await invalidateFormulaCache(json.examCycleId);
+      return c.json({ formula: target });
+    }),
   );

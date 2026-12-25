@@ -1,4 +1,5 @@
 import { type AdminRole, adminRoleSchema } from "@repo/shared";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { auth } from "../lib/auth";
 
@@ -18,6 +19,20 @@ export interface AuthSession {
 export interface AuthVariables {
   authUser: AuthUser;
   authSession: AuthSession;
+}
+
+/**
+ * Reads the authenticated user set by `requireSession` / `requireRole`.
+ * Keeps RBAC middleware running before Hono v5 `defineHandler` schema validation.
+ */
+export function getAuthUser(c: Context): AuthUser {
+  const user = (c as unknown as Context<{ Variables: AuthVariables }>).get(
+    "authUser",
+  );
+  if (!user) {
+    throw new Error("getAuthUser called without requireRole/requireSession");
+  }
+  return user;
 }
 
 export const requireSession = createMiddleware<{ Variables: AuthVariables }>(

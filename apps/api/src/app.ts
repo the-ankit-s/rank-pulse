@@ -14,8 +14,12 @@ import { cacheDriverName } from "./lib/storage";
 import { logger } from "./logger";
 import { apiRateLimiter, authRateLimiter } from "./middleware/rate-limit";
 import { requireRole } from "./middleware/rbac";
+import { adminExamCyclesRouter } from "./routes/admin-exam-cycles";
+import { adminFinalKeyRouter } from "./routes/admin-final-key";
 import { adminNormalizationRouter } from "./routes/admin-normalization";
 import { adminObjectionsRouter } from "./routes/admin-objections";
+import { adminOperationsRouter } from "./routes/admin-operations";
+import { adminParserRouter } from "./routes/admin-parser";
 import { analyticsRouter } from "./routes/analytics";
 import { submissionsRouter } from "./routes/submissions";
 
@@ -130,8 +134,12 @@ const app = new Hono()
   )
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
+  .route("/api/admin/exam-cycles", adminExamCyclesRouter)
+  .route("/api/admin/parser", adminParserRouter)
   .route("/api/admin/normalization", adminNormalizationRouter)
+  .route("/api/admin/final-key", adminFinalKeyRouter)
   .route("/api/admin/objections", adminObjectionsRouter)
+  .route("/api/admin", adminOperationsRouter)
   .get(
     "/api/hello",
     defineHandler({

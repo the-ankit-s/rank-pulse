@@ -4,15 +4,13 @@ import {
   type ParserProfileConfig,
   parserProfileConfigSchema,
 } from "@repo/shared";
-import { env } from "../env";
 import { eq, getDb, schema } from "../lib/db";
 import {
-  createRedisClient,
-  getRedisClient,
-  REDIS_INVALIDATION_CHANNELS,
-} from "../lib/redis";
-import { cacheKeys, storage } from "../lib/storage";
-import { logger } from "../logger";
+  CACHE_INVALIDATION_CHANNELS,
+  cacheKeys,
+  publishCacheInvalidation,
+  storage,
+} from "../lib/storage";
 
 export interface ActiveExamCycleContext {
   examCycleId: string;
@@ -97,38 +95,8 @@ export async function getActiveExamCycleContext(
 export async function invalidateParserProfileCache(
   examCycleId: string,
 ): Promise<void> {
-  await storage.removeItem(cacheKeys.parserProfile(examCycleId));
-  const redis = getRedisClient();
-  if (redis) {
-    await redis
-      .publish(REDIS_INVALIDATION_CHANNELS.parserProfile, examCycleId)
-      .catch((err) => {
-        logger.error(
-          { err, examCycleId },
-          "Failed to publish parser profile invalidation",
-        );
-      });
-  }
-}
-
-export async function startParserProfileInvalidationListener(): Promise<
-  (() => Promise<void>) | null
-> {
-  if (!env.REDIS_URL) return null;
-  const subscriber = createRedisClient(env.REDIS_URL);
-  await subscriber.subscribe(REDIS_INVALIDATION_CHANNELS.parserProfile);
-
-  subscriber.on("message", (channel, examCycleId) => {
-    if (channel === REDIS_INVALIDATION_CHANNELS.parserProfile) {
-      void storage.removeItem(cacheKeys.parserProfile(examCycleId));
-      logger.info({ examCycleId }, "Invalidated parser profile cache");
-    }
-  });
-
-  return async () => {
-    await subscriber.unsubscribe(REDIS_INVALIDATION_CHANNELS.parserProfile);
-    await subscriber.quit().catch(() => {
-      subscriber.disconnect();
-    });
-  };
+  await publishCacheInvalidation(
+    CACHE_INVALIDATION_CHANNELS.parserProfile,
+    examCycleId,
+  );
 }

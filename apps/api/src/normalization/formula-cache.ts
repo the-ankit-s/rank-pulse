@@ -2,15 +2,13 @@ import {
   type NormalizationFormulaConfig,
   normalizationFormulaConfigSchema,
 } from "@repo/shared";
-import { env } from "../env";
 import { eq, getDb, schema } from "../lib/db";
 import {
-  createRedisClient,
-  getRedisClient,
-  REDIS_INVALIDATION_CHANNELS,
-} from "../lib/redis";
-import { cacheKeys, storage } from "../lib/storage";
-import { logger } from "../logger";
+  CACHE_INVALIDATION_CHANNELS,
+  cacheKeys,
+  publishCacheInvalidation,
+  storage,
+} from "../lib/storage";
 
 export interface ActiveFormulaContext {
   examCycleId: string;
@@ -74,40 +72,8 @@ export async function getActiveFormulaContext(
 export async function invalidateFormulaCache(
   examCycleId: string,
 ): Promise<void> {
-  await storage.removeItem(cacheKeys.normalizationFormula(examCycleId));
-  const redis = getRedisClient();
-  if (redis) {
-    await redis
-      .publish(REDIS_INVALIDATION_CHANNELS.normalizationFormula, examCycleId)
-      .catch((err) => {
-        logger.error(
-          { err, examCycleId },
-          "Failed to publish normalization formula invalidation",
-        );
-      });
-  }
-}
-
-export async function startFormulaInvalidationListener(): Promise<
-  (() => Promise<void>) | null
-> {
-  if (!env.REDIS_URL) return null;
-  const subscriber = createRedisClient(env.REDIS_URL);
-  await subscriber.subscribe(REDIS_INVALIDATION_CHANNELS.normalizationFormula);
-
-  subscriber.on("message", (channel, examCycleId) => {
-    if (channel === REDIS_INVALIDATION_CHANNELS.normalizationFormula) {
-      void storage.removeItem(cacheKeys.normalizationFormula(examCycleId));
-      logger.info({ examCycleId }, "Invalidated normalization formula cache");
-    }
-  });
-
-  return async () => {
-    await subscriber.unsubscribe(
-      REDIS_INVALIDATION_CHANNELS.normalizationFormula,
-    );
-    await subscriber.quit().catch(() => {
-      subscriber.disconnect();
-    });
-  };
+  await publishCacheInvalidation(
+    CACHE_INVALIDATION_CHANNELS.normalizationFormula,
+    examCycleId,
+  );
 }

@@ -31,7 +31,9 @@ describe("API", () => {
       authConfigured: boolean;
     };
     expect(data.status).toBe("ok");
-    expect(["memory", "redis"]).toContain(data.cacheDriver);
+    expect(["memory-lru", "memory-lru+pg-notify", "redis"]).toContain(
+      data.cacheDriver,
+    );
     expect(typeof data.databaseConfigured).toBe("boolean");
   });
 

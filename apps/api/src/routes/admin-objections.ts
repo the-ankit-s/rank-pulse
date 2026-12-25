@@ -1,9 +1,19 @@
+import { objectionThresholdsSchema } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import { and, eq, getDb, schema } from "../lib/db";
-import { cacheKeys, storage } from "../lib/storage";
-import { requireRole } from "../middleware/rbac";
+import {
+  CACHE_INVALIDATION_CHANNELS,
+  cacheKeys,
+  publishCacheInvalidation,
+  storage,
+} from "../lib/storage";
+import {
+  type AuthVariables,
+  getAuthUser,
+  requireRole,
+} from "../middleware/rbac";
 
 const updateReviewSchema = z.object({
   shiftKey: z.string().min(1),
@@ -11,7 +21,7 @@ const updateReviewSchema = z.object({
   pinnedNote: z.string().max(1000).nullable().optional(),
 });
 
-export const adminObjectionsRouter = new Hono()
+export const adminObjectionsRouter = new Hono<{ Variables: AuthVariables }>()
   .get(
     "/:examCycleId",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
@@ -31,86 +41,152 @@ export const adminObjectionsRouter = new Hono()
     },
   )
   .patch(
-    "/:examCycleId/:questionId",
-    defineHandler({ json: updateReviewSchema })(
-      requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
-      async (c, { json }) => {
-        const examCycleId = c.req.param("examCycleId");
-        const questionId = c.req.param("questionId");
-        if (!examCycleId || !questionId) {
-          return c.json(
-            { error: "examCycleId and questionId are required" },
-            400,
-          );
-        }
-        const db = getDb();
-        if (!db) {
-          return c.json({ error: "Database is not configured" }, 503);
-        }
+    "/:examCycleId/thresholds",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    defineHandler({ json: objectionThresholdsSchema })(async (c, { json }) => {
+      const examCycleId = c.req.param("examCycleId");
+      if (!examCycleId) {
+        return c.json({ error: "examCycleId is required" }, 400);
+      }
 
-        const actor = c.get("authUser");
-        const requestId = c.res.headers.get("x-request-id") ?? null;
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
 
-        const saved = await db.transaction(async (tx) => {
-          const [existing] = await tx
-            .select()
-            .from(schema.objectionReviews)
-            .where(
-              and(
-                eq(schema.objectionReviews.examCycleId, examCycleId),
-                eq(schema.objectionReviews.shiftKey, json.shiftKey),
-                eq(schema.objectionReviews.questionId, questionId),
-              ),
-            )
-            .limit(1);
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
 
-          let row: typeof schema.objectionReviews.$inferSelect | undefined;
-          if (existing) {
-            const [updated] = await tx
-              .update(schema.objectionReviews)
-              .set({
-                decision: json.decision,
-                pinnedNote: json.pinnedNote ?? existing.pinnedNote,
-                moderatorId: actor.id,
-                updatedAt: new Date(),
-              })
-              .where(eq(schema.objectionReviews.id, existing.id))
-              .returning();
-            row = updated;
-          } else {
-            const [inserted] = await tx
-              .insert(schema.objectionReviews)
-              .values({
-                examCycleId,
-                shiftKey: json.shiftKey,
-                questionId,
-                decision: json.decision,
-                pinnedNote: json.pinnedNote ?? null,
-                moderatorId: actor.id,
-              })
-              .returning();
-            row = inserted;
-          }
+      const updated = await db.transaction(async (tx) => {
+        const [cycle] = await tx
+          .select()
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.id, examCycleId))
+          .limit(1);
+        if (!cycle) return null;
 
-          await tx.insert(schema.auditLogs).values({
-            actorUserId: actor.id,
-            actorRole:
-              actor.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "KEY_MODERATOR",
-            action: "OBJECTION_REVIEW_UPDATE",
-            targetType: "objection_review",
-            targetId: `${examCycleId}:${json.shiftKey}:${questionId}`,
-            beforeJson: existing ?? null,
-            afterJson: row ?? null,
-            requestId,
-          });
+        const [row] = await tx
+          .update(schema.examCycles)
+          .set({
+            objectionThresholds: json,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.examCycles.id, examCycleId))
+          .returning();
 
-          return row;
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole:
+            actor.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "KEY_MODERATOR",
+          action: "OBJECTION_THRESHOLDS_UPDATE",
+          targetType: "exam_cycle",
+          targetId: examCycleId,
+          beforeJson: { objectionThresholds: cycle.objectionThresholds },
+          afterJson: { objectionThresholds: json },
+          requestId,
         });
 
-        await storage.removeItem(
-          cacheKeys.objections(examCycleId, json.shiftKey),
+        return row;
+      });
+
+      if (!updated) {
+        return c.json({ error: "Exam cycle not found" }, 404);
+      }
+
+      await publishCacheInvalidation(
+        CACHE_INVALIDATION_CHANNELS.analytics,
+        examCycleId,
+      );
+
+      return c.json({
+        examCycleId,
+        objectionThresholds: updated.objectionThresholds,
+      });
+    }),
+  )
+  .patch(
+    "/:examCycleId/:questionId",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    defineHandler({ json: updateReviewSchema })(async (c, { json }) => {
+      const examCycleId = c.req.param("examCycleId");
+      const questionId = c.req.param("questionId");
+      if (!examCycleId || !questionId) {
+        return c.json(
+          { error: "examCycleId and questionId are required" },
+          400,
         );
-        return c.json({ review: saved });
-      },
-    ),
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const saved = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(schema.objectionReviews)
+          .where(
+            and(
+              eq(schema.objectionReviews.examCycleId, examCycleId),
+              eq(schema.objectionReviews.shiftKey, json.shiftKey),
+              eq(schema.objectionReviews.questionId, questionId),
+            ),
+          )
+          .limit(1);
+
+        let row: typeof schema.objectionReviews.$inferSelect | undefined;
+        if (existing) {
+          const [updated] = await tx
+            .update(schema.objectionReviews)
+            .set({
+              decision: json.decision,
+              pinnedNote: json.pinnedNote ?? existing.pinnedNote,
+              moderatorId: actor.id,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.objectionReviews.id, existing.id))
+            .returning();
+          row = updated;
+        } else {
+          const [inserted] = await tx
+            .insert(schema.objectionReviews)
+            .values({
+              examCycleId,
+              shiftKey: json.shiftKey,
+              questionId,
+              decision: json.decision,
+              pinnedNote: json.pinnedNote ?? null,
+              moderatorId: actor.id,
+            })
+            .returning();
+          row = inserted;
+        }
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole:
+            actor.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "KEY_MODERATOR",
+          action: "OBJECTION_REVIEW_UPDATE",
+          targetType: "objection_review",
+          targetId: `${examCycleId}:${json.shiftKey}:${questionId}`,
+          beforeJson: existing ?? null,
+          afterJson: row ?? null,
+          requestId,
+        });
+
+        return row;
+      });
+
+      await storage.removeItem(
+        cacheKeys.objections(examCycleId, json.shiftKey),
+      );
+      await publishCacheInvalidation(
+        CACHE_INVALIDATION_CHANNELS.analytics,
+        examCycleId,
+      );
+      return c.json({ review: saved });
+    }),
   );

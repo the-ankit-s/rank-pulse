@@ -11,11 +11,13 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
+    "seed:admin": "bun --env-file=../../.env src/seed-admin.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {
     "@repo/shared": "workspace:*",
+    "better-auth": "catalog:",
     "drizzle-orm": "catalog:",
     "postgres": "catalog:",
     "zod": "catalog:"
