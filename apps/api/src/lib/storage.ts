@@ -26,4 +26,13 @@ export const cacheKeys = {
   shiftAggregate: (examCycleId: string, shiftKey: string) =>
     `shift-aggregate:${examCycleId}:${shiftKey}`,
   rankRefresh: (examCycleId: string) => `rank-refresh:${examCycleId}`,
+  histogram: (
+    examCycleId: string,
+    mode: string,
+    step: string,
+    shiftKey: string,
+    category: string,
+  ) => `histogram:${examCycleId}:${mode}:${step}:${shiftKey}:${category}`,
+  objections: (examCycleId: string, shiftKey: string) =>
+    `objections:${examCycleId}:${shiftKey}`,
 } as const;

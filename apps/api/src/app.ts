@@ -14,6 +14,10 @@ import { cacheDriverName } from "./lib/storage";
 import { logger } from "./logger";
 import { apiRateLimiter, authRateLimiter } from "./middleware/rate-limit";
 import { requireRole } from "./middleware/rbac";
+import { adminNormalizationRouter } from "./routes/admin-normalization";
+import { adminObjectionsRouter } from "./routes/admin-objections";
+import { analyticsRouter } from "./routes/analytics";
+import { submissionsRouter } from "./routes/submissions";
 
 export function handleError(err: Error, c: Context) {
   const requestId = c.res.headers.get("x-request-id") ?? undefined;
@@ -124,6 +128,10 @@ const app = new Hono()
         session: c.get("authSession"),
       }),
   )
+  .route("/api/submissions", submissionsRouter)
+  .route("/api/analytics", analyticsRouter)
+  .route("/api/admin/normalization", adminNormalizationRouter)
+  .route("/api/admin/objections", adminObjectionsRouter)
   .get(
     "/api/hello",
     defineHandler({

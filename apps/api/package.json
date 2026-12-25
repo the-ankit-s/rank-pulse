@@ -7,7 +7,7 @@
     "./app": "./src/app.ts"
   },
   "scripts": {
-    "dev": "bun --watch src/index.ts",
+    "dev": "bun --env-file=../../.env --watch src/index.ts",
     "build": "bun build src/index.ts --outdir dist --target bun",
     "start": "bun dist/index.js",
     "typecheck": "tsc --noEmit",
@@ -17,9 +17,12 @@
     "@repo/db": "workspace:*",
     "@repo/shared": "workspace:*",
     "better-auth": "^1.7.32",
+    "cheerio": "^1.2.0",
+    "date-fns": "catalog:",
     "hono": "catalog:",
     "hono-rate-limiter": "^0.5.5",
     "ioredis": "catalog:",
+    "ofetch": "catalog:",
     "pino": "^10.4.0",
     "unstorage": "catalog:",
     "zod": "catalog:"
