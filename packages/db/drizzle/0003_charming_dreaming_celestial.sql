@@ -1,0 +1,4 @@
+CREATE INDEX "score_snapshots_cycle_ver_sub_score_idx" ON "score_snapshots" USING btree ("exam_cycle_id","version","submission_id","raw_score","normalized_score");--> statement-breakpoint
+CREATE INDEX "score_snapshots_cycle_stage_sub_score_idx" ON "score_snapshots" USING btree ("exam_cycle_id","snapshot_stage","submission_id","raw_score","normalized_score");--> statement-breakpoint
+CREATE INDEX "score_snapshots_submission_id_idx" ON "score_snapshots" USING btree ("submission_id");--> statement-breakpoint
+CREATE INDEX "submissions_active_cat_region_idx" ON "submissions" USING btree ("exam_cycle_id","vertical_category","horizontal_category","region_code") WHERE "submissions"."is_quarantined" = false;

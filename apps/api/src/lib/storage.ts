@@ -6,10 +6,11 @@ import { createDb, getDbClient } from "./db";
 import { createRedisClient, getRedisClient } from "./redis";
 
 export const DEFAULT_LRU_MAX_ENTRIES = 500;
+export const CONFIG_LRU_MAX_ENTRIES = 200;
 
 /**
  * Bounded LRU driver conforming to unstorage's Driver interface.
- * Promotes read keys to most-recently-used and evicts oldest keys past maxEntries.
+ * Promotes read keys (including cached null markers) to most-recently-used and evicts oldest keys past maxEntries.
  */
 export function createLruMemoryDriver(
   maxEntries = DEFAULT_LRU_MAX_ENTRIES,
@@ -36,9 +37,7 @@ export function createLruMemoryDriver(
     getItem(key) {
       if (!entries.has(key)) return null;
       const value = entries.get(key) ?? null;
-      if (value !== null) {
-        promote(key, value);
-      }
+      promote(key, value);
       return value;
     },
     setItem(key, value) {
@@ -76,10 +75,8 @@ export function createLruMemoryDriver(
 }
 
 /**
- * Shared cache layer using unstorage so callers keep the exact same API across drivers.
- * - When REDIS_URL is set: Redis L2 cache + ioredis pub/sub invalidation.
- * - When REDIS_URL is unset & DATABASE_URL is set: bounded LRU memory + Postgres LISTEN/NOTIFY ($0).
- * - Otherwise (unit tests): bounded LRU memory.
+ * Primary analytics cache (high-cardinality histograms, objection summaries, shift aggregates).
+ * Isolated from hot config caches so histogram bursts cannot evict active parser/formula profiles.
  */
 export const storage = createStorage({
   driver: env.REDIS_URL
@@ -88,6 +85,18 @@ export const storage = createStorage({
         url: env.REDIS_URL,
       })
     : createLruMemoryDriver(DEFAULT_LRU_MAX_ENTRIES),
+});
+
+/**
+ * Dedicated hot config cache for active parser profiles and normalization formulas.
+ */
+export const configStorage = createStorage({
+  driver: env.REDIS_URL
+    ? redisDriver({
+        base: "rank-mitra:cfg:",
+        url: env.REDIS_URL,
+      })
+    : createLruMemoryDriver(CONFIG_LRU_MAX_ENTRIES),
 });
 
 export const cacheDriverName: "redis" | "memory-lru+pg-notify" | "memory-lru" =
@@ -125,9 +134,39 @@ export const cacheKeys = {
     `objections:${examCycleId}:${shiftKey}`,
 } as const;
 
+async function deleteRedisPattern(pattern: string): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+  let cursor = "0";
+  do {
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      pattern,
+      "COUNT",
+      200,
+    );
+    cursor = nextCursor;
+    if (keys.length > 0) {
+      await redis.unlink(...keys);
+    }
+  } while (cursor !== "0");
+}
+
 export async function clearAnalyticsCachesForCycle(
   examCycleId: string,
 ): Promise<void> {
+  // Never call blocking KEYS in Redis; use incremental SCAN + UNLINK when Redis is active.
+  if (env.REDIS_URL) {
+    await Promise.all([
+      deleteRedisPattern(`rank-mitra:histogram:${examCycleId}:*`),
+      deleteRedisPattern(`rank-mitra:objections:${examCycleId}:*`),
+      deleteRedisPattern(`rank-mitra:shift-aggregate:${examCycleId}:*`),
+      storage.removeItem(cacheKeys.rankRefresh(examCycleId)),
+    ]);
+    return;
+  }
+
   const keys = await storage.getKeys();
   const targets = keys.filter(
     (key) =>
@@ -147,11 +186,17 @@ export async function handleCacheInvalidationMessage(
   if (!examCycleId) return;
 
   if (channel === CACHE_INVALIDATION_CHANNELS.parserProfile) {
-    await storage.removeItem(cacheKeys.parserProfile(examCycleId));
+    await Promise.all([
+      configStorage.removeItem(cacheKeys.parserProfile(examCycleId)),
+      storage.removeItem(cacheKeys.parserProfile(examCycleId)),
+    ]);
     return;
   }
   if (channel === CACHE_INVALIDATION_CHANNELS.normalizationFormula) {
-    await storage.removeItem(cacheKeys.normalizationFormula(examCycleId));
+    await Promise.all([
+      configStorage.removeItem(cacheKeys.normalizationFormula(examCycleId)),
+      storage.removeItem(cacheKeys.normalizationFormula(examCycleId)),
+    ]);
     return;
   }
   if (channel === CACHE_INVALIDATION_CHANNELS.analytics) {

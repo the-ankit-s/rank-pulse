@@ -15,6 +15,8 @@ describe("API", () => {
     const res = await app.request("/health");
     expect(res.status).toBe(200);
     expect(res.headers.get("x-request-id")).toBeTruthy();
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN");
 
     const data = healthResponseSchema.parse(await res.json());
     expect(data.status).toBe("ok");

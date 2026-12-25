@@ -8,8 +8,8 @@ import { eq, getDb, schema } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
+  configStorage,
   publishCacheInvalidation,
-  storage,
 } from "../lib/storage";
 
 export interface ActiveExamCycleContext {
@@ -38,14 +38,14 @@ export async function getActiveExamCycleContext(
   examCycleId: string,
 ): Promise<ActiveExamCycleContext | null> {
   const key = cacheKeys.parserProfile(examCycleId);
-  const cached = await storage.getItem<ActiveExamCycleContext>(key);
+  const cached = await configStorage.getItem<ActiveExamCycleContext>(key);
   if (cached) {
     // Re-validate declarative profile on read from cache.
     const validProfile = parserProfileConfigSchema.safeParse(cached.profile);
     if (validProfile.success) {
       return { ...cached, profile: validProfile.data };
     }
-    await storage.removeItem(key);
+    await configStorage.removeItem(key);
   }
 
   const override = memoryFallbackOverrides.get(examCycleId);
@@ -55,7 +55,7 @@ export async function getActiveExamCycleContext(
       profile: parserProfileConfigSchema.parse(override.profile),
       markingScheme: markingSchemeSchema.parse(override.markingScheme),
     };
-    await storage.setItem(key, validated);
+    await configStorage.setItem(key, validated);
     return validated;
   }
 
@@ -88,7 +88,7 @@ export async function getActiveExamCycleContext(
     parseFailureThresholdPct: cycle.parseFailureThresholdPct,
   };
 
-  await storage.setItem(key, context);
+  await configStorage.setItem(key, context);
   return context;
 }
 

@@ -6,8 +6,8 @@ import { eq, getDb, schema } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
+  configStorage,
   publishCacheInvalidation,
-  storage,
 } from "../lib/storage";
 
 export interface ActiveFormulaContext {
@@ -21,13 +21,13 @@ export async function getActiveFormulaContext(
   examCycleId: string,
 ): Promise<ActiveFormulaContext | null> {
   const key = cacheKeys.normalizationFormula(examCycleId);
-  const cached = await storage.getItem<ActiveFormulaContext>(key);
+  const cached = await configStorage.getItem<ActiveFormulaContext>(key);
   if (cached) {
     const valid = normalizationFormulaConfigSchema.safeParse(cached.config);
     if (valid.success) {
       return { ...cached, config: valid.data };
     }
-    await storage.removeItem(key);
+    await configStorage.removeItem(key);
   }
 
   const db = getDb();
@@ -65,7 +65,7 @@ export async function getActiveFormulaContext(
     }),
   };
 
-  await storage.setItem(key, context);
+  await configStorage.setItem(key, context);
   return context;
 }
 

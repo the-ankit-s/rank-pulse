@@ -56,6 +56,20 @@ describe("bounded LRU memory driver", () => {
     expect(() => createLruMemoryDriver(0)).toThrow(RangeError);
     expect(() => createLruMemoryDriver(-5)).toThrow(RangeError);
   });
+
+  it("promotes cached null entries on read so they are not prematurely evicted", async () => {
+    const store = createStorage({ driver: createLruMemoryDriver(2) });
+    await store.setItem("null-key", null);
+    await store.setItem("other", "v");
+
+    expect(await store.getItem("null-key")).toBeNull();
+    expect(await store.hasItem("null-key")).toBe(true);
+
+    // Adding a third key should evict "other", NOT the recently read "null-key".
+    await store.setItem("third", "w");
+    expect(await store.hasItem("null-key")).toBe(true);
+    expect(await store.hasItem("other")).toBe(false);
+  });
 });
 
 describe("cache invalidation message handler", () => {

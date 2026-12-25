@@ -8,6 +8,7 @@ import { getRuntimeKey } from "hono/adapter";
 import { cors } from "hono/cors";
 import { defineHandler } from "hono/handler";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { env } from "./env";
 import { auth } from "./lib/auth";
 import { cacheDriverName } from "./lib/storage";
@@ -50,6 +51,7 @@ export function handleError(err: Error, c: Context) {
 }
 
 const app = new Hono()
+  .use("*", secureHeaders())
   .use("*", async (c, next) => {
     const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
     const examCycleId = c.req.header("x-exam-cycle-id");

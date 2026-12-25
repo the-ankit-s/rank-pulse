@@ -140,11 +140,21 @@ export async function fetchResponseSheetSafely(
         );
       }
       const nextUrl = new URL(location, currentUrl).toString();
-      currentUrl = await validateOutboundUrl(
+      const validatedNext = await validateOutboundUrl(
         nextUrl,
         options.allowedHosts,
         options.dnsResolver,
       );
+      if (
+        currentUrl.protocol === "https:" &&
+        validatedNext.protocol === "http:"
+      ) {
+        throw new SsrfBlockedError(
+          "HTTPS to HTTP protocol downgrade across redirect is blocked",
+          "PROTOCOL_DOWNGRADE_BLOCKED",
+        );
+      }
+      currentUrl = validatedNext;
       continue;
     }
 

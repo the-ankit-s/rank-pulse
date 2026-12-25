@@ -8,6 +8,7 @@ import {
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
+import { z } from "zod";
 import { env } from "../env";
 import { readUnstrippedCapture, sha256Hex } from "../lib/capture-storage";
 import { and, desc, eq, getDb, schema } from "../lib/db";
@@ -99,12 +100,17 @@ export function runParserFixtureSuite(
   };
 }
 
+const uuidParamSchema = z.uuid();
+
 export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
   .get(
     "/versions/:examCycleId",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
     async (c) => {
       const examCycleId = c.req.param("examCycleId");
+      if (!uuidParamSchema.safeParse(examCycleId).success) {
+        return c.json({ error: "Invalid examCycleId UUID" }, 400);
+      }
       const db = getDb();
       if (!db) {
         return c.json({ error: "Database is not configured" }, 503);
@@ -397,6 +403,9 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
     async (c) => {
       const quarantineId = c.req.param("quarantineId");
+      if (!uuidParamSchema.safeParse(quarantineId).success) {
+        return c.json({ error: "Invalid quarantineId UUID" }, 400);
+      }
       const db = getDb();
       if (!db) {
         return c.json({ error: "Database is not configured" }, 503);

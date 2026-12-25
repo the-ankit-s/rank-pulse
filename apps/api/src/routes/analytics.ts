@@ -18,8 +18,10 @@ import {
   detectWrongQuestions,
   getCachedObjectionSummary,
 } from "../analytics/wrong-question";
-import { and, desc, eq, getDb, schema } from "../lib/db";
+import { and, eq, getDb, schema, sql } from "../lib/db";
 import { NORMALIZATION_PRESET_CONFIGS } from "../normalization/presets";
+
+const uuidParamSchema = z.uuid();
 
 const tieBreakerPreviewBodySchema = z.object({
   candidates: z.array(tieBreakerCandidateSchema).min(1).max(500),
@@ -32,10 +34,22 @@ const DEFAULT_TIE_BREAKER_SEQUENCE = [
   { order: 3, rule: "ALPHABETICAL_NAME" as const },
 ];
 
+function latestSnapshotVersionPredicate(examCycleId: string) {
+  return sql`${schema.scoreSnapshots.version} = (
+    SELECT MAX(ss2.version)
+    FROM score_snapshots ss2
+    WHERE ss2.submission_id = ${schema.submissions.id}
+      AND ss2.exam_cycle_id = ${examCycleId}
+  )`;
+}
+
 export const analyticsRouter = new Hono()
   .get("/presets", (c) => c.json({ presets: NORMALIZATION_PRESET_CONFIGS }))
   .get("/:examCycleId/shifts", async (c) => {
     const examCycleId = c.req.param("examCycleId");
+    if (!uuidParamSchema.safeParse(examCycleId).success) {
+      return c.json({ error: "Invalid examCycleId UUID" }, 400);
+    }
     const db = getDb();
     if (!db) {
       return c.json({ error: "Database is not configured" }, 503);
@@ -53,7 +67,7 @@ export const analyticsRouter = new Hono()
         and(
           eq(schema.scoreSnapshots.submissionId, schema.submissions.id),
           eq(schema.scoreSnapshots.examCycleId, examCycleId),
-          eq(schema.scoreSnapshots.version, 1),
+          latestSnapshotVersionPredicate(examCycleId),
         ),
       )
       .where(
@@ -72,8 +86,8 @@ export const analyticsRouter = new Hono()
     "/:examCycleId/histogram",
     defineHandler({ query: histogramQuerySchema })(async (c, { query }) => {
       const examCycleId = c.req.param("examCycleId");
-      if (!examCycleId) {
-        return c.json({ error: "examCycleId is required" }, 400);
+      if (!examCycleId || !uuidParamSchema.safeParse(examCycleId).success) {
+        return c.json({ error: "Invalid examCycleId UUID" }, 400);
       }
       const db = getDb();
       if (!db) {
@@ -108,10 +122,13 @@ export const analyticsRouter = new Hono()
             .from(schema.submissions)
             .innerJoin(
               schema.scoreSnapshots,
-              eq(schema.scoreSnapshots.submissionId, schema.submissions.id),
+              and(
+                eq(schema.scoreSnapshots.submissionId, schema.submissions.id),
+                eq(schema.scoreSnapshots.examCycleId, examCycleId),
+                latestSnapshotVersionPredicate(examCycleId),
+              ),
             )
-            .where(and(...conditions))
-            .orderBy(desc(schema.scoreSnapshots.version));
+            .where(and(...conditions));
 
           return rows.map((r) => ({
             score:
@@ -128,6 +145,9 @@ export const analyticsRouter = new Hono()
   )
   .get("/:examCycleId/objections", async (c) => {
     const examCycleId = c.req.param("examCycleId");
+    if (!uuidParamSchema.safeParse(examCycleId).success) {
+      return c.json({ error: "Invalid examCycleId UUID" }, 400);
+    }
     const shiftKey = c.req.query("shiftKey") ?? "";
     if (!shiftKey) {
       return c.json({ error: "shiftKey query parameter is required" }, 400);
@@ -142,7 +162,10 @@ export const analyticsRouter = new Hono()
     }
 
     const [cycle] = await db
-      .select({ challengeFeeInr: schema.examCycles.challengeFeeInr })
+      .select({
+        challengeFeeInr: schema.examCycles.challengeFeeInr,
+        objectionThresholds: schema.examCycles.objectionThresholds,
+      })
       .from(schema.examCycles)
       .where(eq(schema.examCycles.id, examCycleId))
       .limit(1);
@@ -159,7 +182,8 @@ export const analyticsRouter = new Hono()
         schema.scoreSnapshots,
         and(
           eq(schema.scoreSnapshots.submissionId, schema.submissions.id),
-          eq(schema.scoreSnapshots.version, 1),
+          eq(schema.scoreSnapshots.examCycleId, examCycleId),
+          latestSnapshotVersionPredicate(examCycleId),
         ),
       )
       .where(
@@ -200,7 +224,7 @@ export const analyticsRouter = new Hono()
       shiftKey,
       submissions,
       challengeFeeInr: cycle?.challengeFeeInr ?? null,
-      thresholds: DEFAULT_OBJECTION_THRESHOLDS,
+      thresholds: cycle?.objectionThresholds ?? DEFAULT_OBJECTION_THRESHOLDS,
     });
     await cacheObjectionSummary(summary);
     return c.json(summary);
@@ -210,8 +234,8 @@ export const analyticsRouter = new Hono()
     defineHandler({ json: tieBreakerPreviewBodySchema })(
       async (c, { json }) => {
         const examCycleId = c.req.param("examCycleId");
-        if (!examCycleId) {
-          return c.json({ error: "examCycleId is required" }, 400);
+        if (!examCycleId || !uuidParamSchema.safeParse(examCycleId).success) {
+          return c.json({ error: "Invalid examCycleId UUID" }, 400);
         }
         let sequence = json.sequence;
 

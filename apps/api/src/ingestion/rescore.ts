@@ -415,6 +415,7 @@ export async function runChunkedFinalKeyRescore(options: {
               eq(schema.scoreSnapshots.examCycleId, options.examCycleId),
               eq(schema.scoreSnapshots.submissionId, row.id),
               eq(schema.scoreSnapshots.answerKeyVersion, release.version),
+              eq(schema.scoreSnapshots.snapshotStage, options.stage),
             ),
           )
           .limit(1);

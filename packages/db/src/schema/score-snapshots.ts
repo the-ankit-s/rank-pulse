@@ -74,5 +74,20 @@ export const scoreSnapshots = pgTable(
       table.snapshotStage,
       table.normalizedScore,
     ),
+    index("score_snapshots_cycle_ver_sub_score_idx").on(
+      table.examCycleId,
+      table.version,
+      table.submissionId,
+      table.rawScore,
+      table.normalizedScore,
+    ),
+    index("score_snapshots_cycle_stage_sub_score_idx").on(
+      table.examCycleId,
+      table.snapshotStage,
+      table.submissionId,
+      table.rawScore,
+      table.normalizedScore,
+    ),
+    index("score_snapshots_submission_id_idx").on(table.submissionId),
   ],
 );

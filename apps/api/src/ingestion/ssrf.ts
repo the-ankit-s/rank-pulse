@@ -73,11 +73,17 @@ export function isBlockedIp(rawIp: string): boolean {
       return true;
     }
 
-    // fc00::/7 (ULA private), fe80::/10 (link-local), ff00::/8 (multicast)
-    const firstGroup = Number.parseInt(clean.split(":")[0] || "0", 16);
+    // fc00::/7 (ULA private), fe80::/10 (link-local), ff00::/8 (multicast),
+    // 64:ff9b::/96 (NAT64), 2001::/32 (Teredo), 2002::/16 (6to4)
+    const groups = clean.split(":");
+    const firstGroup = Number.parseInt(groups[0] || "0", 16);
+    const secondGroup = Number.parseInt(groups[1] || "0", 16);
     if ((firstGroup & 0xfe00) === 0xfc00) return true;
     if ((firstGroup & 0xffc0) === 0xfe80) return true;
     if ((firstGroup & 0xff00) === 0xff00) return true;
+    if (firstGroup === 0x0064 && secondGroup === 0xff9b) return true;
+    if (firstGroup === 0x2001 && secondGroup === 0x0000) return true;
+    if (firstGroup === 0x2002) return true;
     return false;
   }
 

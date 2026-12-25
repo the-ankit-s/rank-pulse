@@ -78,5 +78,13 @@ export const submissions = pgTable(
     index("submissions_active_region_idx")
       .on(table.examCycleId, table.regionCode)
       .where(sql`${table.isQuarantined} = false`),
+    index("submissions_active_cat_region_idx")
+      .on(
+        table.examCycleId,
+        table.verticalCategory,
+        table.horizontalCategory,
+        table.regionCode,
+      )
+      .where(sql`${table.isQuarantined} = false`),
   ],
 );
