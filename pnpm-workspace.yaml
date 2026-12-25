@@ -6,11 +6,16 @@ allowBuilds:
   esbuild: true
 
 catalog:
+  date-fns: "^4.4.0"
   drizzle-kit: "^0.31.11"
   drizzle-orm: "^0.45.4"
   hono: "^5.0.3"
   ioredis: "^5.11.1"
+  ofetch: "^1.5.1"
   postgres: "^3.4.11"
   typescript: "^7.1.2"
   unstorage: "^1.17.6"
   zod: "^4.6.7"
+
+minimumReleaseAgeExclude:
+  - "@hookform/resolvers@7.0.29"

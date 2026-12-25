@@ -3,19 +3,12 @@ import {
   type HealthResponse,
   healthResponseSchema,
 } from "@repo/shared";
-import { Suspense } from "react";
-import { CategoryFilter } from "@/components/category-filter";
-import { GreetingTester } from "@/components/greeting-tester";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { SubmissionHub } from "@/components/submission/submission-hub";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { API_URL, api } from "@/lib/api";
+import { api } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -36,90 +29,37 @@ export default async function HomePage() {
   const health = await fetchHealth();
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-6 px-6 py-16">
-      <header className="flex items-start justify-between gap-4">
+    <main className="mx-auto max-w-4xl space-y-6">
+      <section className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-2">
-          <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-            pnpm &bull; Bun &bull; Next.js &bull; Hono &bull; Drizzle
-          </p>
-          <h1 className="text-3xl font-semibold tracking-tight">{APP_NAME}</h1>
-          <p className="text-sm text-muted-foreground">
-            Phase 1 foundation with canonical Zod enums, Drizzle PostgreSQL
-            schema, unstorage caching, rate limiting, and Better Auth RBAC.
-          </p>
-        </div>
-        <ThemeToggle />
-      </header>
-
-      <section className="rounded-xl border border-border bg-surface p-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">API Health</h2>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-              health
-                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-            }`}
-          >
-            {health ? `online (${health.runtime})` : "unreachable"}
-          </span>
-        </div>
-        <p className="mt-2 font-mono text-xs text-muted-foreground">
-          {API_URL}/health
-        </p>
-        {health ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            Last checked: {health.timestamp}
-          </p>
-        ) : (
-          <p className="mt-2 text-xs text-muted-foreground">
-            Start the backend with{" "}
-            <code className="rounded bg-surface-muted px-1.5 py-0.5 text-foreground">
-              pnpm dev:api
-            </code>
-          </p>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-border bg-surface p-5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-medium">URL-Synced Category Filter</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Synced to <code className="text-foreground">?category=...</code>{" "}
-              via <code className="text-foreground">nuqs</code> and{" "}
-              <code className="text-foreground">@repo/shared</code>.
-            </p>
+          <div className="flex items-center gap-2">
+            <Badge variant={health ? "safe" : "borderline"}>
+              {health ? `API online (${health.runtime})` : "API offline"}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              SSC &bull; RRB &bull; State Exams
+            </span>
           </div>
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm">
-                Stack Info
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogTitle>Radix UI Dialog Ready</DialogTitle>
-              <DialogDescription>
-                Tailwind CSS v4 theme tokens, next-themes, TanStack Query, nuqs,
-                and Radix UI primitives are configured.
-              </DialogDescription>
-            </DialogContent>
-          </Dialog>
+          <h1 className="text-3xl font-semibold tracking-tight">{APP_NAME}</h1>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Submit your official response-sheet URL or saved 2 MB{" "}
+            <code className="rounded bg-surface-muted px-1 py-0.5 text-foreground">
+              .html
+            </code>{" "}
+            file for exact fixed-point scoring, shift normalization, and
+            non-destructive rank diagnostics.
+          </p>
         </div>
-        <Suspense fallback={<div className="mt-3 h-8" />}>
-          <CategoryFilter />
-        </Suspense>
+
+        <Button asChild variant="outline" size="sm">
+          <Link href="/scorecard">
+            Explore Sample Scorecard
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </Button>
       </section>
 
-      <section className="rounded-xl border border-border bg-surface p-5">
-        <h2 className="text-sm font-medium">Test Typed RPC Client</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Calls <code className="text-foreground">GET /api/hello?name=...</code>{" "}
-          via TanStack Query +{" "}
-          <code className="text-foreground">hc&lt;AppType&gt;()</code>.
-        </p>
-        <GreetingTester />
-      </section>
+      <SubmissionHub />
     </main>
   );
 }
