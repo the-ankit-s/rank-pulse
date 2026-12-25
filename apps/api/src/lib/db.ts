@@ -1,4 +1,4 @@
-import { createDb, type Database } from "@repo/db";
+import { and, createDb, type Database, desc, eq } from "@repo/db";
 import * as schema from "@repo/db/schema";
 import { env } from "../env";
 
@@ -6,7 +6,7 @@ type DbHandle = ReturnType<typeof createDb>;
 
 let dbHandle: DbHandle | null = null;
 
-export { createDb, schema };
+export { and, createDb, desc, eq, schema };
 
 export function getDb(): Database | null {
   if (!env.DATABASE_URL) return null;

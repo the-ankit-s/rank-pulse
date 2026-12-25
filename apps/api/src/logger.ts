@@ -14,6 +14,7 @@ export const logger = pino({
       "rawHtml",
       "DATABASE_URL",
       "BETTER_AUTH_SECRET",
+      "CAPTURE_ENCRYPTION_KEY",
     ],
     censor: "[REDACTED]",
   },

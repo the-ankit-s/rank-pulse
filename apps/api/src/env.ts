@@ -11,6 +11,7 @@ const envSchema = z
     REDIS_URL: z.url().optional(),
     BETTER_AUTH_SECRET: z.string().min(32).optional(),
     BETTER_AUTH_URL: z.url().default("http://localhost:3001"),
+    CAPTURE_ENCRYPTION_KEY: z.string().min(1).optional(),
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
