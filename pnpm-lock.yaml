@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    better-auth:
+      specifier: ^1.7.32
+      version: 1.7.32
     date-fns:
       specifier: ^4.4.0
       version: 4.4.0
@@ -69,7 +72,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       better-auth:
-        specifier: ^1.7.32
+        specifier: 'catalog:'
         version: 1.7.32(@types/react@19.3.4)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(bun-types@1.5.0)(kysely@0.29.10)(postgres@3.4.11))(next@16.5.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.21)
       cheerio:
         specifier: ^1.2.0
@@ -147,6 +150,9 @@ importers:
       '@tanstack/react-virtual':
         specifier: ^3.15.4
         version: 3.15.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      better-auth:
+        specifier: 'catalog:'
+        version: 1.7.32(@types/react@19.3.4)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(bun-types@1.5.0)(kysely@0.29.10)(postgres@3.4.11))(next@16.5.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.21)
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -229,6 +235,9 @@ importers:
       '@repo/shared':
         specifier: workspace:*
         version: link:../shared
+      better-auth:
+        specifier: 'catalog:'
+        version: 1.7.32(@types/react@19.3.4)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(bun-types@1.5.0)(kysely@0.29.10)(postgres@3.4.11))(next@16.5.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.21)
       drizzle-orm:
         specifier: 'catalog:'
         version: 0.45.4(bun-types@1.5.0)(kysely@0.29.10)(postgres@3.4.11)

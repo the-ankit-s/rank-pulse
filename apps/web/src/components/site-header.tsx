@@ -1,7 +1,7 @@
 "use client";
 
 import { APP_NAME } from "@repo/shared";
-import { BarChart3, FileUp, Send } from "lucide-react";
+import { BarChart3, FileUp, Send, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/", label: "Submit & Calc", icon: FileUp },
   { href: "/scorecard", label: "Scorecard", icon: BarChart3 },
+  { href: "/admin", label: "Admin", icon: ShieldCheck },
 ] as const;
 
 export function SiteHeader() {
