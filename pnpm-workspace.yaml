@@ -1,0 +1,16 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  esbuild: true
+
+catalog:
+  drizzle-kit: "^0.31.11"
+  drizzle-orm: "^0.45.4"
+  hono: "^5.0.3"
+  ioredis: "^5.11.1"
+  postgres: "^3.4.11"
+  typescript: "^7.1.2"
+  unstorage: "^1.17.6"
+  zod: "^4.6.7"

@@ -1,4 +1,5 @@
 ---
+
 name: parser-profile-onboarding
 description: Build, test, and publish a declarative versioned JSON response-sheet parser profile (v1, v2, v3) using Zod schemas, unstorage/ioredis invalidation, ofetch allowlists, and Bun regression tests on complete unstripped student HTML fixtures. Do NOT use for normalization formulas or final answer-key diffing.
 ---
@@ -6,9 +7,11 @@ description: Build, test, and publish a declarative versioned JSON response-shee
 # Parser Profile Onboarding & Regression Skill
 
 ## When to Use
+
 Use when onboarding a new exam board template (SSC, RRB, TCS iON, State boards) or updating selectors when an exam body modifies its response-sheet HTML structure.
 
 ## Workflow
+
 1. **Load Private Sample Fixtures:** Pull 5–10 complete `.html` response sheets (multiple shifts, languages, unattempted markers, bonus/dropped items) from private internal storage or a `.gitignore`d local fixture folder. Never strip student data from fixtures.
 2. **Author Zod-Validated Declarative Profile (`vN`):**
    - `allowed_hosts`, `ofetch` timeout ms, and allowed request headers.

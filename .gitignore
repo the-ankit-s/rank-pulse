@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.pnp.*
+
+# Build outputs
+dist/
+build/
+out/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+# Testing
+coverage/
+
+# Environment
+.env
+.env*.local
+!.env.example
+
+# Misc
+.DS_Store
+*.log
+npm-debug.log*
+pnpm-debug.log*

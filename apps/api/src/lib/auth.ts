@@ -1,0 +1,77 @@
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { createAccessControl } from "better-auth/plugins/access";
+import { admin } from "better-auth/plugins/admin";
+import { env } from "../env";
+import { createDb, schema } from "./db";
+
+const statement = {
+  examCycle: ["create", "read", "update", "publish", "delete"],
+  parserProfile: ["create", "read", "publish", "rollback"],
+  normalizationFormula: ["create", "read", "publish", "rollback"],
+  answerKey: ["preview", "publish", "rescore"],
+  quarantine: ["read", "review"],
+  failedHtml: ["read"],
+  studentRecord: ["read", "updateTag", "delete"],
+  auditLog: ["read"],
+  broadcast: ["send"],
+} as const;
+
+export const ac = createAccessControl(statement);
+
+export const rbacRoles = {
+  SUPER_ADMIN: ac.newRole({
+    examCycle: ["create", "read", "update", "publish", "delete"],
+    parserProfile: ["create", "read", "publish", "rollback"],
+    normalizationFormula: ["create", "read", "publish", "rollback"],
+    answerKey: ["preview", "publish", "rescore"],
+    quarantine: ["read", "review"],
+    failedHtml: ["read"],
+    studentRecord: ["read", "updateTag", "delete"],
+    auditLog: ["read"],
+    broadcast: ["send"],
+  }),
+  KEY_MODERATOR: ac.newRole({
+    examCycle: ["read"],
+    parserProfile: ["read"],
+    normalizationFormula: ["read"],
+    answerKey: ["preview"],
+    quarantine: ["read", "review"],
+    failedHtml: ["read"],
+    studentRecord: ["read"],
+    auditLog: ["read"],
+  }),
+  SUPPORT: ac.newRole({
+    studentRecord: ["read", "updateTag", "delete"],
+    auditLog: ["read"],
+  }),
+} as const;
+
+function createAuthInstance() {
+  if (!env.DATABASE_URL) return null;
+
+  const { db } = createDb(env.DATABASE_URL);
+  return betterAuth({
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET ?? "dev-only-change-me-32-character-secret",
+    trustedOrigins: [env.CORS_ORIGIN],
+    database: drizzleAdapter(db, {
+      provider: "pg",
+      schema,
+    }),
+    emailAndPassword: {
+      enabled: true,
+    },
+    plugins: [
+      admin({
+        ac,
+        roles: rbacRoles,
+        defaultRole: "USER",
+        adminRoles: ["SUPER_ADMIN"],
+      }),
+    ],
+  });
+}
+
+export const auth = createAuthInstance();
+export type AuthInstance = NonNullable<typeof auth>;

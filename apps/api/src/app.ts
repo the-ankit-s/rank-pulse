@@ -1,0 +1,143 @@
+import {
+  healthResponseSchema,
+  helloQuerySchema,
+  helloResponseSchema,
+} from "@repo/shared";
+import { type Context, Hono } from "hono";
+import { getRuntimeKey } from "hono/adapter";
+import { cors } from "hono/cors";
+import { defineHandler } from "hono/handler";
+import { HTTPException } from "hono/http-exception";
+import { env } from "./env";
+import { auth } from "./lib/auth";
+import { cacheDriverName } from "./lib/storage";
+import { logger } from "./logger";
+import { apiRateLimiter, authRateLimiter } from "./middleware/rate-limit";
+import { requireRole } from "./middleware/rbac";
+
+export function handleError(err: Error, c: Context) {
+  const requestId = c.res.headers.get("x-request-id") ?? undefined;
+  if (err instanceof HTTPException) {
+    const status = err.status;
+    const meta = {
+      err,
+      requestId,
+      method: c.req.method,
+      path: c.req.path,
+      status,
+    };
+    if (status >= 500) {
+      logger.error(meta, "HTTP exception");
+    } else {
+      logger.warn(meta, "HTTP exception");
+    }
+    return err.res ? err.getResponse() : c.json({ error: err.message }, status);
+  }
+
+  logger.error(
+    { err, requestId, method: c.req.method, path: c.req.path },
+    "Unhandled error",
+  );
+  return c.json({ error: "Internal Server Error" }, 500);
+}
+
+const app = new Hono()
+  .use("*", async (c, next) => {
+    const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
+    const examCycleId = c.req.header("x-exam-cycle-id");
+    c.header("X-Request-Id", requestId);
+
+    const start = performance.now();
+    await next();
+    const durationMs = Math.round((performance.now() - start) * 100) / 100;
+    const status = c.res.status;
+    const meta = {
+      requestId,
+      ...(examCycleId ? { examCycleId } : {}),
+      method: c.req.method,
+      path: c.req.path,
+      status,
+      durationMs,
+    };
+
+    if (status >= 500) {
+      logger.error(meta, "Request failed");
+    } else if (status >= 400) {
+      logger.warn(meta, "Request client error");
+    } else {
+      logger.info(meta, "Request completed");
+    }
+  })
+  .use(
+    "*",
+    cors({
+      origin: env.CORS_ORIGIN,
+      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-Request-Id",
+        "X-Exam-Cycle-Id",
+      ],
+      exposeHeaders: [
+        "X-Request-Id",
+        "RateLimit-Limit",
+        "RateLimit-Remaining",
+        "RateLimit-Reset",
+      ],
+      credentials: true,
+    }),
+  )
+  .use("/api/*", apiRateLimiter)
+  .use("/api/auth/*", authRateLimiter)
+  .use("/api/admin/*", authRateLimiter)
+  .onError(handleError)
+  .notFound((c) => c.json({ error: "Not Found" }, 404))
+  .get(
+    "/health",
+    defineHandler({ response: healthResponseSchema })(() => ({
+      status: "ok" as const,
+      runtime: getRuntimeKey(),
+      timestamp: new Date().toISOString(),
+    })),
+  )
+  .get("/health/ready", (c) =>
+    c.json({
+      status: "ok" as const,
+      databaseConfigured: Boolean(env.DATABASE_URL),
+      cacheDriver: cacheDriverName,
+      authConfigured: Boolean(auth),
+    }),
+  )
+  .on(["GET", "POST"], "/api/auth/*", (c) => {
+    if (!auth) {
+      return c.json({ error: "Authentication service is not configured" }, 503);
+    }
+    return auth.handler(c.req.raw);
+  })
+  .get(
+    "/api/admin/me",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"),
+    (c) =>
+      c.json({
+        user: c.get("authUser"),
+        session: c.get("authSession"),
+      }),
+  )
+  .get(
+    "/api/hello",
+    defineHandler({
+      query: helloQuerySchema,
+      response: helloResponseSchema,
+    })((_c, { query }) => {
+      const name = query.name ?? "world";
+      return {
+        message: `Hello, ${name}!`,
+        name,
+        timestamp: new Date().toISOString(),
+      };
+    }),
+  );
+
+export type AppType = typeof app;
+export { app };

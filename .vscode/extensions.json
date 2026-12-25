@@ -1,0 +1,12 @@
+{
+  "recommendations": [
+    "biomejs.biome",
+    "oven.bun-vscode",
+    "github.copilot",
+    "github.copilot-chat",
+    "christian-kohler.npm-intellisense",
+    "github.github-vscode-theme",
+    "chadalen.vscode-jetbrains-icon-theme",
+    "alefragnani.project-manager"
+  ]
+}

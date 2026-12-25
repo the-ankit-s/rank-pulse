@@ -1,4 +1,5 @@
 ---
+
 name: final-key-diff-rescore
 description: Ingest revised or final answer keys via Hono/Drizzle, preview impacted roll numbers, freeze tentative snapshots, execute chunked idempotent batch re-scoring with rank diffs, and verify atomic rollback. Do NOT use for crowdsourced wrong-question detection or HTML parsing.
 ---
@@ -6,9 +7,11 @@ description: Ingest revised or final answer keys via Hono/Drizzle, preview impac
 # Final Answer-Key Ingestion & Score Diff Skill
 
 ## When to Use
+
 Use when building or operating the Admin Final Key Uploader, batch re-scoring worker, and candidate Live Tentative-to-Final Score Diff view.
 
 ## Workflow
+
 1. **Validate Final Key Payload (`zod`):** Verify all `question_id` and shift mappings against the exam cycle's question bank and allowed transitions (`RIGHT`, `BONUS`, `DROPPED`).
 2. **Dry-Run Impact Preview:** Query non-quarantined submissions to preview exact counts of impacted roll numbers per flip (`Wrong -> Right`, `Right -> Bonus`, `Wrong -> Dropped`, `Right -> Wrong`).
 3. **Freeze Tentative Snapshots:** Confirm `tentative_snapshot` rows (raw score, section marks, raw/normalized ranks, per-question statuses) are persisted and cached before writing `final_snapshot`.
