@@ -9,10 +9,7 @@ import {
 } from "@repo/shared";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
-import {
-  type CutoffPreferenceItem,
-  SAMPLE_PREFERENCE_CATALOG,
-} from "@/lib/sample-scorecard";
+import type { CutoffPreferenceItem } from "@/lib/public-api";
 
 export interface WhatIfAdjustedResult {
   rawScore: string;
@@ -50,8 +47,6 @@ export function computeWhatIfScore(options: {
   const absWrong5 = wrongMarks5 < 0n ? -wrongMarks5 : wrongMarks5;
   const baseRaw5 = parseDecimal(options.baseRawScore);
 
-  // Skipping a wrong guess recovers |wrongMarks|.
-  // Flipping a wrong silly mistake to right recovers |wrongMarks| + rightMarks.
   const skippedGain = mulDecimalInt(absWrong5, skipped);
   const flippedGain = mulDecimalInt(
     addDecimal(absWrong5, rightMarks5),
@@ -65,7 +60,6 @@ export function computeWhatIfScore(options: {
   const unattemptedCount = options.baseUnattemptedCount + skipped;
   const attemptedCount = rightCount + wrongCount;
 
-  // Format signed delta cleanly
   const deltaStr = formatDecimal(subDecimal(adjustedRaw, baseRaw5));
 
   return {
@@ -92,10 +86,11 @@ interface DiagnosticsState {
   setGuessesSkipped: (value: number) => void;
   setSillyMistakesFlipped: (value: number) => void;
   resetWhatIf: () => void;
+  setPreferences: (items: CutoffPreferenceItem[]) => void;
   movePreference: (index: number, direction: "up" | "down") => void;
   removePreference: (id: string) => void;
   addPreference: (item: CutoffPreferenceItem) => void;
-  resetPreferences: () => void;
+  resetPreferences: (catalog: CutoffPreferenceItem[]) => void;
 }
 
 export const useDiagnosticsStore = create<DiagnosticsState>()(
@@ -104,7 +99,7 @@ export const useDiagnosticsStore = create<DiagnosticsState>()(
     activeExamCycleId: null,
     guessesSkipped: 0,
     sillyMistakesFlipped: 0,
-    preferences: SAMPLE_PREFERENCE_CATALOG.slice(0, 3),
+    preferences: [],
 
     setActiveSubmission: (submission, examCycleId = null) =>
       set((state) => {
@@ -130,6 +125,11 @@ export const useDiagnosticsStore = create<DiagnosticsState>()(
         state.sillyMistakesFlipped = 0;
       }),
 
+    setPreferences: (items) =>
+      set((state) => {
+        state.preferences = items;
+      }),
+
     movePreference: (index, direction) =>
       set((state) => {
         const targetIndex = direction === "up" ? index - 1 : index + 1;
@@ -153,9 +153,9 @@ export const useDiagnosticsStore = create<DiagnosticsState>()(
         }
       }),
 
-    resetPreferences: () =>
+    resetPreferences: (catalog) =>
       set((state) => {
-        state.preferences = SAMPLE_PREFERENCE_CATALOG.slice(0, 3);
+        state.preferences = catalog.slice(0, 3);
       }),
   })),
 );

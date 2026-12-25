@@ -4,8 +4,14 @@ import type { QuestionFlipState } from "@repo/shared";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef } from "react";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
-import type { SampleQuestionDiffRow } from "@/lib/sample-scorecard";
+
+export interface LiveQuestionDiffRow {
+  questionId: string;
+  flipState: QuestionFlipState;
+  tentativeStatus: string;
+  finalStatus: string;
+  scoreDelta: string;
+}
 
 const FLIP_BADGE: Record<QuestionFlipState, BadgeVariant> = {
   WRONG_TO_RIGHT: "safe",
@@ -15,7 +21,7 @@ const FLIP_BADGE: Record<QuestionFlipState, BadgeVariant> = {
   UNATTEMPTED_TO_BONUS: "safe",
 };
 
-export function QuestionDiffTable({ rows }: { rows: SampleQuestionDiffRow[] }) {
+export function QuestionDiffTable({ rows }: { rows: LiveQuestionDiffRow[] }) {
   const parentRef = useRef<HTMLDivElement>(null);
 
   const rowVirtualizer = useVirtualizer({
@@ -26,71 +32,81 @@ export function QuestionDiffTable({ rows }: { rows: SampleQuestionDiffRow[] }) {
   });
 
   return (
-    <Card>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">
-          Question-by-Question Score Diff (Virtualized)
+    <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
+      <div className="flex items-center justify-between gap-2 bg-[var(--navy)] px-5 py-3 text-white">
+        <h2 className="text-xs font-bold">
+          Live Tentative-to-Final Score Diff
         </h2>
-        <Badge variant="neutral">{rows.length} questions</Badge>
+        <span className="text-[11px] text-blue-100 tabular-nums">
+          {rows.length} Flipped Question{rows.length === 1 ? "" : "s"}
+        </span>
       </div>
 
-      <div className="mt-3 grid grid-cols-[72px_92px_72px_72px_1fr_84px] border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground">
-        <span>Q.ID</span>
-        <span>Subject</span>
-        <span>Tent.</span>
-        <span>Final</span>
-        <span>Flip State</span>
-        <span className="text-right">Delta</span>
-      </div>
-
-      <section
-        ref={parentRef}
-        className="h-72 overflow-y-auto"
-        aria-label="Question diff virtualized list"
-      >
-        <div
-          style={{
-            height: `${rowVirtualizer.getTotalSize()}px`,
-            position: "relative",
-            width: "100%",
-          }}
-        >
-          {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-            const row = rows[virtualRow.index];
-            if (!row) return null;
-            return (
-              <div
-                key={row.questionId}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: `${virtualRow.size}px`,
-                  transform: `translateY(${virtualRow.start}px)`,
-                }}
-                className="grid grid-cols-[72px_92px_72px_72px_1fr_84px] items-center border-b border-border/60 px-3 text-xs"
-              >
-                <span className="font-mono font-medium">{row.questionId}</span>
-                <span>{row.subject}</span>
-                <span className="font-mono">{row.tentativeKey}</span>
-                <span className="font-mono">{row.finalKey}</span>
-                <span className="truncate pr-2">
-                  <Badge
-                    variant={FLIP_BADGE[row.flipState]}
-                    className="text-[10px]"
-                  >
-                    {row.flipState}
-                  </Badge>
-                </span>
-                <span className="text-right font-mono font-semibold">
-                  {row.scoreDelta}
-                </span>
-              </div>
-            );
-          })}
+      {rows.length === 0 ? (
+        <div className="px-5 py-8 text-center text-xs text-muted-foreground">
+          No revised or final answer-key question flips recorded for this
+          submission yet.
         </div>
-      </section>
-    </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-[84px_86px_86px_1fr_84px] border-b border-border bg-surface-muted/40 px-3 py-2 text-[11px] font-medium text-muted-foreground">
+            <span>Q.ID</span>
+            <span>Tentative</span>
+            <span>Final</span>
+            <span>Flip State</span>
+            <span className="text-right">Delta</span>
+          </div>
+
+          <section
+            ref={parentRef}
+            className="h-72 overflow-y-auto"
+            aria-label="Question score diff list"
+          >
+            <div
+              style={{
+                height: `${rowVirtualizer.getTotalSize()}px`,
+                position: "relative",
+                width: "100%",
+              }}
+            >
+              {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index];
+                if (!row) return null;
+                return (
+                  <div
+                    key={row.questionId}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    className="grid grid-cols-[84px_86px_86px_1fr_84px] items-center border-b border-border/60 px-3 text-xs tabular-nums"
+                  >
+                    <span className="font-mono font-medium">
+                      {row.questionId}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {row.tentativeStatus}
+                    </span>
+                    <span className="font-medium">{row.finalStatus}</span>
+                    <span>
+                      <Badge variant={FLIP_BADGE[row.flipState]}>
+                        {row.flipState}
+                      </Badge>
+                    </span>
+                    <span className="text-right font-mono font-semibold">
+                      {row.scoreDelta}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+    </section>
   );
 }

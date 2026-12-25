@@ -99,3 +99,41 @@ export async function recordParseAttempt(options: {
   const failed = events.filter((e) => e.failed).length;
   return computeStats(total, failed, thresholdPct);
 }
+
+/**
+ * Reads the current rolling 5-minute parse failure stats without recording a new event.
+ */
+export async function getParseFailureWindowStats(options: {
+  examCycleId: string;
+  thresholdPct?: string;
+  nowMs?: number;
+}): Promise<FailureWindowStats> {
+  const thresholdPct = options.thresholdPct ?? "2.00000";
+  const now = options.nowMs ?? Date.now();
+  const cutoff = now - FAILURE_WINDOW_MS;
+  const redis = getRedisClient();
+
+  if (redis) {
+    const totalKey = `rank-mitra:parse-win:total:${options.examCycleId}`;
+    const failKey = `rank-mitra:parse-win:fail:${options.examCycleId}`;
+    const pipeline = redis.multi();
+    pipeline.zremrangebyscore(totalKey, 0, cutoff);
+    pipeline.zcard(totalKey);
+    pipeline.zremrangebyscore(failKey, 0, cutoff);
+    pipeline.zcard(failKey);
+
+    const results = await pipeline.exec();
+    const total = Number(results?.[1]?.[1] ?? 0);
+    const failed = Number(results?.[3]?.[1] ?? 0);
+    return computeStats(total, failed, thresholdPct);
+  }
+
+  const events = (memoryWindows.get(options.examCycleId) ?? []).filter(
+    (e) => e.timestamp >= cutoff,
+  );
+  memoryWindows.set(options.examCycleId, events);
+
+  const total = events.length;
+  const failed = events.filter((e) => e.failed).length;
+  return computeStats(total, failed, thresholdPct);
+}

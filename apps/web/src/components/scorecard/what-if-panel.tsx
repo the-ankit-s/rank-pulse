@@ -49,7 +49,7 @@ export function WhatIfPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold">What-If Sliders</h2>
-          <Badge variant="info">Non-destructive preview</Badge>
+          <Badge variant="warning">Simulation Mode</Badge>
         </div>
         <Button variant="ghost" size="sm" onClick={resetWhatIf}>
           <RotateCcw className="h-3.5 w-3.5" />

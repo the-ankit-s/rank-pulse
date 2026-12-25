@@ -6,11 +6,11 @@ import type {
 } from "@repo/shared";
 import { replaceSafeRegex } from "./safe-regex";
 
-export function normalizeSection(
+export function tryNormalizeSection(
   rawSection: string,
   sectionMap: Record<string, NormalizedSubject>,
   defaultSubject?: NormalizedSubject,
-): NormalizedSubject {
+): NormalizedSubject | null {
   const cleaned = rawSection.replace(/\s+/g, " ").trim();
   const exact = sectionMap[cleaned];
   if (exact) return exact;
@@ -23,7 +23,16 @@ export function normalizeSection(
     }
   }
 
-  if (defaultSubject) return defaultSubject;
+  return defaultSubject ?? null;
+}
+
+export function normalizeSection(
+  rawSection: string,
+  sectionMap: Record<string, NormalizedSubject>,
+  defaultSubject?: NormalizedSubject,
+): NormalizedSubject {
+  const resolved = tryNormalizeSection(rawSection, sectionMap, defaultSubject);
+  if (resolved) return resolved;
   throw new Error(`Unmapped section header: "${rawSection}"`);
 }
 
@@ -31,7 +40,7 @@ export function normalizeOptionText(
   rawText: string,
   normalizer: ParserProfileConfig["optionNormalizer"],
 ): string {
-  let result = rawText;
+  let result = rawText.normalize("NFC");
   if (normalizer.trim) {
     result = result.trim();
   }
@@ -58,6 +67,17 @@ export function buildCanonicalOptionKey(normalizedText: string): string {
   return `opt_${digest}`;
 }
 
+const BUILTIN_UNATTEMPTED_TOKENS = [
+  "unattempted",
+  "not attempted",
+  "not answered",
+  "skipped",
+  "--",
+  "-",
+  "na",
+  "n/a",
+];
+
 function tokenMatches(value: string, tokens: string[]): boolean {
   const lowered = value.trim().toLowerCase();
   return tokens.some((token) => lowered === token.trim().toLowerCase());
@@ -73,13 +93,22 @@ export function classifyStatusToken(
   if (token.length > 0) {
     if (tokenMatches(token, tokenMap.bonus)) return "BONUS";
     if (tokenMatches(token, tokenMap.dropped)) return "DROPPED";
-    if (tokenMatches(token, tokenMap.unattempted)) return "UNATTEMPTED";
+    if (
+      tokenMatches(token, tokenMap.unattempted) ||
+      tokenMatches(token, BUILTIN_UNATTEMPTED_TOKENS)
+    ) {
+      return "UNATTEMPTED";
+    }
     if (tokenMatches(token, tokenMap.right)) return "RIGHT";
     if (tokenMatches(token, tokenMap.wrong)) return "WRONG";
   }
 
   const chosen = chosenOption.trim();
-  if (!chosen || tokenMatches(chosen, tokenMap.unattempted)) {
+  if (
+    !chosen ||
+    tokenMatches(chosen, tokenMap.unattempted) ||
+    tokenMatches(chosen, BUILTIN_UNATTEMPTED_TOKENS)
+  ) {
     return "UNATTEMPTED";
   }
 

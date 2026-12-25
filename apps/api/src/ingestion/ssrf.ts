@@ -116,10 +116,31 @@ export function isHostAllowed(
   return false;
 }
 
+export interface ValidateOutboundUrlOptions {
+  /** Dev-only exact loopback host:port list (e.g. ["localhost:4010"]). Must never be set in production. */
+  devLoopbackHosts?: string[];
+}
+
+function isDevLoopbackAllowed(
+  parsed: URL,
+  devLoopbackHosts?: string[],
+): boolean {
+  if (!devLoopbackHosts || devLoopbackHosts.length === 0) return false;
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isLoopback =
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  if (!isLoopback) return false;
+  const hostWithPort = parsed.host.toLowerCase();
+  return devLoopbackHosts.some(
+    (entry) => entry.trim().toLowerCase() === hostWithPort,
+  );
+}
+
 export async function validateOutboundUrl(
   rawUrl: string,
   allowedHosts: string[],
   resolver: DnsResolver = defaultDnsResolver,
+  options?: ValidateOutboundUrlOptions,
 ): Promise<URL> {
   let parsed: URL;
   try {
@@ -142,13 +163,28 @@ export async function validateOutboundUrl(
     );
   }
 
+  if (isDevLoopbackAllowed(parsed, options?.devLoopbackHosts)) {
+    return parsed;
+  }
+
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local")
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal")
   ) {
-    throw new SsrfBlockedError("Loopback/local hostnames are blocked");
+    throw new SsrfBlockedError("Loopback/local/internal hostnames are blocked");
+  }
+
+  if (parsed.port) {
+    const allowedPort = parsed.protocol === "https:" ? "443" : "80";
+    if (parsed.port !== allowedPort) {
+      throw new SsrfBlockedError(
+        `Non-standard port "${parsed.port}" is blocked for ${parsed.protocol}`,
+        "DISALLOWED_PORT",
+      );
+    }
   }
 
   if (allowedHosts.length === 0 || !isHostAllowed(hostname, allowedHosts)) {

@@ -18,15 +18,21 @@ import type {
   PaperLanguage,
   ParsedQuestion,
   ParsedStudentMetadata,
+  ParserFingerprint,
   ParserFixtureCase,
   ParserProfileConfig,
+  ParserStrategyType,
+  ParserTestFetchRequest,
   QuarantineReason,
   QuarantineStatus,
   RegionType,
+  SectionValidationIssue,
+  SelectorTraceEntry,
   ShadowDryRunResult,
   TieBreakerRule,
   UpdateExamCycleInput,
   VacancyBatchInput,
+  VariantRouteDiagnostic,
 } from "@repo/shared";
 import { useQuery } from "@tanstack/react-query";
 import { env } from "@/env";
@@ -75,10 +81,42 @@ export interface ParserSandboxResult {
   questionCount?: number;
   declaredChecksum?: string | null;
   answerDigestSha256?: string;
+  warnings?: SectionValidationIssue[];
   sampleQuestions?: ParsedQuestion[];
+  trace?: SelectorTraceEntry[];
+  durationMs?: number;
   error?: string;
   code?: string;
   failedFields?: string[];
+}
+
+export interface ParserPresetRow {
+  id: string;
+  label: string;
+  board: "SSC" | "RRB" | "EDUQUITY";
+  description: string;
+  profile: ParserProfileConfig;
+}
+
+export interface ParserVersionDetailRow extends ParserVersionRow {
+  profileJson: ParserProfileConfig;
+}
+
+export interface ParserFetchTestResult {
+  ok: boolean;
+  status?: number;
+  finalUrl?: string;
+  byteLength?: number;
+  contentType?: string;
+  durationMs: number;
+  html?: string;
+  error?: string;
+  code?: string;
+}
+
+export interface ParserSkeletonResult {
+  skeleton: string;
+  lineCount: number;
 }
 
 export interface ParserRegressionResult {
@@ -234,7 +272,136 @@ export interface NormalizationPresetMap {
   presets: Record<string, NormalizationFormulaConfig>;
 }
 
+export interface AdminOverviewResponse {
+  examCycleId: string;
+  rankRefreshAt: string | null;
+  parseFailureThresholdPct: string;
+  submissions: {
+    activeCount: number;
+    quarantinedCount: number;
+    totalCount: number;
+  };
+  parseWindow: {
+    total: number;
+    failed: number;
+    failureRatePct: string;
+    shouldCapture: boolean;
+  };
+  readiness: {
+    activeParserProfile: {
+      id: string;
+      version: number;
+      fixturePassCount: number;
+      fixtureTotalCount: number;
+      createdAt: string;
+    } | null;
+    activeNormalizationFormula: {
+      id: string;
+      version: number;
+      presetName: string | null;
+      goldenTestsPassed: boolean;
+      createdAt: string;
+    } | null;
+    activeAnswerKeyRelease: {
+      id: string;
+      version: number;
+      stage: string;
+      status: "DRAFT" | "FROZEN" | "PUBLISHED" | "ROLLED_BACK";
+    } | null;
+    attendanceRowCount: number;
+    vacancyRowCount: number;
+  };
+  counts: {
+    quarantinePendingCount: number;
+    objectionsOpenCount: number;
+    failedCapturesCount: number;
+    pendingModerationTotal: number;
+  };
+  needsAttention: {
+    quarantine: {
+      id: string;
+      rollNumber: string | null;
+      reason: QuarantineReason;
+      status: QuarantineStatus;
+      createdAt: string;
+    }[];
+    objections: {
+      id: string;
+      shiftKey: string;
+      questionId: string;
+      decision: "OPEN" | "VERIFIED" | "DISMISSED";
+      pinnedNote: string | null;
+      updatedAt: string;
+    }[];
+    failedCaptures: {
+      id: string;
+      rollNumber: string | null;
+      reason: QuarantineReason;
+      status: QuarantineStatus;
+      createdAt: string;
+    }[];
+  };
+  recentAuditLogs: {
+    id: string;
+    actorUserId: string;
+    actorRole: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    createdAt: string;
+  }[];
+}
+
+export interface ParserVariantRow {
+  id: string;
+  examCycleId: string;
+  variantKey: string;
+  label: string;
+  activeParserProfileId: string;
+  priority: number;
+  enabled: boolean;
+  updatedAt: string;
+  version: number;
+  strategyType: ParserStrategyType;
+  fingerprint: ParserFingerprint;
+  profileJson: ParserProfileConfig;
+}
+
+export interface GlobalParserTemplateRow {
+  id: string;
+  strategyType: ParserStrategyType;
+  variantKey: string;
+  priority: number;
+  fingerprint: ParserFingerprint;
+  profileJson: ParserProfileConfig;
+  notes: string | null;
+}
+
+export interface ParserRouterTestResult {
+  ok: boolean;
+  winner: {
+    variantId: string;
+    profileId: string;
+    version: number;
+    variantKey: string;
+    label: string;
+    strategyType: ParserStrategyType;
+  } | null;
+  diagnostics: VariantRouteDiagnostic[];
+  totalDurationMs: number;
+  questionCount: number;
+  metadata: ParsedStudentMetadata | null;
+  trace: SelectorTraceEntry[];
+}
+
 export const adminApi = {
+  getOverview: (examCycleId: string) =>
+    apiHttp<AdminOverviewResponse>(`/api/admin/overview/${examCycleId}`),
+  refreshRanks: (examCycleId: string) =>
+    apiHttp<{ examCycleId: string; rankRefreshAt: string | null }>(
+      `/api/admin/exam-cycles/${examCycleId}/refresh-ranks`,
+      { method: "POST" },
+    ),
   listExamCycles: () =>
     apiHttp<{ examCycles: AdminExamCycle[] }>("/api/admin/exam-cycles"),
   createExamCycle: (body: CreateExamCycleInput) =>
@@ -248,6 +415,79 @@ export const adminApi = {
       body,
     }),
 
+  listParserVariants: (examCycleId: string) =>
+    apiHttp<{ examCycleId: string; variants: ParserVariantRow[] }>(
+      `/api/admin/parser/variants/${examCycleId}`,
+    ),
+  updateParserVariant: (
+    variantId: string,
+    body: { enabled?: boolean; priority?: number; label?: string },
+  ) =>
+    apiHttp<{ variant: ParserVariantRow }>(
+      `/api/admin/parser/variants/${variantId}`,
+      { method: "PATCH", body },
+    ),
+  reorderParserVariants: (examCycleId: string, orderedVariantIds: string[]) =>
+    apiHttp<{ ok: boolean }>(
+      `/api/admin/parser/variants/${examCycleId}/reorder`,
+      { method: "POST", body: { orderedVariantIds } },
+    ),
+  rollbackParserVariant: (
+    examCycleId: string,
+    variantKey: string,
+    targetVersion: number,
+  ) =>
+    apiHttp<{ profile: ParserVersionDetailRow }>(
+      `/api/admin/parser/variants/${examCycleId}/${encodeURIComponent(variantKey)}/rollback`,
+      { method: "POST", body: { targetVersion } },
+    ),
+  listGlobalParserTemplates: () =>
+    apiHttp<{ templates: GlobalParserTemplateRow[] }>(
+      "/api/admin/parser/global-templates",
+    ),
+  cloneGlobalParserTemplate: (
+    templateId: string,
+    body: {
+      examCycleId: string;
+      variantKey: string;
+      label?: string;
+      priority?: number;
+    },
+  ) =>
+    apiHttp<{ profile: ParserVersionDetailRow; variant: ParserVariantRow }>(
+      `/api/admin/parser/global-templates/${templateId}/clone`,
+      { method: "POST", body },
+    ),
+  testParserRouter: (body: {
+    examCycleId: string;
+    html: string;
+    sourceUrl?: string;
+  }) =>
+    apiHttp<ParserRouterTestResult>("/api/admin/parser/router-test", {
+      method: "POST",
+      body,
+    }),
+  listParserPresets: () =>
+    apiHttp<{ presets: ParserPresetRow[] }>("/api/admin/parser/presets"),
+  getParserVersionDetail: (examCycleId: string, versionId: string) =>
+    apiHttp<{ profile: ParserVersionDetailRow }>(
+      `/api/admin/parser/versions/${examCycleId}/${versionId}`,
+    ),
+  testFetchParserUrl: (body: ParserTestFetchRequest) =>
+    apiHttp<ParserFetchTestResult>("/api/admin/parser/fetch-test", {
+      method: "POST",
+      body,
+    }),
+  readFailedCaptureHtmlText: async (quarantineId: string): Promise<string> => {
+    const res = await fetch(
+      `${env.NEXT_PUBLIC_API_URL}/api/admin/parser/failed-captures/${quarantineId}/html`,
+      { credentials: "include" },
+    );
+    if (!res.ok) {
+      throw new Error(`Failed to load capture (${res.status})`);
+    }
+    return res.text();
+  },
   listParserVersions: (examCycleId: string) =>
     apiHttp<{ examCycleId: string; versions: ParserVersionRow[] }>(
       `/api/admin/parser/versions/${examCycleId}`,
@@ -256,6 +496,14 @@ export const adminApi = {
     apiHttp<ParserSandboxResult>("/api/admin/parser/sandbox", {
       method: "POST",
       body: { profile, html },
+    }),
+  generateParserSkeleton: (
+    html: string,
+    options?: { maxLines?: number; collapseRepeats?: boolean },
+  ) =>
+    apiHttp<ParserSkeletonResult>("/api/admin/parser/skeleton", {
+      method: "POST",
+      body: { html, ...options },
     }),
   runParserRegression: (
     profile: ParserProfileConfig,
@@ -486,5 +734,14 @@ export function useAdminExamCycles(enabled = true) {
     queryKey: ["admin", "exam-cycles"],
     queryFn: adminApi.listExamCycles,
     enabled,
+  });
+}
+
+export function useAdminOverview(examCycleId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["admin", "overview", examCycleId],
+    queryFn: () => adminApi.getOverview(examCycleId),
+    enabled: enabled && Boolean(examCycleId),
+    refetchInterval: 30_000,
   });
 }

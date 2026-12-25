@@ -252,3 +252,13 @@ export type QuarantineReason = z.infer<typeof quarantineReasonSchema>;
 export const QUARANTINE_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
 export const quarantineStatusSchema = z.enum(QUARANTINE_STATUSES);
 export type QuarantineStatus = z.infer<typeof quarantineStatusSchema>;
+
+export const PARSER_STRATEGY_TYPES = [
+  "nested_block",
+  "flat_stream",
+  "table_matrix",
+  "embedded_json",
+  "response_plus_master_key",
+] as const;
+export const parserStrategyTypeSchema = z.enum(PARSER_STRATEGY_TYPES);
+export type ParserStrategyType = z.infer<typeof parserStrategyTypeSchema>;

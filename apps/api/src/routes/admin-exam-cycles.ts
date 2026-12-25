@@ -13,38 +13,46 @@ import {
 } from "../middleware/rbac";
 
 export const adminExamCyclesRouter = new Hono<{ Variables: AuthVariables }>()
-  .get("/", requireRole("SUPER_ADMIN", "KEY_MODERATOR"), async (c) => {
-    const db = getDb();
-    if (!db) {
-      return c.json({ error: "Database is not configured" }, 503);
-    }
+  .get(
+    "/",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"),
+    async (c) => {
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
 
-    const cycles = await db
-      .select()
-      .from(schema.examCycles)
-      .orderBy(desc(schema.examCycles.createdAt));
+      const cycles = await db
+        .select()
+        .from(schema.examCycles)
+        .orderBy(desc(schema.examCycles.createdAt));
 
-    return c.json({ examCycles: cycles });
-  })
-  .get("/:id", requireRole("SUPER_ADMIN", "KEY_MODERATOR"), async (c) => {
-    const id = c.req.param("id");
-    const db = getDb();
-    if (!db) {
-      return c.json({ error: "Database is not configured" }, 503);
-    }
+      return c.json({ examCycles: cycles });
+    },
+  )
+  .get(
+    "/:id",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"),
+    async (c) => {
+      const id = c.req.param("id");
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
 
-    const [cycle] = await db
-      .select()
-      .from(schema.examCycles)
-      .where(eq(schema.examCycles.id, id))
-      .limit(1);
+      const [cycle] = await db
+        .select()
+        .from(schema.examCycles)
+        .where(eq(schema.examCycles.id, id))
+        .limit(1);
 
-    if (!cycle) {
-      return c.json({ error: "Exam cycle not found" }, 404);
-    }
+      if (!cycle) {
+        return c.json({ error: "Exam cycle not found" }, 404);
+      }
 
-    return c.json({ examCycle: cycle });
-  })
+      return c.json({ examCycle: cycle });
+    },
+  )
   .post(
     "/",
     requireRole("SUPER_ADMIN"),
@@ -210,4 +218,72 @@ export const adminExamCyclesRouter = new Hono<{ Variables: AuthVariables }>()
 
       return c.json({ examCycle: updated });
     }),
+  )
+  .post(
+    "/:id/refresh-ranks",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    async (c) => {
+      const id = c.req.param("id");
+      if (!id) {
+        return c.json({ error: "Exam cycle id is required" }, 400);
+      }
+
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const actor = getAuthUser(c);
+      const actorRole =
+        actor.role === "SUPER_ADMIN" || actor.role === "KEY_MODERATOR"
+          ? actor.role
+          : "KEY_MODERATOR";
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+      const now = new Date();
+
+      const updated = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.id, id))
+          .limit(1);
+        if (!existing) return null;
+
+        const [row] = await tx
+          .update(schema.examCycles)
+          .set({
+            rankRefreshAt: now,
+            updatedAt: now,
+          })
+          .where(eq(schema.examCycles.id, id))
+          .returning();
+        if (!row) return null;
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole,
+          action: "EXAM_CYCLE_RANK_REFRESH",
+          targetType: "exam_cycle",
+          targetId: id,
+          beforeJson: {
+            rankRefreshAt: existing.rankRefreshAt?.toISOString() ?? null,
+          },
+          afterJson: { rankRefreshAt: now.toISOString() },
+          requestId,
+        });
+
+        return row;
+      });
+
+      if (!updated) {
+        return c.json({ error: "Exam cycle not found" }, 404);
+      }
+
+      await publishCacheInvalidation(CACHE_INVALIDATION_CHANNELS.analytics, id);
+
+      return c.json({
+        examCycleId: updated.id,
+        rankRefreshAt: updated.rankRefreshAt?.toISOString() ?? null,
+      });
+    },
   );

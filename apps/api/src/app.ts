@@ -22,6 +22,7 @@ import { adminObjectionsRouter } from "./routes/admin-objections";
 import { adminOperationsRouter } from "./routes/admin-operations";
 import { adminParserRouter } from "./routes/admin-parser";
 import { analyticsRouter } from "./routes/analytics";
+import { publicRouter } from "./routes/public";
 import { submissionsRouter } from "./routes/submissions";
 
 export function handleError(err: Error, c: Context) {
@@ -134,6 +135,7 @@ const app = new Hono()
         session: c.get("authSession"),
       }),
   )
+  .route("/api/public", publicRouter)
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
   .route("/api/admin/exam-cycles", adminExamCyclesRouter)

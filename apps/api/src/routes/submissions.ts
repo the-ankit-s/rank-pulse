@@ -29,8 +29,13 @@ import { and, desc, eq, getDb, schema } from "../lib/db";
 import { hashPasswordArgon2id, verifyPasswordArgon2id } from "../lib/password";
 import { logger } from "../logger";
 import { createScopedRateLimiter } from "../middleware/rate-limit";
-import { ParseFailureError, parseResponseSheetHtml } from "../parser/engine";
+import {
+  extractMultiPartLinks,
+  ParseFailureError,
+  parseMultiPartResponseSheets,
+} from "../parser/engine";
 import { getActiveExamCycleContext } from "../parser/profile-cache";
+import { routeAndParseWithVariants } from "../parser/router";
 
 const submissionRateLimiter = createScopedRateLimiter({
   scope: "submissions",
@@ -87,6 +92,7 @@ function getEffectiveAllowedHosts(
 async function ingestHtml(
   html: string,
   meta: IngestionMeta,
+  additionalHtmlPages: string[] = [],
 ): Promise<
   | { ok: true; data: SubmissionOutcome }
   | { ok: false; status: 404 | 422; body: Record<string, unknown> }
@@ -100,9 +106,48 @@ async function ingestHtml(
     };
   }
 
-  let parsed: ReturnType<typeof parseResponseSheetHtml>;
+  let parsed: ReturnType<typeof parseMultiPartResponseSheets>;
+  let matchedProfileId = context.parserProfileId;
+  let matchedProfileVersion = context.parserProfileVersion;
+  let matchedProfile = context.profile;
+  let matchedStrategyType = context.profile.strategyType;
+
   try {
-    parsed = parseResponseSheetHtml(html, context.profile);
+    if (additionalHtmlPages.length > 0) {
+      const routeTry = routeAndParseWithVariants({
+        html,
+        variants: context.variants,
+        sourceUrl: meta.sourceUrl,
+      });
+      if (routeTry.winner) {
+        matchedProfileId = routeTry.winner.profileId;
+        matchedProfileVersion = routeTry.winner.version;
+        matchedProfile = routeTry.winner.profile;
+        matchedStrategyType = routeTry.winner.strategyType;
+      }
+      parsed = parseMultiPartResponseSheets(
+        [html, ...additionalHtmlPages],
+        matchedProfile,
+      );
+    } else {
+      const routed = routeAndParseWithVariants({
+        html,
+        variants: context.variants,
+        sourceUrl: meta.sourceUrl,
+      });
+      if (!routed.parsed || !routed.winner) {
+        const firstErr = routed.diagnostics.find((d) => d.error)?.error;
+        throw new ParseFailureError(
+          firstErr ?? "No active parser variant matched this response sheet",
+          routed.trace.filter((t) => t.status === "FAILED").map((t) => t.field),
+        );
+      }
+      parsed = routed.parsed;
+      matchedProfileId = routed.winner.profileId;
+      matchedProfileVersion = routed.winner.version;
+      matchedProfile = routed.winner.profile;
+      matchedStrategyType = routed.winner.strategyType;
+    }
   } catch (err) {
     const failStats = await recordParseAttempt({
       examCycleId: meta.examCycleId,
@@ -215,7 +260,7 @@ async function ingestHtml(
   const quarantineEval = evaluateQuarantine({
     html,
     parsed,
-    profile: context.profile,
+    profile: matchedProfile,
     markingScheme: context.markingScheme,
     score,
     existingAnswerDigest,
@@ -265,7 +310,9 @@ async function ingestHtml(
           rawHtmlStorageKey,
           rawHtmlSha256,
           parsedPayload: parsed as unknown as Record<string, unknown>,
-          parserProfileId: context.parserProfileId,
+          parserProfileId: matchedProfileId,
+          matchedParserProfileId: matchedProfileId,
+          matchedStrategyType,
           isQuarantined: quarantineEval.quarantined,
         })
         .returning({ id: schema.submissions.id });
@@ -328,7 +375,7 @@ async function ingestHtml(
       metadata: parsed.metadata,
       score,
       subjectBreakdown,
-      parserProfileVersion: context.parserProfileVersion,
+      parserProfileVersion: matchedProfileVersion,
     },
   };
 }
@@ -367,7 +414,11 @@ export const submissionsRouter = new Hono()
           allowedHosts,
           timeoutMs: context.profile.fetch.timeoutMs,
           headers: context.profile.fetch.allowedHeaders,
+          encoding: context.profile.fetch.encoding,
+          retryCount: context.profile.fetch.retryCount,
           maxBytes: MAX_HTML_BYTES,
+          devLoopbackHosts:
+            env.NODE_ENV !== "production" ? env.DEV_ALLOWED_LOOPBACK_HOSTS : [],
         });
       } catch (err) {
         if (err instanceof SsrfBlockedError) {
@@ -384,18 +435,60 @@ export const submissionsRouter = new Hono()
         );
       }
 
-      const outcome = await ingestHtml(fetched.html, {
-        examCycleId: json.examCycleId,
-        verticalCategory: json.verticalCategory,
-        horizontalCategory: json.horizontalCategory,
-        gender: json.gender,
-        regionCode: json.regionCode,
-        paperLanguage: json.paperLanguage,
-        password: json.password,
-        extraFields: json.extraFields,
-        sourceType: "URL",
-        sourceUrl: fetched.finalUrl,
-      });
+      // Auto-fetch sibling multi-part pages (e.g. Eduquity PART-A..PART-D = 100 Qs total)
+      const siblingUrls = extractMultiPartLinks(
+        fetched.html,
+        context.profile,
+        fetched.finalUrl,
+      );
+      const additionalHtmlPages: string[] = [];
+      for (const siblingUrl of siblingUrls) {
+        try {
+          const siblingFetched = await fetchResponseSheetSafely({
+            url: siblingUrl,
+            allowedHosts,
+            timeoutMs: context.profile.fetch.timeoutMs,
+            headers: context.profile.fetch.allowedHeaders,
+            encoding: context.profile.fetch.encoding,
+            retryCount: context.profile.fetch.retryCount,
+            maxBytes: MAX_HTML_BYTES,
+            devLoopbackHosts:
+              env.NODE_ENV !== "production"
+                ? env.DEV_ALLOWED_LOOPBACK_HOSTS
+                : [],
+          });
+          additionalHtmlPages.push(siblingFetched.html);
+        } catch (err) {
+          if (err instanceof SsrfBlockedError) {
+            return c.json({ error: err.message, code: err.code }, 403);
+          }
+          logger.warn(
+            {
+              err,
+              examCycleId: json.examCycleId,
+              siblingUrl,
+            },
+            "Failed to fetch multi-part sibling response sheet page",
+          );
+        }
+      }
+
+      const outcome = await ingestHtml(
+        fetched.html,
+        {
+          examCycleId: json.examCycleId,
+          verticalCategory: json.verticalCategory,
+          horizontalCategory: json.horizontalCategory,
+          gender: json.gender,
+          regionCode: json.regionCode,
+          paperLanguage: json.paperLanguage,
+          password: json.password,
+          extraFields: json.extraFields,
+          sourceType: "URL",
+          sourceUrl: fetched.finalUrl,
+        },
+        additionalHtmlPages,
+      );
 
       if (!outcome.ok) {
         return c.json(outcome.body, outcome.status);

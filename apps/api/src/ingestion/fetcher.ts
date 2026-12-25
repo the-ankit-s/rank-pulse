@@ -21,8 +21,14 @@ export interface SafeFetchOptions {
   timeoutMs?: number;
   headers?: Record<string, string>;
   maxBytes?: number;
+  /** Response text encoding decoded via TextDecoder (default: "utf-8"). */
+  encoding?: string;
+  /** Transient retry count on network errors or HTTP 5xx (default: 0, max: 3). */
+  retryCount?: number;
   dnsResolver?: DnsResolver;
   fetchImpl?: typeof globalThis.fetch;
+  /** Dev-only exact loopback host:port allowlist (never set in production). */
+  devLoopbackHosts?: string[];
 }
 
 export interface SafeFetchResult {
@@ -51,6 +57,7 @@ function sanitizeHeaders(
 async function readBoundedText(
   response: Response,
   maxBytes: number,
+  encoding: string,
 ): Promise<{ text: string; byteLength: number }> {
   const declaredLen = response.headers.get("content-length");
   if (declaredLen && Number(declaredLen) > maxBytes) {
@@ -60,16 +67,20 @@ async function readBoundedText(
     );
   }
 
+  const decoder = new TextDecoder(
+    encoding as ConstructorParameters<typeof TextDecoder>[0],
+  );
+
   if (!response.body) {
-    const text = await response.text();
-    const byteLength = Buffer.byteLength(text, "utf8");
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    const byteLength = buffer.byteLength;
     if (byteLength > maxBytes) {
       throw new SsrfBlockedError(
         `Response exceeds ${maxBytes} byte limit`,
         "RESPONSE_TOO_LARGE",
       );
     }
-    return { text, byteLength };
+    return { text: decoder.decode(buffer), byteLength };
   }
 
   const reader = response.body.getReader();
@@ -92,35 +103,35 @@ async function readBoundedText(
   }
 
   const merged = Buffer.concat(chunks, total);
-  return { text: merged.toString("utf8"), byteLength: total };
+  return { text: decoder.decode(merged), byteLength: total };
 }
 
-/**
- * Fetches an official response-sheet URL via `ofetch` with strict allowlist SSRF checks,
- * DNS private-IP blocking, manual hop-by-hop redirect re-validation, and a 2 MB size cap.
- */
-export async function fetchResponseSheetSafely(
-  options: SafeFetchOptions,
-): Promise<SafeFetchResult> {
-  const maxBytes = options.maxBytes ?? MAX_HTML_BYTES;
-  const timeoutMs = options.timeoutMs ?? 10_000;
-  const headers = sanitizeHeaders(options.headers);
-  const fetcher = options.fetchImpl
-    ? createFetch({ fetch: options.fetchImpl })
-    : ofetch;
+class TransientFetchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TransientFetchError";
+  }
+}
 
-  let currentUrl = await validateOutboundUrl(
-    options.url,
-    options.allowedHosts,
-    options.dnsResolver,
-  );
+async function fetchOnceSafely(options: {
+  initialUrl: URL;
+  allowedHosts: string[];
+  timeoutMs: number;
+  headers: Record<string, string>;
+  maxBytes: number;
+  encoding: string;
+  dnsResolver?: DnsResolver;
+  fetcher: typeof ofetch;
+  devLoopbackHosts?: string[];
+}): Promise<SafeFetchResult> {
+  let currentUrl = options.initialUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const response = await fetcher.raw(currentUrl.toString(), {
+    const response = await options.fetcher.raw(currentUrl.toString(), {
       method: "GET",
-      headers,
+      headers: options.headers,
       redirect: "manual",
-      timeout: timeoutMs,
+      timeout: options.timeoutMs,
       ignoreResponseError: true,
       responseType: "stream",
     });
@@ -144,6 +155,7 @@ export async function fetchResponseSheetSafely(
         nextUrl,
         options.allowedHosts,
         options.dnsResolver,
+        { devLoopbackHosts: options.devLoopbackHosts },
       );
       if (
         currentUrl.protocol === "https:" &&
@@ -159,13 +171,22 @@ export async function fetchResponseSheetSafely(
     }
 
     if (!response.ok) {
+      if (response.status >= 500 && response.status < 600) {
+        throw new TransientFetchError(
+          `Upstream response-sheet fetch failed with status ${response.status}`,
+        );
+      }
       throw new Error(
         `Upstream response-sheet fetch failed with status ${response.status}`,
       );
     }
 
     const contentType = response.headers.get("content-type") ?? "";
-    const { text, byteLength } = await readBoundedText(response, maxBytes);
+    const { text, byteLength } = await readBoundedText(
+      response,
+      options.maxBytes,
+      options.encoding,
+    );
 
     if (
       contentType &&
@@ -187,4 +208,57 @@ export async function fetchResponseSheetSafely(
   }
 
   throw new SsrfBlockedError("Redirect loop detected", "TOO_MANY_REDIRECTS");
+}
+
+/**
+ * Fetches an official response-sheet URL via `ofetch` with strict allowlist SSRF checks,
+ * DNS private-IP blocking, manual hop-by-hop redirect re-validation, bounded decoding,
+ * optional transient retries, and a 2 MB size cap.
+ */
+export async function fetchResponseSheetSafely(
+  options: SafeFetchOptions,
+): Promise<SafeFetchResult> {
+  const maxBytes = options.maxBytes ?? MAX_HTML_BYTES;
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  const encoding = options.encoding?.trim() || "utf-8";
+  const maxRetries = Math.min(Math.max(options.retryCount ?? 0, 0), 3);
+  const headers = sanitizeHeaders(options.headers);
+  const fetcher = options.fetchImpl
+    ? createFetch({ fetch: options.fetchImpl })
+    : ofetch;
+
+  const initialUrl = await validateOutboundUrl(
+    options.url,
+    options.allowedHosts,
+    options.dnsResolver,
+    { devLoopbackHosts: options.devLoopbackHosts },
+  );
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fetchOnceSafely({
+        initialUrl,
+        allowedHosts: options.allowedHosts,
+        timeoutMs,
+        headers,
+        maxBytes,
+        encoding,
+        dnsResolver: options.dnsResolver,
+        fetcher,
+        devLoopbackHosts: options.devLoopbackHosts,
+      });
+    } catch (err) {
+      lastErr = err;
+      // Never retry SSRF blocks or non-transient 4xx errors.
+      if (err instanceof SsrfBlockedError) throw err;
+      if (!(err instanceof TransientFetchError) && attempt >= maxRetries) {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
 }

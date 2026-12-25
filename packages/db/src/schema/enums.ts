@@ -4,6 +4,7 @@ import {
   GENDERS,
   HORIZONTAL_CATEGORIES,
   PAPER_LANGUAGE_CODES,
+  PARSER_STRATEGY_TYPES,
   QUARANTINE_REASONS,
   QUARANTINE_STATUSES,
   REGION_TYPES,
@@ -41,4 +42,8 @@ export const quarantineReasonEnum = pgEnum(
 export const quarantineStatusEnum = pgEnum(
   "quarantine_status",
   QUARANTINE_STATUSES,
+);
+export const parserStrategyTypeEnum = pgEnum(
+  "parser_strategy_type",
+  PARSER_STRATEGY_TYPES,
 );

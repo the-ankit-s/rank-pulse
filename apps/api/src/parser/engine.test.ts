@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import type { ParserProfileConfig } from "@repo/shared";
+import { fetchResponseSheetSafely } from "../ingestion/fetcher";
+import { SsrfBlockedError } from "../ingestion/ssrf";
 import { ParseFailureError, parseResponseSheetHtml } from "./engine";
+import { applyHtmlPreTransforms } from "./pre-transforms";
 import {
   clearCycleContextOverrides,
   getActiveExamCycleContext,
@@ -8,14 +11,22 @@ import {
   registerCycleContextForTesting,
 } from "./profile-cache";
 import { assertSafeRegexPattern, UnsafeRegexError } from "./safe-regex";
+import { generateDomSkeleton } from "./skeleton";
+import { applyFieldTransforms } from "./transforms";
+import { validateSectionCounts } from "./validate";
 
 const BASE_PROFILE_V1: ParserProfileConfig = {
   schemaVersion: 1,
+  strategyType: "nested_block",
   fetch: {
     allowedHosts: ["ssc.digialm.com"],
     timeoutMs: 10_000,
     allowedHeaders: {},
+    encoding: "utf-8",
+    retryCount: 0,
   },
+  preTransforms: [],
+  skipUnknownSections: false,
   metadata: {
     candidateName: {
       selectors: [
@@ -26,6 +37,7 @@ const BASE_PROFILE_V1: ParserProfileConfig = {
         },
       ],
       regexGroup: 1,
+      transforms: [],
     },
     rollNumber: {
       selectors: [
@@ -33,57 +45,70 @@ const BASE_PROFILE_V1: ParserProfileConfig = {
         { type: "xpath", expr: "//tr[contains(.,'Roll Number')]/td[2]" },
       ],
       regexGroup: 1,
+      transforms: [],
     },
     dob: {
       selectors: [{ type: "xpath", expr: "//td[@data-field='dob']" }],
       regexGroup: 1,
+      transforms: [],
     },
     examDate: {
       selectors: [{ type: "css", expr: ".exam-date" }],
       regexGroup: 1,
+      transforms: [],
     },
     examTime: {
       selectors: [{ type: "css", expr: ".exam-time" }],
       regexGroup: 1,
+      transforms: [],
     },
     venue: {
       selectors: [{ type: "css", expr: ".venue" }],
       regexGroup: 1,
+      transforms: [],
     },
     examSubject: {
       selectors: [{ type: "css", expr: ".exam-subject" }],
       regexGroup: 1,
+      transforms: [],
     },
   },
   questionBlock: {
     container: {
       selectors: [{ type: "css", expr: ".question-pnl" }],
       regexGroup: 1,
+      transforms: [],
     },
     questionId: {
       selectors: [{ type: "css", expr: ".qid" }],
       regex: "(\\d+)",
       regexGroup: 1,
+      transforms: [],
     },
     section: {
       selectors: [{ type: "css", expr: ".section-name" }],
       regexGroup: 1,
+      transforms: [],
     },
     chosenOption: {
       selectors: [{ type: "css", expr: ".chosen" }],
       regexGroup: 1,
+      transforms: [],
     },
     officialKey: {
       selectors: [{ type: "css", expr: ".official-key" }],
       regexGroup: 1,
+      transforms: [],
     },
     optionTexts: {
       selectors: [{ type: "css", expr: "li.opt" }],
       regexGroup: 1,
+      transforms: [],
     },
     statusToken: {
       selectors: [{ type: "css", expr: ".status" }],
       regexGroup: 1,
+      transforms: [],
     },
   },
   tokenMap: {
@@ -323,5 +348,126 @@ describe("Declarative response-sheet parser engine", () => {
       await invalidateParserProfileCache(cycleId);
       clearCycleContextOverrides();
     }
+  });
+
+  it("supports declarative preTransforms, field transforms, and skipUnknownSections", () => {
+    const htmlWithNoise = SAMPLE_HTML_A.replace(
+      `<div class="qid">Q.ID: 9001</div>`,
+      `<!-- comment --><script>alert(1)</script><style>.x{}</style><span style="display: none">HIDDEN_VALUE</span><div class="qid">Q.ID: 9001</div>`,
+    )
+      .replace("2201099887", "  2201 099 887  ")
+      .replace(
+        `</body>`,
+        `<div class="question-pnl"><div class="qid">9999</div><div class="section-name">Mock Practice Section</div><div class="chosen">1</div><div class="official-key">1</div><div class="status">Right</div></div></body>`,
+      );
+
+    const cleaned = applyHtmlPreTransforms(htmlWithNoise, [
+      "strip_comments",
+      "strip_scripts",
+      "strip_styles",
+      "strip_hidden",
+    ]);
+    expect(cleaned).not.toContain("HIDDEN_VALUE");
+    expect(cleaned).not.toContain("alert(1)");
+    expect(cleaned).not.toContain("<!-- comment -->");
+
+    expect(applyFieldTransforms("  Abc 12-34  ", ["trim", "digits_only"])).toBe(
+      "1234",
+    );
+    expect(
+      applyFieldTransforms("e\u0301cole", ["normalize_unicode", "upper"]),
+    ).toBe("\u00c9COLE");
+
+    const profileWithUpgrades: ParserProfileConfig = {
+      ...BASE_PROFILE_V1,
+      preTransforms: ["strip_comments", "strip_scripts", "strip_hidden"],
+      skipUnknownSections: true,
+      metadata: {
+        ...BASE_PROFILE_V1.metadata,
+        rollNumber: {
+          ...BASE_PROFILE_V1.metadata.rollNumber,
+          transforms: ["trim", "remove_spaces", "digits_only"],
+        },
+      },
+      expectedSectionCounts: {
+        "Subject-1": 25,
+        "Subject-2": 1,
+      },
+    };
+
+    const parsed = parseResponseSheetHtml(htmlWithNoise, profileWithUpgrades);
+    expect(parsed.metadata.rollNumber).toBe("2201099887");
+    // Unknown section block 9999 was skipped
+    expect(parsed.questions).toHaveLength(5);
+    expect(parsed.warnings?.some((w) => w.type === "count_mismatch")).toBe(
+      true,
+    );
+    expect(parsed.warnings?.some((w) => w.type === "extra_section")).toBe(true);
+
+    const missingIssues = validateSectionCounts(parsed.questions.slice(0, 1), {
+      "Subject-1": 1,
+      "Subject-4": 25,
+    });
+    expect(missingIssues.some((w) => w.type === "missing_section")).toBe(true);
+  });
+
+  it("generates a text-free DOM skeleton collapsing repeated siblings", () => {
+    const html = `
+      <html><body>
+        <table id="resp">
+          <tr class="q"><td>Priya Sharma</td></tr>
+          <tr class="q"><td>2201099887</td></tr>
+          <tr class="q"><td>Secret Text</td></tr>
+          <tr class="q"><td>More Text</td></tr>
+        </table>
+      </body></html>
+    `;
+    const { skeleton, lineCount } = generateDomSkeleton(html, {
+      collapseRepeats: true,
+    });
+    expect(skeleton).toContain("<table#resp>");
+    expect(skeleton).toContain("×3 more <tr>");
+    expect(skeleton).not.toContain("Priya Sharma");
+    expect(skeleton).not.toContain("2201099887");
+    expect(lineCount).toBeGreaterThan(2);
+  });
+
+  it("blocks .internal hosts & non-standard ports and retries transient 5xx responses", async () => {
+    await expect(
+      fetchResponseSheetSafely({
+        url: "https://metadata.google.internal/computeMetadata/v1/",
+        allowedHosts: ["metadata.google.internal"],
+        dnsResolver: async () => ["93.184.216.34"],
+      }),
+    ).rejects.toThrow(SsrfBlockedError);
+
+    await expect(
+      fetchResponseSheetSafely({
+        url: "https://ssc.digialm.com:8443/sheet.html",
+        allowedHosts: ["ssc.digialm.com"],
+        dnsResolver: async () => ["93.184.216.34"],
+      }),
+    ).rejects.toMatchObject({ code: "DISALLOWED_PORT" });
+
+    let calls = 0;
+    const fetched = await fetchResponseSheetSafely({
+      url: "https://ssc.digialm.com/sheet.html",
+      allowedHosts: ["ssc.digialm.com"],
+      retryCount: 1,
+      encoding: "utf-8",
+      dnsResolver: async () => ["93.184.216.34"],
+      fetchImpl: (async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Response("Temporary Error", { status: 503 });
+        }
+        return new Response("<html><body>ok-after-retry</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }) as unknown as typeof globalThis.fetch,
+    });
+    expect(calls).toBe(2);
+    expect(fetched.html).toContain("ok-after-retry");
   });
 });

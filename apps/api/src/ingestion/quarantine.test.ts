@@ -17,6 +17,7 @@ import { calculateGenericScore } from "./scoring";
 
 const MIN_PROFILE: ParserProfileConfig = {
   schemaVersion: 1,
+  strategyType: "nested_block",
   fetch: { allowedHosts: [], timeoutMs: 5000, allowedHeaders: {} },
   metadata: {
     candidateName: { selectors: [{ type: "css", expr: ".n" }], regexGroup: 1 },

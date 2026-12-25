@@ -13,6 +13,7 @@ describe("API env validation", () => {
       BETTER_AUTH_URL: "http://localhost:3001",
       LOG_LEVEL: "info",
       LOG_PRETTY: undefined,
+      DEV_ALLOWED_LOOPBACK_HOSTS: [],
     });
   });
 
@@ -40,6 +41,7 @@ describe("API env validation", () => {
       BETTER_AUTH_URL: "https://api.example.com",
       LOG_LEVEL: "warn",
       LOG_PRETTY: false,
+      DEV_ALLOWED_LOOPBACK_HOSTS: [],
     });
 
     expect(parseEnv({ LOG_PRETTY: "true" }).LOG_PRETTY).toBe(true);
@@ -56,6 +58,15 @@ describe("API env validation", () => {
           "postgresql://postgres:postgres@localhost:5432/rank_mitra",
       }),
     ).toThrow("BETTER_AUTH_SECRET is required in production");
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL:
+          "postgresql://postgres:postgres@localhost:5432/rank_mitra",
+        BETTER_AUTH_SECRET: "a".repeat(32),
+        DEV_ALLOWED_LOOPBACK_HOSTS: "localhost:4010",
+      }),
+    ).toThrow("DEV_ALLOWED_LOOPBACK_HOSTS must be empty in production");
   });
 
   it("rejects invalid PORT, CORS_ORIGIN, and LOG_LEVEL", () => {

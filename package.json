@@ -22,6 +22,7 @@
     "db:migrate": "dotenv -e .env -- pnpm --filter @repo/db db:migrate",
     "db:studio": "dotenv -e .env -- pnpm --filter @repo/db db:studio",
     "db:seed:admin": "pnpm --filter @repo/db seed:admin",
+    "mock:ssc": "bun scripts/mock-ssc-server/server.ts",
     "check:deps": "manypkg check",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",

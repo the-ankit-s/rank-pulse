@@ -1,15 +1,24 @@
 import {
+  cloneGlobalTemplateSchema,
   type ParserFixtureCase,
   type ParserProfileConfig,
   parserPublishSchema,
   parserRegressionRequestSchema,
   parserRollbackSchema,
+  parserRouterTestRequestSchema,
   parserSandboxRequestSchema,
+  parserSkeletonRequestSchema,
+  parserTestFetchRequestSchema,
+  variantReorderSchema,
+  variantRollbackSchema,
+  variantUpdateSchema,
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import { env } from "../env";
+import { fetchResponseSheetSafely, MAX_HTML_BYTES } from "../ingestion/fetcher";
+import { SsrfBlockedError } from "../ingestion/ssrf";
 import { readUnstrippedCapture, sha256Hex } from "../lib/capture-storage";
 import { and, desc, eq, getDb, schema } from "../lib/db";
 import {
@@ -17,8 +26,17 @@ import {
   getAuthUser,
   requireRole,
 } from "../middleware/rbac";
-import { ParseFailureError, parseResponseSheetHtml } from "../parser/engine";
-import { invalidateParserProfileCache } from "../parser/profile-cache";
+import { BUILTIN_PARSER_PRESETS } from "../parser/presets";
+import {
+  getActiveExamCycleContext,
+  invalidateParserProfileCache,
+} from "../parser/profile-cache";
+import { routeAndParseWithVariants } from "../parser/router";
+import { generateDomSkeleton } from "../parser/skeleton";
+import {
+  dispatchParseStrategy,
+  dispatchTraceStrategy,
+} from "../parser/strategies/registry";
 
 export interface FixtureResult {
   id: string;
@@ -41,7 +59,7 @@ export function runParserFixtureSuite(
 } {
   const results: FixtureResult[] = fixtures.map((fixture) => {
     try {
-      const parsed = parseResponseSheetHtml(fixture.html, profile);
+      const parsed = dispatchParseStrategy(fixture.html, profile);
       const countOk = parsed.questions.length === fixture.expectedQuestionCount;
       const rollOk =
         !fixture.expectedRollNumber ||
@@ -103,6 +121,95 @@ export function runParserFixtureSuite(
 const uuidParamSchema = z.uuid();
 
 export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
+  .get("/presets", requireRole("SUPER_ADMIN", "KEY_MODERATOR"), (c) =>
+    c.json({ presets: BUILTIN_PARSER_PRESETS }),
+  )
+  .get(
+    "/versions/:examCycleId/:versionId",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    async (c) => {
+      const examCycleId = c.req.param("examCycleId");
+      const versionId = c.req.param("versionId");
+      if (
+        !uuidParamSchema.safeParse(examCycleId).success ||
+        !uuidParamSchema.safeParse(versionId).success
+      ) {
+        return c.json({ error: "Invalid UUID parameter" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const [row] = await db
+        .select()
+        .from(schema.parserProfiles)
+        .where(
+          and(
+            eq(schema.parserProfiles.examCycleId, examCycleId),
+            eq(schema.parserProfiles.id, versionId),
+          ),
+        )
+        .limit(1);
+      if (!row) {
+        return c.json({ error: "Parser profile version not found" }, 404);
+      }
+      return c.json({ profile: row });
+    },
+  )
+  .post(
+    "/fetch-test",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    defineHandler({ json: parserTestFetchRequestSchema })(
+      async (c, { json }) => {
+        const start = performance.now();
+        try {
+          const result = await fetchResponseSheetSafely({
+            url: json.url,
+            allowedHosts: json.fetch.allowedHosts,
+            timeoutMs: json.fetch.timeoutMs,
+            headers: json.fetch.allowedHeaders,
+            encoding: json.fetch.encoding,
+            retryCount: json.fetch.retryCount,
+            maxBytes: MAX_HTML_BYTES,
+            devLoopbackHosts:
+              env.NODE_ENV !== "production"
+                ? env.DEV_ALLOWED_LOOPBACK_HOSTS
+                : [],
+          });
+          return c.json({
+            ok: true,
+            status: 200,
+            finalUrl: result.finalUrl,
+            byteLength: result.byteLength,
+            contentType: result.contentType,
+            durationMs: Math.round((performance.now() - start) * 100) / 100,
+            html: result.html,
+          });
+        } catch (err) {
+          if (err instanceof SsrfBlockedError) {
+            return c.json(
+              {
+                ok: false,
+                error: err.message,
+                code: err.code,
+                durationMs: Math.round((performance.now() - start) * 100) / 100,
+              },
+              403,
+            );
+          }
+          return c.json(
+            {
+              ok: false,
+              error:
+                err instanceof Error ? err.message : "Failed to fetch live URL",
+              durationMs: Math.round((performance.now() - start) * 100) / 100,
+            },
+            502,
+          );
+        }
+      },
+    ),
+  )
   .get(
     "/versions/:examCycleId",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
@@ -140,27 +247,34 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
     defineHandler({ json: parserSandboxRequestSchema })((c, { json }) => {
       try {
-        const parsed = parseResponseSheetHtml(json.html, json.profile);
+        const traced = dispatchTraceStrategy(json.html, json.profile);
+        if (!traced.parsed) {
+          return c.json(
+            {
+              ok: false,
+              code: traced.code ?? "PARSE_FAILED",
+              error: traced.error ?? "Parser sandbox error",
+              failedFields: traced.failedFields ?? [],
+              trace: traced.trace,
+              durationMs: traced.durationMs,
+            },
+            422,
+          );
+        }
+
+        const parsed = traced.parsed;
         return c.json({
           ok: true,
           metadata: parsed.metadata,
           questionCount: parsed.questions.length,
           declaredChecksum: parsed.declaredChecksum,
           answerDigestSha256: parsed.answerDigestSha256,
-          sampleQuestions: parsed.questions.slice(0, 10),
+          warnings: parsed.warnings ?? [],
+          sampleQuestions: parsed.questions,
+          trace: traced.trace,
+          durationMs: traced.durationMs,
         });
       } catch (err) {
-        if (err instanceof ParseFailureError) {
-          return c.json(
-            {
-              ok: false,
-              code: err.code,
-              error: err.message,
-              failedFields: err.failedFields,
-            },
-            422,
-          );
-        }
         return c.json(
           {
             ok: false,
@@ -172,11 +286,464 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
     }),
   )
   .post(
+    "/skeleton",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    defineHandler({ json: parserSkeletonRequestSchema })((c, { json }) => {
+      const result = generateDomSkeleton(json.html, {
+        maxLines: json.maxLines,
+        collapseRepeats: json.collapseRepeats,
+      });
+      return c.json(result);
+    }),
+  )
+  .post(
     "/regression",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
     defineHandler({ json: parserRegressionRequestSchema })((c, { json }) => {
       const suite = runParserFixtureSuite(json.profile, json.fixtures);
       return c.json(suite, suite.allPassed ? 200 : 422);
+    }),
+  )
+  .post(
+    "/router-test",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    defineHandler({ json: parserRouterTestRequestSchema })(
+      async (c, { json }) => {
+        const context = await getActiveExamCycleContext(json.examCycleId);
+        if (!context) {
+          return c.json(
+            { error: "Exam cycle or active parser variants not found" },
+            404,
+          );
+        }
+        const routed = routeAndParseWithVariants({
+          html: json.html,
+          variants: context.variants,
+          sourceUrl: json.sourceUrl,
+        });
+        return c.json({
+          ok: Boolean(routed.parsed && routed.winner),
+          winner: routed.winner
+            ? {
+                variantId: routed.winner.variantId,
+                profileId: routed.winner.profileId,
+                version: routed.winner.version,
+                variantKey: routed.winner.variantKey,
+                label: routed.winner.label,
+                strategyType: routed.winner.strategyType,
+              }
+            : null,
+          diagnostics: routed.diagnostics,
+          totalDurationMs: routed.totalDurationMs,
+          questionCount: routed.parsed?.questions.length ?? 0,
+          metadata: routed.parsed?.metadata ?? null,
+          trace: routed.trace,
+        });
+      },
+    ),
+  )
+  .get(
+    "/global-templates",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    async (c) => {
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const templates = await db
+        .select()
+        .from(schema.parserProfiles)
+        .where(eq(schema.parserProfiles.isGlobalTemplate, true))
+        .orderBy(schema.parserProfiles.priority);
+      return c.json({ templates });
+    },
+  )
+  .post(
+    "/global-templates/:templateId/clone",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: cloneGlobalTemplateSchema })(async (c, { json }) => {
+      const templateId = c.req.param("templateId") ?? "";
+      if (!uuidParamSchema.safeParse(templateId).success) {
+        return c.json({ error: "Invalid templateId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const cloned = await db.transaction(async (tx) => {
+        const [tpl] = await tx
+          .select()
+          .from(schema.parserProfiles)
+          .where(
+            and(
+              eq(schema.parserProfiles.id, templateId),
+              eq(schema.parserProfiles.isGlobalTemplate, true),
+            ),
+          )
+          .limit(1);
+        if (!tpl) return null;
+
+        const [latest] = await tx
+          .select({ version: schema.parserProfiles.version })
+          .from(schema.parserProfiles)
+          .where(eq(schema.parserProfiles.examCycleId, json.examCycleId))
+          .orderBy(desc(schema.parserProfiles.version))
+          .limit(1);
+
+        const nextVersion = (latest?.version ?? 0) + 1;
+        const [inserted] = await tx
+          .insert(schema.parserProfiles)
+          .values({
+            examCycleId: json.examCycleId,
+            version: nextVersion,
+            strategyType: tpl.strategyType,
+            variantKey: json.variantKey,
+            priority: json.priority,
+            isGlobalTemplate: false,
+            fingerprint: tpl.fingerprint,
+            profileJson: tpl.profileJson,
+            checksum: tpl.checksum,
+            fixturePassCount: 0,
+            fixtureTotalCount: 0,
+            notes: `Cloned from global template "${tpl.variantKey}"`,
+            createdBy: actor.id,
+          })
+          .returning();
+        if (!inserted) return null;
+
+        const [variant] = await tx
+          .insert(schema.examCycleParserVariants)
+          .values({
+            examCycleId: json.examCycleId,
+            variantKey: json.variantKey,
+            label: json.label ?? `${json.variantKey} (${tpl.strategyType})`,
+            activeParserProfileId: inserted.id,
+            priority: json.priority,
+            enabled: true,
+          })
+          .onConflictDoUpdate({
+            target: [
+              schema.examCycleParserVariants.examCycleId,
+              schema.examCycleParserVariants.variantKey,
+            ],
+            set: {
+              activeParserProfileId: inserted.id,
+              priority: json.priority,
+              label: json.label ?? `${json.variantKey} (${tpl.strategyType})`,
+              updatedAt: new Date(),
+            },
+          })
+          .returning();
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_TEMPLATE_CLONE",
+          targetType: "exam_cycle",
+          targetId: json.examCycleId,
+          beforeJson: { templateId },
+          afterJson: {
+            parserProfileId: inserted.id,
+            variantKey: json.variantKey,
+            strategyType: tpl.strategyType,
+          },
+          requestId,
+        });
+
+        return { profile: inserted, variant };
+      });
+
+      if (!cloned) {
+        return c.json({ error: "Global template not found" }, 404);
+      }
+
+      await invalidateParserProfileCache(json.examCycleId);
+      return c.json(cloned, 201);
+    }),
+  )
+  .get(
+    "/variants/:examCycleId",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
+    async (c) => {
+      const examCycleId = c.req.param("examCycleId");
+      if (!uuidParamSchema.safeParse(examCycleId).success) {
+        return c.json({ error: "Invalid examCycleId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const rows = await db
+        .select({
+          id: schema.examCycleParserVariants.id,
+          examCycleId: schema.examCycleParserVariants.examCycleId,
+          variantKey: schema.examCycleParserVariants.variantKey,
+          label: schema.examCycleParserVariants.label,
+          activeParserProfileId:
+            schema.examCycleParserVariants.activeParserProfileId,
+          priority: schema.examCycleParserVariants.priority,
+          enabled: schema.examCycleParserVariants.enabled,
+          updatedAt: schema.examCycleParserVariants.updatedAt,
+          version: schema.parserProfiles.version,
+          strategyType: schema.parserProfiles.strategyType,
+          fingerprint: schema.parserProfiles.fingerprint,
+          profileJson: schema.parserProfiles.profileJson,
+        })
+        .from(schema.examCycleParserVariants)
+        .innerJoin(
+          schema.parserProfiles,
+          eq(
+            schema.examCycleParserVariants.activeParserProfileId,
+            schema.parserProfiles.id,
+          ),
+        )
+        .where(eq(schema.examCycleParserVariants.examCycleId, examCycleId))
+        .orderBy(schema.examCycleParserVariants.priority);
+
+      return c.json({ examCycleId, variants: rows });
+    },
+  )
+  .patch(
+    "/variants/:variantId",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: variantUpdateSchema })(async (c, { json }) => {
+      const variantId = c.req.param("variantId") ?? "";
+      if (!uuidParamSchema.safeParse(variantId).success) {
+        return c.json({ error: "Invalid variantId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const updated = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(schema.examCycleParserVariants)
+          .where(eq(schema.examCycleParserVariants.id, variantId))
+          .limit(1);
+        if (!existing) return null;
+
+        const [row] = await tx
+          .update(schema.examCycleParserVariants)
+          .set({
+            ...(json.enabled !== undefined ? { enabled: json.enabled } : {}),
+            ...(json.priority !== undefined ? { priority: json.priority } : {}),
+            ...(json.label !== undefined ? { label: json.label } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.examCycleParserVariants.id, variantId))
+          .returning();
+        if (!row) return null;
+
+        // Mirror highest-priority enabled variant onto exam_cycles.active_parser_profile_id.
+        const [top] = await tx
+          .select()
+          .from(schema.examCycleParserVariants)
+          .where(
+            and(
+              eq(schema.examCycleParserVariants.examCycleId, row.examCycleId),
+              eq(schema.examCycleParserVariants.enabled, true),
+            ),
+          )
+          .orderBy(schema.examCycleParserVariants.priority)
+          .limit(1);
+        if (top) {
+          await tx
+            .update(schema.examCycles)
+            .set({
+              activeParserProfileId: top.activeParserProfileId,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.examCycles.id, row.examCycleId));
+        }
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_VARIANT_UPDATE",
+          targetType: "exam_cycle_parser_variant",
+          targetId: variantId,
+          beforeJson: existing as unknown as Record<string, unknown>,
+          afterJson: row as unknown as Record<string, unknown>,
+          requestId,
+        });
+
+        return row;
+      });
+
+      if (!updated) {
+        return c.json({ error: "Parser variant not found" }, 404);
+      }
+
+      await invalidateParserProfileCache(updated.examCycleId);
+      return c.json({ variant: updated });
+    }),
+  )
+  .post(
+    "/variants/:examCycleId/reorder",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: variantReorderSchema })(async (c, { json }) => {
+      const examCycleId = c.req.param("examCycleId") ?? "";
+      if (!uuidParamSchema.safeParse(examCycleId).success) {
+        return c.json({ error: "Invalid examCycleId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      await db.transaction(async (tx) => {
+        for (let i = 0; i < json.orderedVariantIds.length; i++) {
+          const vid = json.orderedVariantIds[i];
+          if (!vid) continue;
+          await tx
+            .update(schema.examCycleParserVariants)
+            .set({ priority: (i + 1) * 10, updatedAt: new Date() })
+            .where(
+              and(
+                eq(schema.examCycleParserVariants.id, vid),
+                eq(schema.examCycleParserVariants.examCycleId, examCycleId),
+              ),
+            );
+        }
+
+        const [top] = await tx
+          .select()
+          .from(schema.examCycleParserVariants)
+          .where(
+            and(
+              eq(schema.examCycleParserVariants.examCycleId, examCycleId),
+              eq(schema.examCycleParserVariants.enabled, true),
+            ),
+          )
+          .orderBy(schema.examCycleParserVariants.priority)
+          .limit(1);
+        if (top) {
+          await tx
+            .update(schema.examCycles)
+            .set({
+              activeParserProfileId: top.activeParserProfileId,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.examCycles.id, examCycleId));
+        }
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_VARIANT_REORDER",
+          targetType: "exam_cycle",
+          targetId: examCycleId,
+          beforeJson: null,
+          afterJson: { orderedVariantIds: json.orderedVariantIds },
+          requestId,
+        });
+      });
+
+      await invalidateParserProfileCache(examCycleId);
+      return c.json({ ok: true });
+    }),
+  )
+  .post(
+    "/variants/:examCycleId/:variantKey/rollback",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: variantRollbackSchema })(async (c, { json }) => {
+      const examCycleId = c.req.param("examCycleId") ?? "";
+      const variantKey = c.req.param("variantKey") ?? "";
+      if (!uuidParamSchema.safeParse(examCycleId).success || !variantKey) {
+        return c.json({ error: "Invalid examCycleId or variantKey" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const rolledBack = await db.transaction(async (tx) => {
+        const [profileRow] = await tx
+          .select()
+          .from(schema.parserProfiles)
+          .where(
+            and(
+              eq(schema.parserProfiles.examCycleId, examCycleId),
+              eq(schema.parserProfiles.variantKey, variantKey),
+              eq(schema.parserProfiles.version, json.targetVersion),
+            ),
+          )
+          .limit(1);
+        if (!profileRow) return null;
+
+        const [variant] = await tx
+          .update(schema.examCycleParserVariants)
+          .set({
+            activeParserProfileId: profileRow.id,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(schema.examCycleParserVariants.examCycleId, examCycleId),
+              eq(schema.examCycleParserVariants.variantKey, variantKey),
+            ),
+          )
+          .returning();
+
+        const [top] = await tx
+          .select()
+          .from(schema.examCycleParserVariants)
+          .where(
+            and(
+              eq(schema.examCycleParserVariants.examCycleId, examCycleId),
+              eq(schema.examCycleParserVariants.enabled, true),
+            ),
+          )
+          .orderBy(schema.examCycleParserVariants.priority)
+          .limit(1);
+        if (top) {
+          await tx
+            .update(schema.examCycles)
+            .set({
+              activeParserProfileId: top.activeParserProfileId,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.examCycles.id, examCycleId));
+        }
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_VARIANT_ROLLBACK",
+          targetType: "exam_cycle_parser_variant",
+          targetId: variant?.id ?? examCycleId,
+          beforeJson: { variantKey },
+          afterJson: {
+            variantKey,
+            version: profileRow.version,
+            profileId: profileRow.id,
+          },
+          requestId,
+        });
+
+        return { profile: profileRow, variant };
+      });
+
+      if (!rolledBack) {
+        return c.json(
+          { error: "Target parser version for this variant not found" },
+          404,
+        );
+      }
+
+      await invalidateParserProfileCache(examCycleId);
+      return c.json(rolledBack);
     }),
   )
   .post(
@@ -241,6 +808,16 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
           .values({
             examCycleId: json.examCycleId,
             version: nextVersion,
+            strategyType: json.profile.strategyType,
+            variantKey: json.variantKey,
+            priority: json.priority ?? 100,
+            isGlobalTemplate: false,
+            fingerprint: json.profile.fingerprint ?? {
+              hostPatterns: [],
+              requiredSelectors: [],
+              forbiddenSelectors: [],
+              textMarkers: [],
+            },
             profileJson: json.profile,
             checksum,
             fixturePassCount: suite.passCount,
@@ -251,6 +828,32 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
           .returning();
 
         if (!inserted) return null;
+
+        await tx
+          .insert(schema.examCycleParserVariants)
+          .values({
+            examCycleId: json.examCycleId,
+            variantKey: json.variantKey,
+            label:
+              json.label ?? `${json.variantKey} (${json.profile.strategyType})`,
+            activeParserProfileId: inserted.id,
+            priority: json.priority ?? 100,
+            enabled: true,
+          })
+          .onConflictDoUpdate({
+            target: [
+              schema.examCycleParserVariants.examCycleId,
+              schema.examCycleParserVariants.variantKey,
+            ],
+            set: {
+              activeParserProfileId: inserted.id,
+              ...(json.priority !== undefined
+                ? { priority: json.priority }
+                : {}),
+              ...(json.label ? { label: json.label } : {}),
+              updatedAt: new Date(),
+            },
+          });
 
         await tx
           .update(schema.examCycles)

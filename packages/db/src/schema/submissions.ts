@@ -12,6 +12,7 @@ import {
   genderEnum,
   horizontalCategoryEnum,
   paperLanguageEnum,
+  parserStrategyTypeEnum,
   submissionSourceEnum,
   verticalCategoryEnum,
 } from "./enums";
@@ -59,6 +60,13 @@ export const submissions = pgTable(
     parserProfileId: uuid("parser_profile_id")
       .notNull()
       .references(() => parserProfiles.id, { onDelete: "restrict" }),
+    matchedParserProfileId: uuid("matched_parser_profile_id").references(
+      () => parserProfiles.id,
+      { onDelete: "restrict" },
+    ),
+    matchedStrategyType: parserStrategyTypeEnum("matched_strategy_type")
+      .notNull()
+      .default("nested_block"),
     isQuarantined: boolean("is_quarantined").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -86,5 +94,9 @@ export const submissions = pgTable(
         table.regionCode,
       )
       .where(sql`${table.isQuarantined} = false`),
+    index("submissions_cycle_strategy_idx").on(
+      table.examCycleId,
+      table.matchedStrategyType,
+    ),
   ],
 );

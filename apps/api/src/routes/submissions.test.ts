@@ -13,6 +13,7 @@ const TEST_CYCLE_ID = "00000000-0000-4000-8000-000000000901";
 
 const TEST_PROFILE: ParserProfileConfig = {
   schemaVersion: 1,
+  strategyType: "nested_block",
   fetch: {
     allowedHosts: ["ssc.digialm.com"],
     timeoutMs: 5000,

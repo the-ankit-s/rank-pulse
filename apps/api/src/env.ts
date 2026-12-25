@@ -12,6 +12,18 @@ const envSchema = z
     BETTER_AUTH_SECRET: z.string().min(32).optional(),
     BETTER_AUTH_URL: z.url().default("http://localhost:3001"),
     CAPTURE_ENCRYPTION_KEY: z.string().min(1).optional(),
+    /** Dev-only exact loopback host:port allowlist (e.g. "localhost:4010") for local mock servers. Forbidden in production. */
+    DEV_ALLOWED_LOOPBACK_HOSTS: z
+      .string()
+      .optional()
+      .transform((val) =>
+        val
+          ? val
+              .split(",")
+              .map((h) => h.trim().toLowerCase())
+              .filter(Boolean)
+          : [],
+      ),
     LOG_LEVEL: z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
@@ -34,6 +46,13 @@ const envSchema = z
           code: "custom",
           path: ["BETTER_AUTH_SECRET"],
           message: "BETTER_AUTH_SECRET is required in production",
+        });
+      }
+      if (data.DEV_ALLOWED_LOOPBACK_HOSTS.length > 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["DEV_ALLOWED_LOOPBACK_HOSTS"],
+          message: "DEV_ALLOWED_LOOPBACK_HOSTS must be empty in production",
         });
       }
     }

@@ -123,4 +123,51 @@ describe("SSRF guard and safe ofetch fetcher", () => {
       }),
     ).rejects.toThrow(SsrfBlockedError);
   });
+
+  it("blocks IPv6 NAT64/Teredo/6to4, HTTPS->HTTP downgrades, and scopes devLoopbackHosts to exact host:port", async () => {
+    expect(isBlockedIp("64:ff9b::127.0.0.1")).toBe(true);
+    expect(isBlockedIp("2001:0000:4136:e378:8000:63bf:3fff:fdd2")).toBe(true);
+    expect(isBlockedIp("2002:7f00:0001::1")).toBe(true);
+
+    const downgradeFetch = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://ssc.digialm.com/sheet.html" },
+      })) as unknown as typeof globalThis.fetch;
+
+    await expect(
+      fetchResponseSheetSafely({
+        url: "https://ssc.digialm.com/sheet.html",
+        allowedHosts: ["ssc.digialm.com"],
+        dnsResolver: publicDns,
+        fetchImpl: downgradeFetch,
+      }),
+    ).rejects.toThrow(SsrfBlockedError);
+
+    const allowedLocal = await validateOutboundUrl(
+      "http://localhost:4010/ViewCandResponse.aspx?enckey=abc",
+      ["ssc.digialm.com"],
+      publicDns,
+      { devLoopbackHosts: ["localhost:4010"] },
+    );
+    expect(allowedLocal.host).toBe("localhost:4010");
+
+    await expect(
+      validateOutboundUrl(
+        "http://localhost:3001/health",
+        ["ssc.digialm.com"],
+        publicDns,
+        { devLoopbackHosts: ["localhost:4010"] },
+      ),
+    ).rejects.toThrow(SsrfBlockedError);
+
+    await expect(
+      validateOutboundUrl(
+        "http://169.254.169.254/latest/meta-data/",
+        ["ssc.digialm.com"],
+        publicDns,
+        { devLoopbackHosts: ["localhost:4010", "169.254.169.254:80"] },
+      ),
+    ).rejects.toThrow(SsrfBlockedError);
+  });
 });

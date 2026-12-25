@@ -19,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { SAMPLE_SHIFTS } from "@/lib/sample-scorecard";
 
 const ALL_REGION_OPTIONS = [
   ...INDIAN_STATES_UTS.map((s) => ({ code: s.code, label: s.label })),
@@ -38,7 +37,11 @@ export const scorecardFilterParsers = {
   ),
 };
 
-export function ScorecardFilters() {
+export function ScorecardFilters({
+  availableShifts = [],
+}: {
+  availableShifts?: string[];
+}) {
   const [filters, setFilters] = useQueryStates(scorecardFilterParsers);
 
   return (
@@ -182,7 +185,7 @@ export function ScorecardFilters() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">All Shifts</SelectItem>
-              {SAMPLE_SHIFTS.map((s) => (
+              {availableShifts.map((s) => (
                 <SelectItem key={s} value={s}>
                   {s.replace("|", " · ")}
                 </SelectItem>

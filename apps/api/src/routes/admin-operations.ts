@@ -10,6 +10,8 @@ import {
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
+import { z } from "zod";
+import { getParseFailureWindowStats } from "../ingestion/failure-tracker";
 import { and, desc, eq, getDb, schema, sql } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
@@ -33,7 +35,259 @@ function toAdminRole(role: string): AdminRole {
   return "SUPPORT";
 }
 
+const uuidParamSchema = z.uuid();
+
 export const adminOperationsRouter = new Hono<{ Variables: AuthVariables }>()
+  // --- Live Command Center Overview ---
+  .get(
+    "/overview/:examCycleId",
+    requireRole("SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"),
+    async (c) => {
+      const examCycleId = c.req.param("examCycleId");
+      if (!uuidParamSchema.safeParse(examCycleId).success) {
+        return c.json({ error: "Invalid examCycleId UUID" }, 400);
+      }
+
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const actor = getAuthUser(c);
+      const canSeeModeration =
+        actor.role === "SUPER_ADMIN" || actor.role === "KEY_MODERATOR";
+
+      const [cycle] = await db
+        .select()
+        .from(schema.examCycles)
+        .where(eq(schema.examCycles.id, examCycleId))
+        .limit(1);
+
+      if (!cycle) {
+        return c.json({ error: "Exam cycle not found" }, 404);
+      }
+
+      const [
+        submissionCountsRows,
+        parserRows,
+        formulaRows,
+        releaseRows,
+        attendanceCountRows,
+        vacancyCountRows,
+        quarantinePendingCountRows,
+        objectionsOpenCountRows,
+        failedCapturesCountRows,
+        quarantinePreviewRows,
+        objectionsPreviewRows,
+        failedCapturesPreviewRows,
+        recentAuditRows,
+        parseWindow,
+      ] = await Promise.all([
+        db
+          .select({
+            activeCount: sql<number>`count(*) filter (where ${schema.submissions.isQuarantined} = false)::int`,
+            quarantinedCount: sql<number>`count(*) filter (where ${schema.submissions.isQuarantined} = true)::int`,
+            totalCount: sql<number>`count(*)::int`,
+          })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.examCycleId, examCycleId)),
+        cycle.activeParserProfileId
+          ? db
+              .select({
+                id: schema.parserProfiles.id,
+                version: schema.parserProfiles.version,
+                fixturePassCount: schema.parserProfiles.fixturePassCount,
+                fixtureTotalCount: schema.parserProfiles.fixtureTotalCount,
+                createdAt: schema.parserProfiles.createdAt,
+              })
+              .from(schema.parserProfiles)
+              .where(eq(schema.parserProfiles.id, cycle.activeParserProfileId))
+              .limit(1)
+          : Promise.resolve([]),
+        cycle.activeNormalizationFormulaId
+          ? db
+              .select({
+                id: schema.normalizationFormulas.id,
+                version: schema.normalizationFormulas.version,
+                presetName: schema.normalizationFormulas.presetName,
+                goldenTestsPassed:
+                  schema.normalizationFormulas.goldenTestsPassed,
+                createdAt: schema.normalizationFormulas.createdAt,
+              })
+              .from(schema.normalizationFormulas)
+              .where(
+                eq(
+                  schema.normalizationFormulas.id,
+                  cycle.activeNormalizationFormulaId,
+                ),
+              )
+              .limit(1)
+          : Promise.resolve([]),
+        cycle.activeAnswerKeyReleaseId
+          ? db
+              .select({
+                id: schema.answerKeyReleases.id,
+                version: schema.answerKeyReleases.version,
+                stage: schema.answerKeyReleases.stage,
+                status: schema.answerKeyReleases.status,
+              })
+              .from(schema.answerKeyReleases)
+              .where(
+                eq(schema.answerKeyReleases.id, cycle.activeAnswerKeyReleaseId),
+              )
+              .limit(1)
+          : Promise.resolve([]),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.expectedAttendance)
+          .where(eq(schema.expectedAttendance.examCycleId, examCycleId)),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.postVacancies)
+          .where(eq(schema.postVacancies.examCycleId, examCycleId)),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.quarantine)
+          .where(
+            and(
+              eq(schema.quarantine.examCycleId, examCycleId),
+              eq(schema.quarantine.status, "PENDING"),
+            ),
+          ),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.objectionReviews)
+          .where(
+            and(
+              eq(schema.objectionReviews.examCycleId, examCycleId),
+              eq(schema.objectionReviews.decision, "OPEN"),
+            ),
+          ),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(schema.quarantine)
+          .where(
+            and(
+              eq(schema.quarantine.examCycleId, examCycleId),
+              eq(schema.quarantine.reason, "PARSE_FAILURE_CAPTURE"),
+              eq(schema.quarantine.status, "PENDING"),
+            ),
+          ),
+        canSeeModeration
+          ? db
+              .select({
+                id: schema.quarantine.id,
+                rollNumber: schema.quarantine.rollNumber,
+                reason: schema.quarantine.reason,
+                status: schema.quarantine.status,
+                createdAt: schema.quarantine.createdAt,
+              })
+              .from(schema.quarantine)
+              .where(
+                and(
+                  eq(schema.quarantine.examCycleId, examCycleId),
+                  eq(schema.quarantine.status, "PENDING"),
+                ),
+              )
+              .orderBy(desc(schema.quarantine.createdAt))
+              .limit(5)
+          : Promise.resolve([]),
+        canSeeModeration
+          ? db
+              .select({
+                id: schema.objectionReviews.id,
+                shiftKey: schema.objectionReviews.shiftKey,
+                questionId: schema.objectionReviews.questionId,
+                decision: schema.objectionReviews.decision,
+                pinnedNote: schema.objectionReviews.pinnedNote,
+                updatedAt: schema.objectionReviews.updatedAt,
+              })
+              .from(schema.objectionReviews)
+              .where(
+                and(
+                  eq(schema.objectionReviews.examCycleId, examCycleId),
+                  eq(schema.objectionReviews.decision, "OPEN"),
+                ),
+              )
+              .orderBy(desc(schema.objectionReviews.updatedAt))
+              .limit(5)
+          : Promise.resolve([]),
+        canSeeModeration
+          ? db
+              .select({
+                id: schema.quarantine.id,
+                rollNumber: schema.quarantine.rollNumber,
+                reason: schema.quarantine.reason,
+                status: schema.quarantine.status,
+                createdAt: schema.quarantine.createdAt,
+              })
+              .from(schema.quarantine)
+              .where(
+                and(
+                  eq(schema.quarantine.examCycleId, examCycleId),
+                  eq(schema.quarantine.reason, "PARSE_FAILURE_CAPTURE"),
+                  eq(schema.quarantine.status, "PENDING"),
+                ),
+              )
+              .orderBy(desc(schema.quarantine.createdAt))
+              .limit(5)
+          : Promise.resolve([]),
+        db
+          .select({
+            id: schema.auditLogs.id,
+            actorUserId: schema.auditLogs.actorUserId,
+            actorRole: schema.auditLogs.actorRole,
+            action: schema.auditLogs.action,
+            targetType: schema.auditLogs.targetType,
+            targetId: schema.auditLogs.targetId,
+            createdAt: schema.auditLogs.createdAt,
+          })
+          .from(schema.auditLogs)
+          .orderBy(desc(schema.auditLogs.createdAt))
+          .limit(6),
+        getParseFailureWindowStats({
+          examCycleId,
+          thresholdPct: cycle.parseFailureThresholdPct,
+        }),
+      ]);
+
+      const submissionCounts = submissionCountsRows[0] ?? {
+        activeCount: 0,
+        quarantinedCount: 0,
+        totalCount: 0,
+      };
+      const quarantinePendingCount = quarantinePendingCountRows[0]?.count ?? 0;
+      const objectionsOpenCount = objectionsOpenCountRows[0]?.count ?? 0;
+      const failedCapturesCount = failedCapturesCountRows[0]?.count ?? 0;
+
+      return c.json({
+        examCycleId,
+        rankRefreshAt: cycle.rankRefreshAt?.toISOString() ?? null,
+        parseFailureThresholdPct: cycle.parseFailureThresholdPct,
+        submissions: submissionCounts,
+        parseWindow,
+        readiness: {
+          activeParserProfile: parserRows[0] ?? null,
+          activeNormalizationFormula: formulaRows[0] ?? null,
+          activeAnswerKeyRelease: releaseRows[0] ?? null,
+          attendanceRowCount: attendanceCountRows[0]?.count ?? 0,
+          vacancyRowCount: vacancyCountRows[0]?.count ?? 0,
+        },
+        counts: {
+          quarantinePendingCount,
+          objectionsOpenCount,
+          failedCapturesCount,
+          pendingModerationTotal: quarantinePendingCount + objectionsOpenCount,
+        },
+        needsAttention: {
+          quarantine: quarantinePreviewRows,
+          objections: objectionsPreviewRows,
+          failedCaptures: failedCapturesPreviewRows,
+        },
+        recentAuditLogs: recentAuditRows,
+      });
+    },
+  )
   // --- Quarantine Review ---
   .get(
     "/quarantine/:examCycleId",

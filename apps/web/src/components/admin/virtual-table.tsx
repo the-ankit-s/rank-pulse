@@ -21,6 +21,7 @@ export interface VirtualTableProps<T> {
   heightClassName?: string;
   emptyMessage?: string;
   rowClassName?: (row: T, index: number) => string | undefined;
+  onRowClick?: (row: T, index: number) => void;
 }
 
 export function VirtualTable<T>({
@@ -32,6 +33,7 @@ export function VirtualTable<T>({
   heightClassName = "h-80",
   emptyMessage = "No records found.",
   rowClassName,
+  onRowClick,
 }: VirtualTableProps<T>) {
   const parentRef = useRef<HTMLDivElement>(null);
 
@@ -51,7 +53,7 @@ export function VirtualTable<T>({
       <div className="min-w-[640px]">
         <div
           style={{ gridTemplateColumns }}
-          className="grid items-center gap-2 border-b border-border bg-surface-muted/50 px-3 py-2 text-xs font-medium text-muted-foreground"
+          className="grid items-center gap-2 overflow-y-hidden border-b border-border bg-surface-muted/50 px-3 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]"
         >
           {columns.map((col) => (
             <span
@@ -70,7 +72,10 @@ export function VirtualTable<T>({
         ) : (
           <section
             ref={parentRef}
-            className={cn("overflow-y-auto", heightClassName)}
+            className={cn(
+              "overflow-y-auto [scrollbar-gutter:stable]",
+              heightClassName,
+            )}
             aria-label={ariaLabel}
           >
             <div
@@ -83,34 +88,80 @@ export function VirtualTable<T>({
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const row = rows[virtualRow.index];
                 if (row === undefined) return null;
+                const rowStyle = {
+                  position: "absolute" as const,
+                  top: 0,
+                  left: 0,
+                  width: "100%",
+                  height: `${virtualRow.size}px`,
+                  transform: `translateY(${virtualRow.start}px)`,
+                  gridTemplateColumns,
+                };
+                const cells = columns.map((col) => (
+                  <div
+                    key={col.key}
+                    className={cn(
+                      "min-w-0 truncate",
+                      col.align === "right" && "text-right",
+                    )}
+                  >
+                    {col.render(row, virtualRow.index)}
+                  </div>
+                ));
+
+                if (onRowClick) {
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: virtualized CSS grid row contains interactive cell controls
+                    <div
+                      key={getRowKey(row, virtualRow.index)}
+                      style={rowStyle}
+                      role="row"
+                      tabIndex={0}
+                      className={cn(
+                        "grid cursor-pointer items-center gap-2 border-b border-border/60 px-3 text-xs transition-colors hover:bg-surface-muted/60",
+                        rowClassName?.(row, virtualRow.index),
+                      )}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (
+                          target.closest(
+                            "button, a, input, select, textarea, [role='menuitem']",
+                          )
+                        ) {
+                          return;
+                        }
+                        onRowClick(row, virtualRow.index);
+                      }}
+                      onKeyDown={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (
+                          target.closest(
+                            "button, a, input, select, textarea, [role='menuitem']",
+                          )
+                        ) {
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onRowClick(row, virtualRow.index);
+                        }
+                      }}
+                    >
+                      {cells}
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={getRowKey(row, virtualRow.index)}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      height: `${virtualRow.size}px`,
-                      transform: `translateY(${virtualRow.start}px)`,
-                      gridTemplateColumns,
-                    }}
+                    style={rowStyle}
                     className={cn(
                       "grid items-center gap-2 border-b border-border/60 px-3 text-xs",
                       rowClassName?.(row, virtualRow.index),
                     )}
                   >
-                    {columns.map((col) => (
-                      <div
-                        key={col.key}
-                        className={cn(
-                          "min-w-0 truncate",
-                          col.align === "right" && "text-right",
-                        )}
-                      >
-                        {col.render(row, virtualRow.index)}
-                      </div>
-                    ))}
+                    {cells}
                   </div>
                 );
               })}

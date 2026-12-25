@@ -4,6 +4,7 @@ import {
   horizontalCategorySchema,
   normalizedSubjectSchema,
   paperLanguageSchema,
+  parserStrategyTypeSchema,
   quarantineReasonSchema,
   regionCodeSchema,
   verticalCategorySchema,
@@ -49,27 +50,184 @@ export const extraFieldDefSchema = z.object({
 });
 export type ExtraFieldDef = z.infer<typeof extraFieldDefSchema>;
 
+export const htmlPreTransformSchema = z.enum([
+  "strip_comments",
+  "strip_scripts",
+  "strip_styles",
+  "strip_hidden",
+]);
+export type HtmlPreTransform = z.infer<typeof htmlPreTransformSchema>;
+
+export const fieldTransformSchema = z.enum([
+  "trim",
+  "lower",
+  "upper",
+  "digits_only",
+  "remove_spaces",
+  "normalize_unicode",
+]);
+export type FieldTransform = z.infer<typeof fieldTransformSchema>;
+
 export const selectorEntrySchema = z.object({
   type: z.enum(["css", "xpath"]).default("css"),
   expr: z.string().min(1).max(300),
 });
 export type SelectorEntry = z.infer<typeof selectorEntrySchema>;
 
+export const selectorFilterSchema = z.object({
+  excludeDescendantTag: z.string().min(1).max(32).optional(),
+  mustContainText: z.string().min(1).max(100).optional(),
+  mustContainTag: z.string().min(1).max(32).optional(),
+  excludeTextContaining: z.string().min(1).max(100).optional(),
+  afterRowContaining: z.string().min(1).max(100).optional(),
+});
+export type SelectorFilter = z.infer<typeof selectorFilterSchema>;
+
 export const parserSelectorChainSchema = z.object({
   selectors: z.array(selectorEntrySchema).min(1),
   attribute: z.string().min(1).max(100).optional(),
   regex: z.string().min(1).max(200).optional(),
   regexGroup: z.number().int().min(0).max(10).default(1),
+  transforms: z.array(fieldTransformSchema).optional(),
+  optional: z.boolean().optional(),
+  filter: selectorFilterSchema.optional(),
 });
 export type ParserSelectorChain = z.infer<typeof parserSelectorChainSchema>;
 
-export const parserProfileConfigSchema = z.object({
-  schemaVersion: z.literal(1),
-  fetch: z.object({
-    allowedHosts: z.array(z.string().min(1)).default([]),
-    timeoutMs: z.number().int().min(500).max(30_000).default(10_000),
-    allowedHeaders: z.record(z.string(), z.string()).default({}),
+export const colorStatusConfigSchema = z.object({
+  indicatorSelector: selectorEntrySchema,
+  rightColors: z.array(z.string().min(1)).min(1),
+  wrongColors: z.array(z.string().min(1)).min(1),
+  correctKeyColors: z.array(z.string().min(1)).min(1),
+  unattemptedColors: z.array(z.string().min(1)).default(["gray", "grey"]),
+});
+export type ColorStatusConfig = z.infer<typeof colorStatusConfigSchema>;
+
+export const multiPartFetchConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  partLinkSelector: selectorEntrySchema,
+  maxParts: z.number().int().min(2).max(10).default(4),
+  /**
+   * Optional declarative sibling-page URL expansion for ASP.NET WebForms postback
+   * response sheets (where part buttons are `<input type="submit">` instead of `<a href>`).
+   */
+  siblingUrlPattern: z
+    .object({
+      markerSelector: selectorEntrySchema.optional(),
+      matchRegex: z.string().min(1).max(200),
+      pageNames: z.array(z.string().min(1).max(120)).min(2).max(10),
+    })
+    .optional(),
+});
+export type MultiPartFetchConfig = z.infer<typeof multiPartFetchConfigSchema>;
+
+export const parserFingerprintSchema = z.object({
+  hostPatterns: z.array(z.string().min(1).max(255)).default([]),
+  requiredSelectors: z.array(selectorEntrySchema).default([]),
+  forbiddenSelectors: z.array(selectorEntrySchema).default([]),
+  textMarkers: z.array(z.string().min(1).max(200)).default([]),
+  minQuestionCount: z.number().int().positive().optional(),
+});
+export type ParserFingerprint = z.infer<typeof parserFingerprintSchema>;
+
+export const nestedBlockQuestionConfigSchema = z.object({
+  container: parserSelectorChainSchema,
+  questionId: parserSelectorChainSchema,
+  section: parserSelectorChainSchema,
+  sectionFallback: parserSelectorChainSchema.optional(),
+  chosenOption: parserSelectorChainSchema,
+  officialKey: parserSelectorChainSchema,
+  optionTexts: parserSelectorChainSchema,
+  optionRows: parserSelectorChainSchema.optional(),
+  optionImageAttr: z.string().min(1).max(50).optional(),
+  colorStatus: colorStatusConfigSchema.optional(),
+  statusToken: parserSelectorChainSchema.optional(),
+});
+
+export const flatStreamConfigSchema = z.object({
+  rootSelector: selectorEntrySchema,
+  childSelector: selectorEntrySchema.default({ type: "css", expr: "> *" }),
+  sectionStart: parserSelectorChainSchema,
+  questionStart: parserSelectorChainSchema,
+  questionId: parserSelectorChainSchema,
+  chosenOption: parserSelectorChainSchema.optional(),
+  officialKey: parserSelectorChainSchema.optional(),
+  optionItem: parserSelectorChainSchema.optional(),
+  statusToken: parserSelectorChainSchema.optional(),
+  stopAt: selectorEntrySchema.optional(),
+});
+export type FlatStreamConfig = z.infer<typeof flatStreamConfigSchema>;
+
+export const tableMatrixConfigSchema = z.object({
+  tableSelector: selectorEntrySchema,
+  headerRowSelector: selectorEntrySchema.optional(),
+  dataRowSelector: selectorEntrySchema.optional(),
+  columns: z.object({
+    questionId: z.string().min(1),
+    section: z.string().min(1).optional(),
+    chosenOption: z.string().min(1),
+    officialKey: z.string().min(1).optional(),
+    statusToken: z.string().min(1).optional(),
+    optionTexts: z.string().min(1).optional(),
   }),
+  headerAliases: z.record(z.string(), z.array(z.string().min(1))).default({}),
+});
+export type TableMatrixConfig = z.infer<typeof tableMatrixConfigSchema>;
+
+export const embeddedJsonConfigSchema = z.object({
+  scriptSelector: selectorEntrySchema.optional(),
+  extractionRegex: z.string().min(1).max(200),
+  regexGroup: z.number().int().min(0).max(10).default(1),
+  rootPath: z.string().max(200).default(""),
+  candidatePathMap: z.object({
+    candidateName: z.string().min(1).max(200),
+    rollNumber: z.string().min(1).max(200),
+    dob: z.string().max(200).optional(),
+    examDate: z.string().min(1).max(200),
+    examTime: z.string().min(1).max(200),
+    venue: z.string().min(1).max(200),
+    examSubject: z.string().min(1).max(200),
+  }),
+  questionsPath: z.string().min(1).max(200),
+  questionPathMap: z.object({
+    questionId: z.string().min(1).max(200),
+    section: z.string().max(200).optional(),
+    chosenOption: z.string().min(1).max(200),
+    officialKey: z.string().max(200).optional(),
+    statusToken: z.string().max(200).optional(),
+    optionsPath: z.string().max(200).optional(),
+  }),
+});
+export type EmbeddedJsonConfig = z.infer<typeof embeddedJsonConfigSchema>;
+
+export const responseKeyJoinConfigSchema = z.object({
+  rowSelector: parserSelectorChainSchema,
+  questionId: parserSelectorChainSchema,
+  chosenOption: parserSelectorChainSchema,
+  section: parserSelectorChainSchema.optional(),
+  optionTexts: parserSelectorChainSchema.optional(),
+  fallbackMasterKeyReleaseId: z.uuid().optional(),
+});
+export type ResponseKeyJoinConfig = z.infer<typeof responseKeyJoinConfigSchema>;
+
+export const parserFetchConfigSchema = z.object({
+  allowedHosts: z.array(z.string().min(1)).default([]),
+  timeoutMs: z.number().int().min(500).max(30_000).default(10_000),
+  allowedHeaders: z.record(z.string(), z.string()).default({}),
+  encoding: z.string().min(1).max(32).optional(),
+  retryCount: z.number().int().min(0).max(3).optional(),
+});
+export type ParserFetchConfig = z.infer<typeof parserFetchConfigSchema>;
+
+const parserProfileBaseSchema = z.object({
+  schemaVersion: z.literal(1),
+  fetch: parserFetchConfigSchema,
+  preTransforms: z.array(htmlPreTransformSchema).optional(),
+  skipUnknownSections: z.boolean().optional(),
+  expectedSectionCounts: z
+    .partialRecord(normalizedSubjectSchema, z.number().int().positive())
+    .optional(),
+  fingerprint: parserFingerprintSchema.optional(),
   metadata: z.object({
     candidateName: parserSelectorChainSchema,
     rollNumber: parserSelectorChainSchema,
@@ -79,15 +237,7 @@ export const parserProfileConfigSchema = z.object({
     venue: parserSelectorChainSchema,
     examSubject: parserSelectorChainSchema,
   }),
-  questionBlock: z.object({
-    container: parserSelectorChainSchema,
-    questionId: parserSelectorChainSchema,
-    section: parserSelectorChainSchema,
-    chosenOption: parserSelectorChainSchema,
-    officialKey: parserSelectorChainSchema,
-    optionTexts: parserSelectorChainSchema,
-    statusToken: parserSelectorChainSchema.optional(),
-  }),
+  multiPart: multiPartFetchConfigSchema.optional(),
   tokenMap: z.object({
     right: z.array(z.string().min(1)).min(1),
     wrong: z.array(z.string().min(1)).min(1),
@@ -113,7 +263,63 @@ export const parserProfileConfigSchema = z.object({
     .default({ requiredMarkers: [], rejectScriptTags: false }),
   expectedQuestionCount: z.number().int().positive().optional(),
 });
+
+export const nestedBlockProfileSchema = parserProfileBaseSchema.extend({
+  strategyType: z.literal("nested_block"),
+  questionBlock: nestedBlockQuestionConfigSchema,
+});
+
+export const flatStreamProfileSchema = parserProfileBaseSchema.extend({
+  strategyType: z.literal("flat_stream"),
+  stream: flatStreamConfigSchema,
+  questionBlock: nestedBlockQuestionConfigSchema.optional(),
+});
+
+export const tableMatrixProfileSchema = parserProfileBaseSchema.extend({
+  strategyType: z.literal("table_matrix"),
+  tableMatrix: tableMatrixConfigSchema,
+  questionBlock: nestedBlockQuestionConfigSchema.optional(),
+});
+
+export const embeddedJsonProfileSchema = parserProfileBaseSchema.extend({
+  strategyType: z.literal("embedded_json"),
+  embeddedJson: embeddedJsonConfigSchema,
+  questionBlock: nestedBlockQuestionConfigSchema.optional(),
+});
+
+export const responsePlusMasterKeyProfileSchema =
+  parserProfileBaseSchema.extend({
+    strategyType: z.literal("response_plus_master_key"),
+    responseKeyJoin: responseKeyJoinConfigSchema,
+    questionBlock: nestedBlockQuestionConfigSchema.optional(),
+  });
+
+export const parserProfileConfigSchema = z.discriminatedUnion("strategyType", [
+  nestedBlockProfileSchema,
+  flatStreamProfileSchema,
+  tableMatrixProfileSchema,
+  embeddedJsonProfileSchema,
+  responsePlusMasterKeyProfileSchema,
+]);
 export type ParserProfileConfig = z.infer<typeof parserProfileConfigSchema>;
+
+/**
+ * Normalizes legacy v1/v2 JSON profiles stored without `strategyType` into the
+ * discriminated union shape (`strategyType: "nested_block"`).
+ */
+export function normalizeLegacyParserProfile(raw: unknown): unknown {
+  if (raw && typeof raw === "object" && !("strategyType" in raw)) {
+    return {
+      ...(raw as Record<string, unknown>),
+      strategyType: "nested_block",
+    };
+  }
+  return raw;
+}
+
+export function safeParseParserProfile(raw: unknown) {
+  return parserProfileConfigSchema.safeParse(normalizeLegacyParserProfile(raw));
+}
 
 export const parsedStudentMetadataSchema = z.object({
   candidateName: z.string(),
@@ -157,13 +363,31 @@ export const parsedQuestionSchema = z.object({
 });
 export type ParsedQuestion = z.infer<typeof parsedQuestionSchema>;
 
+export const sectionValidationIssueSchema = z.object({
+  type: z.enum(["missing_section", "extra_section", "count_mismatch"]),
+  subject: normalizedSubjectSchema,
+  actual: z.number().int().nonnegative(),
+  expected: z.number().int().nonnegative(),
+  detail: z.string(),
+});
+export type SectionValidationIssue = z.infer<
+  typeof sectionValidationIssueSchema
+>;
+
 export const parsedResponseSheetSchema = z.object({
   metadata: parsedStudentMetadataSchema,
   questions: z.array(parsedQuestionSchema),
   declaredChecksum: z.string().nullable(),
   answerDigestSha256: z.string(),
+  warnings: z.array(sectionValidationIssueSchema).optional(),
+  strategyType: parserStrategyTypeSchema.optional(),
+  variantKey: z.string().optional(),
 });
 export type ParsedResponseSheet = z.infer<typeof parsedResponseSheetSchema>;
+
+/** Unified alias emitted by all 5 parser strategies. */
+export const parsedSheetSchema = parsedResponseSheetSchema;
+export type ParsedSheet = ParsedResponseSheet;
 
 export const subjectScoreSchema = z.object({
   subject: normalizedSubjectSchema,

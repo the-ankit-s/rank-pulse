@@ -6,6 +6,7 @@ import { runParserFixtureSuite } from "../routes/admin-parser";
 
 const sampleProfile: ParserProfileConfig = {
   schemaVersion: 1,
+  strategyType: "nested_block",
   fetch: { allowedHosts: [], timeoutMs: 5000, allowedHeaders: {} },
   metadata: {
     candidateName: {
