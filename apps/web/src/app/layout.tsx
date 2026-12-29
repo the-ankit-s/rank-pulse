@@ -1,13 +1,30 @@
-import { APP_NAME } from "@repo/shared";
+import { APP_NAME, APP_TAGLINE } from "@repo/shared";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: `${APP_NAME} — Score Calculator & Rank Predictor`,
-  description:
-    "Exact fixed-point response-sheet scoring, shift normalization, What-If diagnostics, and rank prediction for SSC, RRB, and State exams.",
+  applicationName: APP_NAME,
+  title: {
+    default: `${APP_NAME} — Score Calculator & Rank Predictor`,
+    template: `%s · ${APP_NAME}`,
+  },
+  description: `${APP_TAGLINE} Exact fixed-point response-sheet scoring, shift normalization, What-If diagnostics, and rank prediction for SSC, RRB, and State exams.`,
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
+  openGraph: {
+    type: "website",
+    siteName: APP_NAME,
+    title: `${APP_NAME} — Score Calculator & Rank Predictor`,
+    description: `${APP_TAGLINE} Exact fixed-point scoring and normalization for SSC, RRB, and State exams.`,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `${APP_NAME} — Score Calculator & Rank Predictor`,
+    description: APP_TAGLINE,
+  },
 };
 
 export default function RootLayout({

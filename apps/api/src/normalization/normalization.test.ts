@@ -1,12 +1,19 @@
 import { describe, expect, it } from "bun:test";
-import type { NormalizationVariables } from "@repo/shared";
+import {
+  divBigIntWithRounding,
+  formatDecimal,
+  type NormalizationVariables,
+  parseDecimal,
+} from "@repo/shared";
 import { AstValidationError, parseNormalizationAst } from "./ast";
 import { computeConfidenceBand } from "./confidence";
-import { runSsc2025Equipercentile } from "./equipercentile";
+import { runPercentileOnly, runSsc2025Equipercentile } from "./equipercentile";
 import { evaluateNormalizationFormula } from "./evaluator";
 import { runGoldenDataset } from "./golden-runner";
 import { NORMALIZATION_PRESET_CONFIGS } from "./presets";
 import { runShadowDryRun } from "./shadow-dry-run";
+import { evaluateSingleStrategyCase } from "./strategy-engine";
+import { GLOBAL_FORMULA_TEMPLATES } from "./templates";
 
 function makeVars(
   overrides: Partial<NormalizationVariables>,
@@ -85,6 +92,15 @@ describe("Normalization AST, presets, SSC 2025 equipercentile, golden gate, dry-
     // Negative sqrt guard
     const negSqrt = evaluateNormalizationFormula(
       {
+        strategyType: "algebraic_ast",
+        scope: "overall",
+        prorateDroppedQuestions: false,
+        roundingMode: "ROUND_HALF_UP",
+        decimalPlaces: 5,
+        zeroDivisionFallback: "raw_passthrough",
+        confidenceIntervalLevel: "95",
+        topCohortPct: "0.10000",
+        baseShiftRule: "all_shifts_mean",
         expression: "sqrt(M_ij - M_tg)",
         scoreFloor: null,
         scoreCeiling: null,
@@ -151,10 +167,105 @@ describe("Normalization AST, presets, SSC 2025 equipercentile, golden gate, dry-
     ]);
 
     const byId = new Map(results.map((r) => [r.id, r]));
-    expect(byId.get("A")?.percentile).toBe("1.0000000000");
+    expect(byId.get("A")?.percentile).toBe("1.0000000");
     expect(byId.get("A")?.normalizedScore).toBe("130.00000");
     expect(byId.get("E")?.normalizedScore).toBe("130.00000");
     expect(byId.get("C")?.normalizedScore).toBe("101.66667");
+  });
+
+  it("passes all 6 seeded global formula templates with 0.00000 golden error", () => {
+    for (const tpl of GLOBAL_FORMULA_TEMPLATES) {
+      const res = runGoldenDataset(tpl.config, tpl.goldenCases);
+      expect(res.passed).toBe(true);
+      expect(res.failedCases).toBe(0);
+      for (const row of res.results) {
+        expect(row.absDiff).toBe("0.00000");
+      }
+    }
+  });
+
+  it("supports ROUND_HALF_UP, ROUND_HALF_EVEN, and TRUNCATE strictly in BigInt", () => {
+    expect(divBigIntWithRounding(5n, 2n, "ROUND_HALF_UP")).toBe(3n);
+    expect(divBigIntWithRounding(5n, 2n, "ROUND_HALF_EVEN")).toBe(2n);
+    expect(divBigIntWithRounding(7n, 2n, "ROUND_HALF_EVEN")).toBe(4n);
+    expect(divBigIntWithRounding(5n, 2n, "TRUNCATE")).toBe(2n);
+    expect(divBigIntWithRounding(-5n, 2n, "TRUNCATE")).toBe(-2n);
+  });
+
+  it("supports dropped-question proration, shrink_to_global fallback, tie rules, and CI levels", () => {
+    const prorated = evaluateSingleStrategyCase(
+      {
+        ...NORMALIZATION_PRESET_CONFIGS.Old,
+        expression: "M_ij",
+        prorateDroppedQuestions: true,
+      },
+      {
+        variables: makeVars({ M_ij: "90.00000" }),
+        shiftSampleCount: 100,
+        totalQuestions: 100,
+        droppedQuestions: 10,
+      },
+    );
+    expect(prorated.normalizedScore).toBe("100.00000");
+    expect(prorated.flags).toContain("DROPPED_PRORATED");
+
+    const shrunk = evaluateNormalizationFormula(
+      {
+        ...NORMALIZATION_PRESET_CONFIGS.Old,
+        strategyType: "algebraic_ast",
+        zeroDivisionFallback: "shrink_to_global",
+      } as Extract<
+        (typeof NORMALIZATION_PRESET_CONFIGS)["Old"],
+        { strategyType: "algebraic_ast" }
+      >,
+      makeVars({
+        M_ij: "130.00000",
+        M_ti: "100.00000",
+        M_iq: "100.00000",
+        M_g: "110.00000",
+      }),
+      100,
+    );
+    expect(shrunk.normalizedScore).toBe("110.00000");
+    expect(shrunk.flags).toContain("ZERO_DIVISION_FALLBACK");
+
+    const ties = [
+      { id: "a", shiftKey: "S1", rawScore: "50.00000" },
+      { id: "b", shiftKey: "S1", rawScore: "50.00000" },
+      { id: "c", shiftKey: "S1", rawScore: "60.00000" },
+      { id: "d", shiftKey: "S1", rawScore: "70.00000" },
+    ];
+    const inc = runPercentileOnly(ties, {
+      tieRule: "inclusive",
+      percentileDecimals: 5,
+    });
+    const exc = runPercentileOnly(ties, {
+      tieRule: "exclusive",
+      percentileDecimals: 5,
+    });
+    const mid = runPercentileOnly(ties, {
+      tieRule: "midpoint",
+      percentileDecimals: 5,
+    });
+    expect(inc[0]?.percentile).toBe("0.50000");
+    expect(exc[0]?.percentile).toBe("0.00000");
+    expect(mid[0]?.percentile).toBe("0.25000");
+    expect(inc[0]?.normalizedScore).toBe("50.00000");
+
+    const ci90 = computeConfidenceBand({
+      midScore: "100.00000",
+      sd: "10.00000",
+      sampleCount: 100,
+      confidenceIntervalLevel: "90",
+    });
+    const ci99 = computeConfidenceBand({
+      midScore: "100.00000",
+      sd: "10.00000",
+      sampleCount: 100,
+      confidenceIntervalLevel: "99",
+    });
+    expect(parseDecimal(ci99.high) > parseDecimal(ci90.high)).toBe(true);
+    expect(formatDecimal(parseDecimal(ci90.high))).toBe("101.64485");
   });
 
   it("computes Low-Mid-High confidence bands and flags low sample size", () => {
@@ -208,5 +319,7 @@ describe("Normalization AST, presets, SSC 2025 equipercentile, golden gate, dry-
     expect(diff.totalCandidates).toBe(2);
     expect(diff.shiftDiffs).toHaveLength(1);
     expect(diff.shiftDiffs[0]?.shiftKey).toBe("S1");
+    expect(diff.source).toBe("synthetic");
+    expect(diff.snapshotDigest.length).toBeGreaterThan(20);
   });
 });

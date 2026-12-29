@@ -36,6 +36,97 @@
       "when": 1798206302427,
       "tag": "0004_swift_leech",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798217421490,
+      "tag": "0005_nostalgic_leopardon",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798218223899,
+      "tag": "0006_pale_wolverine",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798218968716,
+      "tag": "0007_flashy_tinkerer",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798270153424,
+      "tag": "0008_talented_ink",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798271113733,
+      "tag": "0009_nasty_odin",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798272025523,
+      "tag": "0010_secret_warlock",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798280445604,
+      "tag": "0011_late_scarlet_spider",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798285736984,
+      "tag": "0012_even_callisto",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798305516146,
+      "tag": "0013_gifted_tomorrow_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798308806248,
+      "tag": "0014_demonic_magneto",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798365656259,
+      "tag": "0015_confused_star_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798367248130,
+      "tag": "0016_lively_marvel_boy",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798369309388,
+      "tag": "0017_lush_white_queen",
+      "breakpoints": true
     }
   ]
 }

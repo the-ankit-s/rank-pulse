@@ -1,8 +1,10 @@
 import {
   type NormalizationFormulaConfig,
+  type NormalizationFormulaSlot,
   normalizationFormulaConfigSchema,
+  normalizeLegacyNormalizationConfig,
 } from "@repo/shared";
-import { eq, getDb, schema } from "../lib/db";
+import { and, eq, getDb, schema } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
@@ -12,18 +14,48 @@ import {
 
 export interface ActiveFormulaContext {
   examCycleId: string;
+  formulaSlot: NormalizationFormulaSlot;
   formulaId: string;
   version: number;
+  displayLabel: string | null;
   config: NormalizationFormulaConfig;
+}
+
+export function hydrateFormulaRowConfig(
+  row: typeof schema.normalizationFormulas.$inferSelect,
+): NormalizationFormulaConfig {
+  if (row.config) {
+    return normalizationFormulaConfigSchema.parse(
+      normalizeLegacyNormalizationConfig(row.config),
+    );
+  }
+  return normalizationFormulaConfigSchema.parse(
+    normalizeLegacyNormalizationConfig({
+      presetName: row.presetName ?? undefined,
+      displayLabel: row.displayLabel ?? undefined,
+      expression: row.expression,
+      scoreFloor: row.scoreFloor,
+      scoreCeiling: row.scoreCeiling,
+      minSampleCount: row.minSampleCount,
+      notes: row.notes ?? undefined,
+    }),
+  );
 }
 
 export async function getActiveFormulaContext(
   examCycleId: string,
+  slot: NormalizationFormulaSlot = "PRIMARY",
 ): Promise<ActiveFormulaContext | null> {
-  const key = cacheKeys.normalizationFormula(examCycleId);
+  const key =
+    slot === "PRIMARY"
+      ? cacheKeys.normalizationFormula(examCycleId)
+      : `${cacheKeys.normalizationFormula(examCycleId)}:${slot}`;
+
   const cached = await configStorage.getItem<ActiveFormulaContext>(key);
   if (cached) {
-    const valid = normalizationFormulaConfigSchema.safeParse(cached.config);
+    const valid = normalizationFormulaConfigSchema.safeParse(
+      normalizeLegacyNormalizationConfig(cached.config),
+    );
     if (valid.success) {
       return { ...cached, config: valid.data };
     }
@@ -33,36 +65,49 @@ export async function getActiveFormulaContext(
   const db = getDb();
   if (!db) return null;
 
-  const [cycle] = await db
-    .select()
-    .from(schema.examCycles)
-    .where(eq(schema.examCycles.id, examCycleId))
+  let formulaId: string | null = null;
+  const [slotRow] = await db
+    .select({ activeFormulaId: schema.examCycleFormulaSlots.activeFormulaId })
+    .from(schema.examCycleFormulaSlots)
+    .where(
+      and(
+        eq(schema.examCycleFormulaSlots.examCycleId, examCycleId),
+        eq(schema.examCycleFormulaSlots.formulaSlot, slot),
+      ),
+    )
     .limit(1);
 
-  if (!cycle?.activeNormalizationFormulaId) return null;
+  if (slotRow) {
+    formulaId = slotRow.activeFormulaId;
+  } else if (slot === "PRIMARY") {
+    const [cycle] = await db
+      .select({
+        activeNormalizationFormulaId:
+          schema.examCycles.activeNormalizationFormulaId,
+      })
+      .from(schema.examCycles)
+      .where(eq(schema.examCycles.id, examCycleId))
+      .limit(1);
+    formulaId = cycle?.activeNormalizationFormulaId ?? null;
+  }
+
+  if (!formulaId) return null;
 
   const [row] = await db
     .select()
     .from(schema.normalizationFormulas)
-    .where(
-      eq(schema.normalizationFormulas.id, cycle.activeNormalizationFormulaId),
-    )
+    .where(eq(schema.normalizationFormulas.id, formulaId))
     .limit(1);
 
   if (!row) return null;
 
   const context: ActiveFormulaContext = {
-    examCycleId: cycle.id,
+    examCycleId,
+    formulaSlot: slot,
     formulaId: row.id,
     version: row.version,
-    config: normalizationFormulaConfigSchema.parse({
-      presetName: row.presetName ?? undefined,
-      expression: row.expression,
-      scoreFloor: row.scoreFloor,
-      scoreCeiling: row.scoreCeiling,
-      minSampleCount: row.minSampleCount,
-      notes: row.notes ?? undefined,
-    }),
+    displayLabel: row.displayLabel ?? row.presetName ?? null,
+    config: hydrateFormulaRowConfig(row),
   };
 
   await configStorage.setItem(key, context);
@@ -72,8 +117,13 @@ export async function getActiveFormulaContext(
 export async function invalidateFormulaCache(
   examCycleId: string,
 ): Promise<void> {
-  await publishCacheInvalidation(
-    CACHE_INVALIDATION_CHANNELS.normalizationFormula,
-    examCycleId,
-  );
+  const baseKey = cacheKeys.normalizationFormula(examCycleId);
+  await Promise.all([
+    configStorage.removeItem(`${baseKey}:SECONDARY_1`),
+    configStorage.removeItem(`${baseKey}:SECONDARY_2`),
+    publishCacheInvalidation(
+      CACHE_INVALIDATION_CHANNELS.normalizationFormula,
+      examCycleId,
+    ),
+  ]);
 }

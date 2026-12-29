@@ -4,6 +4,7 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { admin } from "better-auth/plugins/admin";
 import { env } from "../env";
 import { createDb, schema } from "./db";
+import { getActiveAllowedOriginsSync } from "./runtime-settings";
 
 const statement = {
   examCycle: ["create", "read", "update", "publish", "delete"],
@@ -54,13 +55,18 @@ function createAuthInstance() {
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET ?? "dev-only-change-me-32-character-secret",
-    trustedOrigins: [env.CORS_ORIGIN],
+    trustedOrigins: async () => getActiveAllowedOriginsSync(),
     database: drizzleAdapter(db, {
       provider: "pg",
       schema,
     }),
     emailAndPassword: {
       enabled: true,
+    },
+    session: {
+      // Short 8-hour admin sessions with 30-minute rolling refresh.
+      expiresIn: 60 * 60 * 8,
+      updateAge: 60 * 30,
     },
     plugins: [
       admin({

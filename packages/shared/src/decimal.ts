@@ -27,6 +27,55 @@ export function divBigIntRoundHalfUp(
   return negative && rounded !== 0n ? -rounded : rounded;
 }
 
+/** Integer division with explicit ROUND_HALF_EVEN (banker's rounding). */
+export function divBigIntRoundHalfEven(
+  numerator: bigint,
+  denominator: bigint,
+): bigint {
+  if (denominator === 0n) {
+    throw new RangeError("Division by zero in fixed-point decimal math");
+  }
+  const negative = numerator < 0n !== denominator < 0n;
+  const absNum = numerator < 0n ? -numerator : numerator;
+  const absDen = denominator < 0n ? -denominator : denominator;
+  const quotient = absNum / absDen;
+  const remainder = absNum % absDen;
+  const twice = remainder * 2n;
+  const rounded =
+    twice > absDen || (twice === absDen && (quotient & 1n) === 1n)
+      ? quotient + 1n
+      : quotient;
+  return negative && rounded !== 0n ? -rounded : rounded;
+}
+
+/** Integer division truncating strictly toward zero. */
+export function divBigIntTruncate(
+  numerator: bigint,
+  denominator: bigint,
+): bigint {
+  if (denominator === 0n) {
+    throw new RangeError("Division by zero in fixed-point decimal math");
+  }
+  return numerator / denominator;
+}
+
+export type DecimalRoundingMode =
+  "ROUND_HALF_UP" | "ROUND_HALF_EVEN" | "TRUNCATE";
+
+export function divBigIntWithRounding(
+  numerator: bigint,
+  denominator: bigint,
+  mode: DecimalRoundingMode = "ROUND_HALF_UP",
+): bigint {
+  if (mode === "ROUND_HALF_EVEN") {
+    return divBigIntRoundHalfEven(numerator, denominator);
+  }
+  if (mode === "TRUNCATE") {
+    return divBigIntTruncate(numerator, denominator);
+  }
+  return divBigIntRoundHalfUp(numerator, denominator);
+}
+
 /** Parses a decimal string into an arbitrary fixed-point scale using ROUND_HALF_UP if truncated. */
 export function parseDecimalScaled(
   input: string,
@@ -170,18 +219,27 @@ export function clampDecimal(value: bigint, min: bigint, max: bigint): bigint {
   return value;
 }
 
-/** Rounds a value currently scaled by `currentPlaces` to `targetPlaces` using ROUND_HALF_UP, keeping `currentPlaces` scale. */
+/** Rounds a value currently scaled by `currentPlaces` to `targetPlaces` using the specified rounding mode, keeping `currentPlaces` scale. */
 export function roundDecimalScaled(
   value: bigint,
   currentPlaces: number,
   targetPlaces: number,
+  mode: DecimalRoundingMode = "ROUND_HALF_UP",
 ): bigint {
   if (targetPlaces < 0 || targetPlaces > currentPlaces) {
     return value;
   }
   const factor = 10n ** BigInt(currentPlaces - targetPlaces);
   if (factor === 1n) return value;
-  return divBigIntRoundHalfUp(value, factor) * factor;
+  return divBigIntWithRounding(value, factor, mode) * factor;
+}
+
+/** Converts an internal 10-decimal BigInt to 5-decimal scale using the chosen rounding mode. */
+export function fromInternalWithRounding(
+  value10: bigint,
+  mode: DecimalRoundingMode = "ROUND_HALF_UP",
+): bigint {
+  return divBigIntWithRounding(value10, INTERNAL_RATIO, mode);
 }
 
 /** Integer Newton-Raphson square root of a non-negative BigInt (floor). */

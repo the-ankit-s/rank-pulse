@@ -115,7 +115,7 @@ export function JsonDiffDialog({
                   className={cn(
                     "whitespace-pre px-1.5",
                     line.kind === "removed" &&
-                      "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
+                      "bg-danger-soft text-danger-foreground",
                   )}
                 >
                   <span className="mr-2 inline-block w-7 select-none text-right text-[10px] opacity-40 tabular-nums">
@@ -139,7 +139,7 @@ export function JsonDiffDialog({
                   className={cn(
                     "whitespace-pre px-1.5",
                     line.kind === "added" &&
-                      "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200",
+                      "bg-success-soft text-success-foreground",
                   )}
                 >
                   <span className="mr-2 inline-block w-7 select-none text-right text-[10px] opacity-40 tabular-nums">

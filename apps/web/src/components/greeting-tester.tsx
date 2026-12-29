@@ -62,13 +62,13 @@ export function GreetingTester() {
       </div>
 
       {mutation.data && (
-        <pre className="overflow-x-auto rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-200">
+        <pre className="overflow-x-auto rounded-lg border border-success-border bg-success-soft p-3 text-xs text-success-foreground">
           {JSON.stringify(mutation.data, null, 2)}
         </pre>
       )}
 
       {mutation.error && (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-200">
+        <p className="rounded-lg border border-danger-border bg-danger-soft p-3 text-xs text-danger-foreground">
           {mutation.error instanceof Error
             ? mutation.error.message
             : "Could not reach the Hono API."}

@@ -162,6 +162,18 @@ export type RrbZoneCode = z.infer<typeof rrbZoneCodeSchema>;
 export const regionCodeSchema = z.union([stateUtCodeSchema, rrbZoneCodeSchema]);
 export type RegionCode = z.infer<typeof regionCodeSchema>;
 
+const STATE_UT_CODE_SET: ReadonlySet<string> = new Set(STATE_UT_CODES);
+const RRB_ZONE_CODE_SET: ReadonlySet<string> = new Set(RRB_ZONE_CODES);
+
+export function isRegionCodeValidForType(
+  regionCode: RegionCode,
+  regionType: RegionType,
+): boolean {
+  return regionType === "RRB_ZONES_21"
+    ? RRB_ZONE_CODE_SET.has(regionCode)
+    : STATE_UT_CODE_SET.has(regionCode);
+}
+
 export const PAPER_LANGUAGES = [
   { code: "EN", label: "English" },
   { code: "HI", label: "Hindi" },
@@ -249,16 +261,162 @@ export const QUARANTINE_REASONS = [
 export const quarantineReasonSchema = z.enum(QUARANTINE_REASONS);
 export type QuarantineReason = z.infer<typeof quarantineReasonSchema>;
 
-export const QUARANTINE_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
+export const QUARANTINE_STATUSES = [
+  "PENDING",
+  "ESCALATED",
+  "APPROVED",
+  "REJECTED",
+  "DISMISSED",
+] as const;
 export const quarantineStatusSchema = z.enum(QUARANTINE_STATUSES);
 export type QuarantineStatus = z.infer<typeof quarantineStatusSchema>;
 
-export const PARSER_STRATEGY_TYPES = [
-  "nested_block",
-  "flat_stream",
-  "table_matrix",
-  "embedded_json",
-  "response_plus_master_key",
+export const QUARANTINE_ACTIONS = [
+  "APPROVE",
+  "REJECT",
+  "DISMISS",
+  "ESCALATE",
 ] as const;
+export const quarantineActionSchema = z.enum(QUARANTINE_ACTIONS);
+export type QuarantineAction = z.infer<typeof quarantineActionSchema>;
+
+export const QUARANTINE_DUPLICATE_RESOLUTIONS = [
+  "KEEP_ORIGINAL",
+  "REPLACE_WITH_NEW",
+] as const;
+export const quarantineDuplicateResolutionSchema = z.enum(
+  QUARANTINE_DUPLICATE_RESOLUTIONS,
+);
+export type QuarantineDuplicateResolution = z.infer<
+  typeof quarantineDuplicateResolutionSchema
+>;
+
+export const QUARANTINE_DECISION_REASON_CODES = [
+  "WRONG_FILE_UPLOADED",
+  "PORTAL_LOGIN_ERROR_PAGE",
+  "BLANK_CORRUPTED_FILE",
+  "NEEDS_PARSER_FIX",
+  "VERIFIED_VALID",
+  "CONFIRMED_DUPLICATE_KEEP_ORIGINAL",
+  "CONFIRMED_DUPLICATE_REPLACE",
+  "SUSPICIOUS_TAMPERING",
+  "ESCALATED_ENGINEERING",
+  "OTHER",
+] as const;
+export const quarantineDecisionReasonCodeSchema = z.enum(
+  QUARANTINE_DECISION_REASON_CODES,
+);
+export type QuarantineDecisionReasonCode = z.infer<
+  typeof quarantineDecisionReasonCodeSchema
+>;
+
+export const PARSER_STRATEGY_TYPES = ["nested_block"] as const;
 export const parserStrategyTypeSchema = z.enum(PARSER_STRATEGY_TYPES);
 export type ParserStrategyType = z.infer<typeof parserStrategyTypeSchema>;
+
+export const NORMALIZATION_STRATEGY_TYPES = [
+  "algebraic_ast",
+  "equipercentile",
+  "percentile_only",
+  "z_score_linear",
+  "sectional_composite",
+] as const;
+export const normalizationStrategyTypeSchema = z.enum(
+  NORMALIZATION_STRATEGY_TYPES,
+);
+export type NormalizationStrategyType = z.infer<
+  typeof normalizationStrategyTypeSchema
+>;
+
+export const NORMALIZATION_FORMULA_SLOTS = [
+  "PRIMARY",
+  "SECONDARY_1",
+  "SECONDARY_2",
+] as const;
+export const normalizationFormulaSlotSchema = z.enum(
+  NORMALIZATION_FORMULA_SLOTS,
+);
+export type NormalizationFormulaSlot = z.infer<
+  typeof normalizationFormulaSlotSchema
+>;
+
+export const NORMALIZATION_ROUNDING_MODES = [
+  "ROUND_HALF_UP",
+  "ROUND_HALF_EVEN",
+  "TRUNCATE",
+] as const;
+export const normalizationRoundingModeSchema = z.enum(
+  NORMALIZATION_ROUNDING_MODES,
+);
+export type NormalizationRoundingMode = z.infer<
+  typeof normalizationRoundingModeSchema
+>;
+
+export const NORMALIZATION_SCOPES = ["overall", "sectional_sum"] as const;
+export const normalizationScopeSchema = z.enum(NORMALIZATION_SCOPES);
+export type NormalizationScope = z.infer<typeof normalizationScopeSchema>;
+
+export const ZERO_DIVISION_FALLBACKS = [
+  "raw_passthrough",
+  "shrink_to_global",
+  "flag_only",
+] as const;
+export const zeroDivisionFallbackSchema = z.enum(ZERO_DIVISION_FALLBACKS);
+export type ZeroDivisionFallback = z.infer<typeof zeroDivisionFallbackSchema>;
+
+export const EQUIPERCENTILE_TIE_RULES = [
+  "inclusive",
+  "exclusive",
+  "midpoint",
+] as const;
+export const equipercentileTieRuleSchema = z.enum(EQUIPERCENTILE_TIE_RULES);
+export type EquipercentileTieRule = z.infer<typeof equipercentileTieRuleSchema>;
+
+export const BASE_SHIFT_RULES = [
+  "highest_mean",
+  "median_mean",
+  "largest_sample",
+  "all_shifts_mean",
+  "custom",
+] as const;
+export const baseShiftRuleSchema = z.enum(BASE_SHIFT_RULES);
+export type BaseShiftRule = z.infer<typeof baseShiftRuleSchema>;
+
+export const CONFIDENCE_INTERVAL_LEVELS = ["90", "95", "99"] as const;
+export const confidenceIntervalLevelSchema = z.enum(CONFIDENCE_INTERVAL_LEVELS);
+export type ConfidenceIntervalLevel = z.infer<
+  typeof confidenceIntervalLevelSchema
+>;
+
+export const FETCH_JOB_STATUSES = [
+  "QUEUED",
+  "FETCHING",
+  "REQUEUED",
+  "COMPLETED",
+  "FAILED",
+] as const;
+export const fetchJobStatusSchema = z.enum(FETCH_JOB_STATUSES);
+export type FetchJobStatus = z.infer<typeof fetchJobStatusSchema>;
+
+export const HOST_BREAKER_STATES = ["CLOSED", "OPEN", "HALF_OPEN"] as const;
+export const hostBreakerStateSchema = z.enum(HOST_BREAKER_STATES);
+export type HostBreakerState = z.infer<typeof hostBreakerStateSchema>;
+
+export const DLQ_STATUSES = [
+  "OPEN",
+  "REPLAYED",
+  "ACKNOWLEDGED",
+  "DISCARDED",
+] as const;
+export const dlqStatusSchema = z.enum(DLQ_STATUSES);
+export type DlqStatus = z.infer<typeof dlqStatusSchema>;
+
+export const DLQ_FAILURE_CATEGORIES = [
+  "MAX_RETRIES_EXHAUSTED",
+  "NON_TRANSIENT_SSRF",
+  "ADMIN_CANCELLED",
+  "PARSE_INVARIANT",
+  "UNEXPECTED_WORKER_ERROR",
+] as const;
+export const dlqFailureCategorySchema = z.enum(DLQ_FAILURE_CATEGORIES);
+export type DlqFailureCategory = z.infer<typeof dlqFailureCategorySchema>;

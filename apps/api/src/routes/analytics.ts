@@ -74,6 +74,7 @@ export const analyticsRouter = new Hono()
         and(
           eq(schema.submissions.examCycleId, examCycleId),
           eq(schema.submissions.isQuarantined, false),
+          eq(schema.submissions.isVerified, true),
         ),
       );
 
@@ -104,6 +105,7 @@ export const analyticsRouter = new Hono()
           const conditions = [
             eq(schema.submissions.examCycleId, examCycleId),
             eq(schema.submissions.isQuarantined, false),
+            eq(schema.submissions.isVerified, true),
           ];
           if (query.shiftKey) {
             conditions.push(eq(schema.submissions.shiftKey, query.shiftKey));
@@ -191,6 +193,7 @@ export const analyticsRouter = new Hono()
           eq(schema.submissions.examCycleId, examCycleId),
           eq(schema.submissions.shiftKey, shiftKey),
           eq(schema.submissions.isQuarantined, false),
+          eq(schema.submissions.isVerified, true),
         ),
       );
 

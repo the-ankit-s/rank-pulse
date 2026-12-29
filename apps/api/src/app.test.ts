@@ -23,20 +23,45 @@ describe("API", () => {
     expect(data.runtime).toContain("bun");
   });
 
-  it("GET /health/ready reports cache driver and optional service status", async () => {
+  it("OPTIONS preflight allows Idempotency-Key header on submissions routes", async () => {
+    const res = await app.request("/api/submissions/fetch-url", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:3000",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type,idempotency-key",
+      },
+    });
+    expect(res.status).toBe(204);
+    expect(
+      (res.headers.get("access-control-allow-headers") ?? "").toLowerCase(),
+    ).toContain("idempotency-key");
+    expect(
+      (res.headers.get("access-control-expose-headers") ?? "").toLowerCase(),
+    ).toContain("x-idempotent-replay");
+  });
+
+  it("GET /health/ready reports deep readiness, heartbeats, and queue state", async () => {
     const res = await app.request("/health/ready");
     expect(res.status).toBe(200);
     const data = (await res.json()) as {
       status: string;
-      cacheDriver: string;
-      databaseConfigured: boolean;
-      authConfigured: boolean;
+      database: { configured: boolean; ok: boolean; latencyMs: number | null };
+      redis: { configured: boolean; ok: boolean | null };
+      worker: {
+        enabled: boolean;
+        heartbeatAgeSec: number | null;
+        stale: boolean;
+      };
+      aggregator: { heartbeatAgeSec: number | null; stale: boolean };
+      queue: { dlqOpenCount: number; staleLocksCount: number };
+      shutdown: { draining: boolean };
     };
-    expect(data.status).toBe("ok");
-    expect(["memory-lru", "memory-lru+pg-notify", "redis"]).toContain(
-      data.cacheDriver,
-    );
-    expect(typeof data.databaseConfigured).toBe("boolean");
+    expect(["ok", "degraded"]).toContain(data.status);
+    expect(typeof data.database.configured).toBe("boolean");
+    expect(typeof data.database.ok).toBe("boolean");
+    expect(typeof data.queue.dlqOpenCount).toBe("number");
+    expect(data.shutdown.draining).toBe(false);
   });
 
   it("GET /api/hello greets default and custom names", async () => {

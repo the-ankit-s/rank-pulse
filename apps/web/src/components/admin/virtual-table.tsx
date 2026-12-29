@@ -20,6 +20,7 @@ export interface VirtualTableProps<T> {
   estimateSize?: number;
   heightClassName?: string;
   emptyMessage?: string;
+  minWidthClassName?: string;
   rowClassName?: (row: T, index: number) => string | undefined;
   onRowClick?: (row: T, index: number) => void;
 }
@@ -32,6 +33,7 @@ export function VirtualTable<T>({
   estimateSize = 44,
   heightClassName = "h-80",
   emptyMessage = "No records found.",
+  minWidthClassName = "min-w-[640px]",
   rowClassName,
   onRowClick,
 }: VirtualTableProps<T>) {
@@ -50,7 +52,7 @@ export function VirtualTable<T>({
 
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-      <div className="min-w-[640px]">
+      <div className={minWidthClassName}>
         <div
           style={{ gridTemplateColumns }}
           className="grid items-center gap-2 overflow-y-hidden border-b border-border bg-surface-muted/50 px-3 py-2 text-xs font-medium text-muted-foreground [scrollbar-gutter:stable]"

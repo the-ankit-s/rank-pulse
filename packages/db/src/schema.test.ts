@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
   auditLogs,
+  examCycleFormulaSlots,
   examCycles,
   normalizationFormulas,
   parserProfiles,
@@ -65,6 +66,15 @@ describe("@repo/db schema invariants", () => {
     expect(formulaIdxNames).toContain(
       "normalization_formulas_cycle_version_uidx",
     );
+    expect(formulaIdxNames).toContain(
+      "normalization_formulas_cycle_slot_version_idx",
+    );
+    expect(formulaIdxNames).toContain("normalization_formulas_global_tpl_idx");
+
+    const slotIdxNames = getTableConfig(examCycleFormulaSlots).indexes.map(
+      (i) => i.config.name,
+    );
+    expect(slotIdxNames).toContain("exam_cycle_formula_slots_cycle_slot_uidx");
 
     const snapshotIdxNames = getTableConfig(scoreSnapshots).indexes.map(
       (i) => i.config.name,

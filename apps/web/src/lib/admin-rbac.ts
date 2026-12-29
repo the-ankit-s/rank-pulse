@@ -3,14 +3,17 @@ import type { AdminRole } from "@repo/shared";
 export type AdminSection =
   | "overview"
   | "exam-cycles"
+  | "latest-exams"
   | "parser"
   | "normalization"
   | "final-key"
+  | "queue"
   | "objections"
   | "quarantine"
   | "candidates"
   | "data"
   | "broadcasts"
+  | "settings"
   | "audit";
 
 export const ROLE_LABELS: Record<AdminRole, string> = {
@@ -22,14 +25,17 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
 export const SECTION_ROLES: Record<AdminSection, readonly AdminRole[]> = {
   overview: ["SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"],
   "exam-cycles": ["SUPER_ADMIN", "KEY_MODERATOR"],
+  "latest-exams": ["SUPER_ADMIN", "KEY_MODERATOR"],
   parser: ["SUPER_ADMIN", "KEY_MODERATOR"],
   normalization: ["SUPER_ADMIN", "KEY_MODERATOR"],
   "final-key": ["SUPER_ADMIN", "KEY_MODERATOR"],
+  queue: ["SUPER_ADMIN", "KEY_MODERATOR"],
   objections: ["SUPER_ADMIN", "KEY_MODERATOR"],
   quarantine: ["SUPER_ADMIN", "KEY_MODERATOR"],
   candidates: ["SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"],
   data: ["SUPER_ADMIN"],
   broadcasts: ["SUPER_ADMIN"],
+  settings: ["SUPER_ADMIN"],
   audit: ["SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"],
 };
 
@@ -54,4 +60,8 @@ export function isSuperAdmin(role: AdminRole | null): boolean {
 
 export function canManageCandidates(role: AdminRole | null): boolean {
   return role === "SUPER_ADMIN" || role === "SUPPORT";
+}
+
+export function canModerateCandidates(role: AdminRole | null): boolean {
+  return role === "SUPER_ADMIN" || role === "KEY_MODERATOR";
 }

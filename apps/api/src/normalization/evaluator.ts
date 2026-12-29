@@ -2,9 +2,10 @@ import {
   absDecimal,
   addDecimal,
   clampDecimal,
+  divBigIntWithRounding,
   divDecimalScaled,
   formatDecimal,
-  fromInternalRoundHalfUp,
+  fromInternalWithRounding,
   INTERNAL_PLACES,
   INTERNAL_SCALE,
   maxDecimal,
@@ -13,6 +14,7 @@ import {
   NORMALIZATION_VARIABLES,
   type NormalizationFormulaConfig,
   type NormalizationGuardFlag,
+  type NormalizationRoundingMode,
   type NormalizationVariables,
   parseDecimal,
   parseDecimalScaled,
@@ -36,6 +38,60 @@ class EvalFallbackError extends Error {
     super(message);
     this.flag = flag;
   }
+}
+
+export function applyRoundingAndBounds(
+  score10: bigint,
+  config: Pick<
+    NormalizationFormulaConfig,
+    "roundingMode" | "decimalPlaces" | "scoreFloor" | "scoreCeiling"
+  >,
+): bigint {
+  const mode: NormalizationRoundingMode =
+    config.roundingMode ?? "ROUND_HALF_UP";
+  const places = Math.max(0, Math.min(5, config.decimalPlaces ?? 5));
+  const roundedAtInternal =
+    places < 5
+      ? roundDecimalScaled(score10, INTERNAL_PLACES, places, mode)
+      : score10;
+  let result5 = fromInternalWithRounding(roundedAtInternal, mode);
+
+  if (config.scoreFloor !== null && config.scoreFloor !== undefined) {
+    const floor5 = parseDecimal(config.scoreFloor);
+    if (result5 < floor5) result5 = floor5;
+  }
+  if (config.scoreCeiling !== null && config.scoreCeiling !== undefined) {
+    const ceiling5 = parseDecimal(config.scoreCeiling);
+    if (result5 > ceiling5) result5 = ceiling5;
+  }
+  return result5;
+}
+
+/**
+ * Exact BigInt dropped-question proration: raw * totalQuestions / (totalQuestions - droppedQuestions).
+ * Preserves sign and returns ZERO_DIVISION_FALLBACK if all questions were dropped.
+ */
+export function prorateScoreInternal(options: {
+  raw5: bigint;
+  totalQuestions?: number;
+  droppedQuestions?: number;
+  roundingMode?: NormalizationRoundingMode;
+}): { value5: bigint; prorated: boolean; zeroDiv: boolean } {
+  const total = options.totalQuestions ?? 0;
+  const dropped = options.droppedQuestions ?? 0;
+  if (total <= 0 || dropped <= 0) {
+    return { value5: options.raw5, prorated: false, zeroDiv: false };
+  }
+  const active = total - dropped;
+  if (active <= 0) {
+    return { value5: options.raw5, prorated: false, zeroDiv: true };
+  }
+  const scaled = divBigIntWithRounding(
+    options.raw5 * BigInt(total),
+    BigInt(active),
+    options.roundingMode ?? "ROUND_HALF_UP",
+  );
+  return { value5: scaled, prorated: true, zeroDiv: false };
 }
 
 function evalNode(node: AstNode, vars: Record<string, bigint>): bigint {
@@ -70,7 +126,6 @@ function evalNode(node: AstNode, vars: Record<string, bigint>): bigint {
         }
         return divDecimalScaled(left, right, INTERNAL_SCALE);
       }
-      // Require integer exponent within [-10, 10]
       if (right % INTERNAL_SCALE !== 0n) {
         throw new EvalFallbackError(
           "INVALID_EXPONENT_FALLBACK",
@@ -120,55 +175,74 @@ function evalNode(node: AstNode, vars: Record<string, bigint>): bigint {
   }
 }
 
-function applyBounds(
-  score5: bigint,
+export function resolveFallbackScore5(
+  rawScore5: bigint,
+  globalMean5: bigint,
   config: NormalizationFormulaConfig,
 ): bigint {
-  let result = score5;
-  if (config.scoreFloor !== null) {
-    const floor5 = parseDecimal(config.scoreFloor);
-    if (result < floor5) result = floor5;
+  if (config.zeroDivisionFallback === "shrink_to_global") {
+    return globalMean5;
   }
-  if (config.scoreCeiling !== null) {
-    const ceiling5 = parseDecimal(config.scoreCeiling);
-    if (result > ceiling5) result = ceiling5;
-  }
-  return result;
+  return rawScore5;
 }
 
 /**
- * Evaluates a validated normalization formula strictly using 10-decimal scaled BigInt math,
- * rounding once to 5 decimal places (`NUMERIC(12,5)`) with `ROUND_HALF_UP`.
+ * Evaluates an algebraic_ast formula strictly using 10-decimal scaled BigInt math,
+ * rounding once to configured decimalPlaces (default 5) and roundingMode.
  */
 export function evaluateNormalizationFormula(
   config: NormalizationFormulaConfig,
   variables: NormalizationVariables,
   shiftSampleCount = config.minSampleCount,
   compiledAst?: AstNode,
+  proration?: { totalQuestions?: number; droppedQuestions?: number },
 ): NormalizationEvalResult {
-  const rawScore5 = parseDecimal(variables.M_ij);
+  const mode = config.roundingMode ?? "ROUND_HALF_UP";
+  const initialRaw5 = parseDecimal(variables.M_ij);
   const flags: NormalizationGuardFlag[] = [];
+
+  let effectiveRaw5 = initialRaw5;
+  if (config.prorateDroppedQuestions && proration) {
+    const pro = prorateScoreInternal({
+      raw5: initialRaw5,
+      totalQuestions: proration.totalQuestions,
+      droppedQuestions: proration.droppedQuestions,
+      roundingMode: mode,
+    });
+    if (pro.zeroDiv) {
+      flags.push("ZERO_DIVISION_FALLBACK");
+    } else if (pro.prorated) {
+      effectiveRaw5 = pro.value5;
+      flags.push("DROPPED_PRORATED");
+    }
+  }
+
+  const globalMean5 = parseDecimal(variables.M_g);
 
   if (shiftSampleCount < config.minSampleCount) {
     flags.push("LOW_SAMPLE");
-    const bounded = applyBounds(rawScore5, config);
-    return {
-      normalizedScore: formatDecimal(bounded),
-      normalizedScoreScaled: bounded,
-      flags,
-    };
+    if (config.zeroDivisionFallback !== "flag_only") {
+      const fb5 = resolveFallbackScore5(effectiveRaw5, globalMean5, config);
+      const bounded = applyRoundingAndBounds(toInternal(fb5), config);
+      return {
+        normalizedScore: formatDecimal(bounded),
+        normalizedScoreScaled: bounded,
+        flags,
+      };
+    }
   }
 
   const ast = compiledAst ?? parseNormalizationAst(config.expression);
   const internalVars: Record<string, bigint> = {};
   for (const name of NORMALIZATION_VARIABLES) {
-    internalVars[name] = toInternal(parseDecimal(variables[name]));
+    internalVars[name] = toInternal(
+      name === "M_ij" ? effectiveRaw5 : parseDecimal(variables[name]),
+    );
   }
 
   try {
     const rawResult10 = evalNode(ast, internalVars);
-    const rounded5 = fromInternalRoundHalfUp(rawResult10);
-    const bounded5 = applyBounds(rounded5, config);
+    const bounded5 = applyRoundingAndBounds(rawResult10, config);
     return {
       normalizedScore: formatDecimal(bounded5),
       normalizedScoreScaled: bounded5,
@@ -180,7 +254,8 @@ export function evaluateNormalizationFormula(
       if (err.flag === "ZERO_DIVISION_FALLBACK") {
         flags.push("LOW_SAMPLE");
       }
-      const bounded = applyBounds(rawScore5, config);
+      const fb5 = resolveFallbackScore5(effectiveRaw5, globalMean5, config);
+      const bounded = applyRoundingAndBounds(toInternal(fb5), config);
       return {
         normalizedScore: formatDecimal(bounded),
         normalizedScoreScaled: bounded,

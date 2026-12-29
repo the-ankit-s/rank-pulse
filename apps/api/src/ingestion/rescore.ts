@@ -15,7 +15,7 @@ import {
   subDecimal,
   ZERO_DECIMAL,
 } from "@repo/shared";
-import { and, desc, eq, getDb, schema, sql } from "../lib/db";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
@@ -276,6 +276,7 @@ export async function runChunkedFinalKeyRescore(options: {
   entries: FinalKeyEntry[];
   chunkSize: number;
   notes?: string;
+  triggerSource?: "MANUAL" | "AUTO_STUDENT_SYNC";
   actorUserId: string;
   actorRole: "SUPER_ADMIN";
   requestId: string | null;
@@ -350,9 +351,10 @@ export async function runChunkedFinalKeyRescore(options: {
   let impactedSubmissions = 0;
   let questionDiffsWritten = 0;
   let chunksProcessed = 0;
-  let offset = 0;
+  let lastSeenId: string | null = null;
 
   while (true) {
+    // Keyset cursor pagination keeps scanning strictly O(N) even at 3+ lakh submissions.
     const batch = await db
       .select({
         id: schema.submissions.id,
@@ -362,20 +364,86 @@ export async function runChunkedFinalKeyRescore(options: {
       })
       .from(schema.submissions)
       .where(
-        and(
-          eq(schema.submissions.examCycleId, options.examCycleId),
-          eq(schema.submissions.isQuarantined, false),
-        ),
+        lastSeenId
+          ? and(
+              eq(schema.submissions.examCycleId, options.examCycleId),
+              eq(schema.submissions.isQuarantined, false),
+              sql`${schema.submissions.id} > ${lastSeenId}::uuid`,
+            )
+          : and(
+              eq(schema.submissions.examCycleId, options.examCycleId),
+              eq(schema.submissions.isQuarantined, false),
+            ),
       )
       .orderBy(schema.submissions.id)
-      .limit(options.chunkSize)
-      .offset(offset);
+      .limit(options.chunkSize);
 
     if (batch.length === 0) break;
     chunksProcessed++;
-    offset += batch.length;
+    lastSeenId = batch[batch.length - 1]?.id ?? null;
 
     await db.transaction(async (tx) => {
+      const batchIds = batch.map((r) => r.id);
+
+      // 1) Fetch latest snapshot per submission across the entire chunk in 1 query.
+      const latestSnapRows = await tx.execute(sql`
+        SELECT DISTINCT ON (submission_id)
+          submission_id,
+          version,
+          raw_score,
+          normalization_formula_id
+        FROM score_snapshots
+        WHERE exam_cycle_id = ${options.examCycleId}::uuid
+          AND submission_id IN (${sql.join(
+            batchIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )})
+        ORDER BY submission_id, version DESC
+      `);
+      const latestSnapMap = new Map<
+        string,
+        {
+          version: number;
+          rawScore: string;
+          normalizationFormulaId: string | null;
+        }
+      >();
+      for (const sr of Array.from(latestSnapRows) as Array<{
+        submission_id: string;
+        version: number | string;
+        raw_score: string;
+        normalization_formula_id: string | null;
+      }>) {
+        latestSnapMap.set(sr.submission_id, {
+          version: Number(sr.version),
+          rawScore: sr.raw_score,
+          normalizationFormulaId: sr.normalization_formula_id,
+        });
+      }
+
+      // 2) Check which submissions already have a snapshot for this release+stage in 1 query.
+      const existingReleaseRows = await tx
+        .select({ submissionId: schema.scoreSnapshots.submissionId })
+        .from(schema.scoreSnapshots)
+        .where(
+          and(
+            eq(schema.scoreSnapshots.examCycleId, options.examCycleId),
+            eq(schema.scoreSnapshots.answerKeyVersion, release.version),
+            eq(schema.scoreSnapshots.snapshotStage, options.stage),
+            inArray(schema.scoreSnapshots.submissionId, batchIds),
+          ),
+        );
+      const existingForReleaseSet = new Set(
+        existingReleaseRows.map((r) => r.submissionId),
+      );
+
+      const snapshotsToInsert: Array<
+        typeof schema.scoreSnapshots.$inferInsert
+      > = [];
+      const diffsToInsert: Array<
+        typeof schema.questionScoreDiffs.$inferInsert
+      > = [];
+
       for (const row of batch) {
         processedSubmissions++;
         const questions = extractQuestionsFromPayload(row.parsedPayload);
@@ -390,37 +458,9 @@ export async function runChunkedFinalKeyRescore(options: {
           markingScheme,
         );
 
-        const [latestSnap] = await tx
-          .select({
-            version: schema.scoreSnapshots.version,
-            rawScore: schema.scoreSnapshots.rawScore,
-            normalizationFormulaId:
-              schema.scoreSnapshots.normalizationFormulaId,
-          })
-          .from(schema.scoreSnapshots)
-          .where(
-            and(
-              eq(schema.scoreSnapshots.examCycleId, options.examCycleId),
-              eq(schema.scoreSnapshots.submissionId, row.id),
-            ),
-          )
-          .orderBy(desc(schema.scoreSnapshots.version))
-          .limit(1);
+        const latestSnap = latestSnapMap.get(row.id);
 
-        const [existingForRelease] = await tx
-          .select({ id: schema.scoreSnapshots.id })
-          .from(schema.scoreSnapshots)
-          .where(
-            and(
-              eq(schema.scoreSnapshots.examCycleId, options.examCycleId),
-              eq(schema.scoreSnapshots.submissionId, row.id),
-              eq(schema.scoreSnapshots.answerKeyVersion, release.version),
-              eq(schema.scoreSnapshots.snapshotStage, options.stage),
-            ),
-          )
-          .limit(1);
-
-        if (!existingForRelease) {
+        if (!existingForReleaseSet.has(row.id)) {
           const prevRaw = latestSnap?.rawScore ?? computed.previousRawScore;
           const diffFromPrev = formatDecimal(
             subDecimal(
@@ -429,7 +469,7 @@ export async function runChunkedFinalKeyRescore(options: {
             ),
           );
 
-          await tx.insert(schema.scoreSnapshots).values({
+          snapshotsToInsert.push({
             submissionId: row.id,
             examCycleId: options.examCycleId,
             version: (latestSnap?.version ?? 0) + 1,
@@ -459,34 +499,47 @@ export async function runChunkedFinalKeyRescore(options: {
           impactedSubmissions++;
           for (const diff of computed.diffs) {
             flipCounts[diff.flipState]++;
-            const insertedDiff = await tx
-              .insert(schema.questionScoreDiffs)
-              .values({
-                releaseId: release.id,
-                submissionId: row.id,
-                examCycleId: options.examCycleId,
-                questionId: diff.questionId,
-                flipState: diff.flipState,
-                tentativeStatus: diff.tentativeStatus,
-                finalStatus: diff.finalStatus,
-                scoreDelta: diff.scoreDelta,
-              })
-              .onConflictDoNothing()
-              .returning({ id: schema.questionScoreDiffs.id });
-            questionDiffsWritten += insertedDiff.length;
+            diffsToInsert.push({
+              releaseId: release.id,
+              submissionId: row.id,
+              examCycleId: options.examCycleId,
+              questionId: diff.questionId,
+              flipState: diff.flipState,
+              tentativeStatus: diff.tentativeStatus,
+              finalStatus: diff.finalStatus,
+              scoreDelta: diff.scoreDelta,
+            });
           }
         }
+      }
+
+      // 3) Single batched snapshot insert.
+      if (snapshotsToInsert.length > 0) {
+        await tx.insert(schema.scoreSnapshots).values(snapshotsToInsert);
+      }
+
+      // 4) Single batched question diff insert.
+      if (diffsToInsert.length > 0) {
+        const insertedDiffs = await tx
+          .insert(schema.questionScoreDiffs)
+          .values(diffsToInsert)
+          .onConflictDoNothing()
+          .returning({ id: schema.questionScoreDiffs.id });
+        questionDiffsWritten += insertedDiffs.length;
       }
     });
   }
 
   // Phase 3: Atomically swap active pointer, mark release PUBLISHED, and audit.
+  const triggerSource = options.triggerSource ?? "MANUAL";
   const impactSummary: Record<string, unknown> = {
+    triggerSource,
     processedSubmissions,
     impactedSubmissions,
     questionDiffsWritten,
     chunksProcessed,
     chunkSize: options.chunkSize,
+    notes: options.notes ?? null,
     flipCounts,
     flipStates: QUESTION_FLIP_STATES,
   };
@@ -513,7 +566,10 @@ export async function runChunkedFinalKeyRescore(options: {
     await tx.insert(schema.auditLogs).values({
       actorUserId: options.actorUserId,
       actorRole: options.actorRole,
-      action: "ANSWER_KEY_RELEASE_PUBLISH",
+      action:
+        triggerSource === "AUTO_STUDENT_SYNC"
+          ? "FINAL_KEY_AUTO_RESCORE"
+          : "ANSWER_KEY_RELEASE_PUBLISH",
       targetType: "answer_key_release",
       targetId: release.id,
       beforeJson: {

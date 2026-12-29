@@ -10,7 +10,10 @@ import {
   verticalCategorySchema,
 } from "./enums";
 
-export const APP_NAME = "Rank Mitra";
+export const APP_NAME = "RankPulse";
+export const APP_TAGLINE = "Live marks, fair normalization, instant rank.";
+export const DEFAULT_PUBLIC_TELEGRAM_HANDLE = "@RankPulse";
+export const DEFAULT_PUBLIC_TELEGRAM_URL = "https://t.me/RankPulse";
 
 /** Fixed-point decimal string with up to 5 fractional digits (matches NUMERIC(12,5)). */
 export const numericStringSchema = z
@@ -144,75 +147,9 @@ export const nestedBlockQuestionConfigSchema = z.object({
   statusToken: parserSelectorChainSchema.optional(),
 });
 
-export const flatStreamConfigSchema = z.object({
-  rootSelector: selectorEntrySchema,
-  childSelector: selectorEntrySchema.default({ type: "css", expr: "> *" }),
-  sectionStart: parserSelectorChainSchema,
-  questionStart: parserSelectorChainSchema,
-  questionId: parserSelectorChainSchema,
-  chosenOption: parserSelectorChainSchema.optional(),
-  officialKey: parserSelectorChainSchema.optional(),
-  optionItem: parserSelectorChainSchema.optional(),
-  statusToken: parserSelectorChainSchema.optional(),
-  stopAt: selectorEntrySchema.optional(),
-});
-export type FlatStreamConfig = z.infer<typeof flatStreamConfigSchema>;
-
-export const tableMatrixConfigSchema = z.object({
-  tableSelector: selectorEntrySchema,
-  headerRowSelector: selectorEntrySchema.optional(),
-  dataRowSelector: selectorEntrySchema.optional(),
-  columns: z.object({
-    questionId: z.string().min(1),
-    section: z.string().min(1).optional(),
-    chosenOption: z.string().min(1),
-    officialKey: z.string().min(1).optional(),
-    statusToken: z.string().min(1).optional(),
-    optionTexts: z.string().min(1).optional(),
-  }),
-  headerAliases: z.record(z.string(), z.array(z.string().min(1))).default({}),
-});
-export type TableMatrixConfig = z.infer<typeof tableMatrixConfigSchema>;
-
-export const embeddedJsonConfigSchema = z.object({
-  scriptSelector: selectorEntrySchema.optional(),
-  extractionRegex: z.string().min(1).max(200),
-  regexGroup: z.number().int().min(0).max(10).default(1),
-  rootPath: z.string().max(200).default(""),
-  candidatePathMap: z.object({
-    candidateName: z.string().min(1).max(200),
-    rollNumber: z.string().min(1).max(200),
-    dob: z.string().max(200).optional(),
-    examDate: z.string().min(1).max(200),
-    examTime: z.string().min(1).max(200),
-    venue: z.string().min(1).max(200),
-    examSubject: z.string().min(1).max(200),
-  }),
-  questionsPath: z.string().min(1).max(200),
-  questionPathMap: z.object({
-    questionId: z.string().min(1).max(200),
-    section: z.string().max(200).optional(),
-    chosenOption: z.string().min(1).max(200),
-    officialKey: z.string().max(200).optional(),
-    statusToken: z.string().max(200).optional(),
-    optionsPath: z.string().max(200).optional(),
-  }),
-});
-export type EmbeddedJsonConfig = z.infer<typeof embeddedJsonConfigSchema>;
-
-export const responseKeyJoinConfigSchema = z.object({
-  rowSelector: parserSelectorChainSchema,
-  questionId: parserSelectorChainSchema,
-  chosenOption: parserSelectorChainSchema,
-  section: parserSelectorChainSchema.optional(),
-  optionTexts: parserSelectorChainSchema.optional(),
-  fallbackMasterKeyReleaseId: z.uuid().optional(),
-});
-export type ResponseKeyJoinConfig = z.infer<typeof responseKeyJoinConfigSchema>;
-
 export const parserFetchConfigSchema = z.object({
   allowedHosts: z.array(z.string().min(1)).default([]),
-  timeoutMs: z.number().int().min(500).max(30_000).default(10_000),
+  timeoutMs: z.number().int().min(500).max(120_000).default(30_000),
   allowedHeaders: z.record(z.string(), z.string()).default({}),
   encoding: z.string().min(1).max(32).optional(),
   retryCount: z.number().int().min(0).max(3).optional(),
@@ -269,43 +206,12 @@ export const nestedBlockProfileSchema = parserProfileBaseSchema.extend({
   questionBlock: nestedBlockQuestionConfigSchema,
 });
 
-export const flatStreamProfileSchema = parserProfileBaseSchema.extend({
-  strategyType: z.literal("flat_stream"),
-  stream: flatStreamConfigSchema,
-  questionBlock: nestedBlockQuestionConfigSchema.optional(),
-});
-
-export const tableMatrixProfileSchema = parserProfileBaseSchema.extend({
-  strategyType: z.literal("table_matrix"),
-  tableMatrix: tableMatrixConfigSchema,
-  questionBlock: nestedBlockQuestionConfigSchema.optional(),
-});
-
-export const embeddedJsonProfileSchema = parserProfileBaseSchema.extend({
-  strategyType: z.literal("embedded_json"),
-  embeddedJson: embeddedJsonConfigSchema,
-  questionBlock: nestedBlockQuestionConfigSchema.optional(),
-});
-
-export const responsePlusMasterKeyProfileSchema =
-  parserProfileBaseSchema.extend({
-    strategyType: z.literal("response_plus_master_key"),
-    responseKeyJoin: responseKeyJoinConfigSchema,
-    questionBlock: nestedBlockQuestionConfigSchema.optional(),
-  });
-
-export const parserProfileConfigSchema = z.discriminatedUnion("strategyType", [
-  nestedBlockProfileSchema,
-  flatStreamProfileSchema,
-  tableMatrixProfileSchema,
-  embeddedJsonProfileSchema,
-  responsePlusMasterKeyProfileSchema,
-]);
+export const parserProfileConfigSchema = nestedBlockProfileSchema;
 export type ParserProfileConfig = z.infer<typeof parserProfileConfigSchema>;
 
 /**
  * Normalizes legacy v1/v2 JSON profiles stored without `strategyType` into the
- * discriminated union shape (`strategyType: "nested_block"`).
+ * `nested_block` profile shape.
  */
 export function normalizeLegacyParserProfile(raw: unknown): unknown {
   if (raw && typeof raw === "object" && !("strategyType" in raw)) {
@@ -418,7 +324,7 @@ export const candidateSubmissionFieldsSchema = z.object({
   verticalCategory: verticalCategorySchema,
   horizontalCategory: horizontalCategorySchema.default("NONE"),
   gender: genderSchema.default("NONE"),
-  regionCode: regionCodeSchema.optional(),
+  regionCode: regionCodeSchema,
   paperLanguage: paperLanguageSchema.default("EN"),
   password: z.string().min(4).max(128).optional(),
   extraFields: z.record(z.string(), z.unknown()).default({}),
@@ -461,15 +367,65 @@ export const genericCalcResponseSchema = z.object({
 });
 export type GenericCalcResponse = z.infer<typeof genericCalcResponseSchema>;
 
+export const profileDetailsSnapshotSchema = z.object({
+  verticalCategory: verticalCategorySchema,
+  horizontalCategory: horizontalCategorySchema.default("NONE"),
+  gender: genderSchema.default("NONE"),
+  regionCode: regionCodeSchema.nullable().optional(),
+  paperLanguage: paperLanguageSchema.default("EN"),
+  extraFields: z.record(z.string(), z.unknown()).default({}),
+});
+export type ProfileDetailsSnapshot = z.infer<
+  typeof profileDetailsSnapshotSchema
+>;
+
+export const profileChangeStatusSchema = z.enum([
+  "PENDING",
+  "AUTO_APPROVED",
+  "APPROVED",
+  "REJECTED",
+]);
+export type ProfileChangeStatus = z.infer<typeof profileChangeStatusSchema>;
+
+export const profileChangeRequestInputSchema = z.object({
+  verticalCategory: verticalCategorySchema,
+  horizontalCategory: horizontalCategorySchema.default("NONE"),
+  gender: genderSchema.default("NONE"),
+  regionCode: regionCodeSchema,
+  paperLanguage: paperLanguageSchema.default("EN"),
+  extraFields: z.record(z.string(), z.unknown()).default({}),
+  note: z.string().trim().max(300).optional(),
+  password: z.string().min(1).max(128).optional(),
+  ownerToken: z.string().min(16).max(128).optional(),
+});
+export type ProfileChangeRequestInput = z.infer<
+  typeof profileChangeRequestInputSchema
+>;
+
+export const profileChangeResolveSchema = z.object({
+  action: z.enum(["APPROVE", "REJECT"]),
+  resolutionNote: z.string().trim().max(300).optional(),
+});
+export type ProfileChangeResolveInput = z.infer<
+  typeof profileChangeResolveSchema
+>;
+
 export const submissionOutcomeSchema = z.object({
   submissionId: z.uuid().nullable(),
   quarantineId: z.uuid().nullable(),
   isQuarantined: z.boolean(),
+  isVerified: z.boolean().default(true),
   quarantineReasons: z.array(quarantineReasonSchema),
   metadata: parsedStudentMetadataSchema,
   score: genericCalcResponseSchema,
   subjectBreakdown: z.array(subjectScoreSchema),
   parserProfileVersion: z.number().int().positive(),
+  /** True when duplicate URL resubmit kept the originally saved profile details (Option B). */
+  detailsUnchanged: z.boolean().optional(),
+  savedDetails: profileDetailsSnapshotSchema.optional(),
+  requestedDetails: profileDetailsSnapshotSchema.optional(),
+  /** Signed owner token proving same-device ownership for one-time 24h auto-correction. */
+  ownerToken: z.string().optional(),
 });
 export type SubmissionOutcome = z.infer<typeof submissionOutcomeSchema>;
 

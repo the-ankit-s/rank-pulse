@@ -57,13 +57,31 @@ export const SSC_PART_META: Record<SscPartNumber, PartMeta> = {
   },
 };
 
-export type QuestionOutcome = "RIGHT" | "WRONG" | "UNATTEMPTED";
+export type QuestionOutcome =
+  "RIGHT" | "WRONG" | "UNATTEMPTED" | "BONUS" | "DROPPED";
+
+export type KeyScenarioMode =
+  "TENTATIVE" | "FINAL_CLEAN" | "CONFLICT" | "MASS_FLIP" | "CUSTOM";
+
+export interface QuestionOverride {
+  questionNo: number;
+  officialOption?: 1 | 2 | 3 | 4;
+  transition: "RIGHT" | "BONUS" | "DROPPED";
+}
+
+export interface SheetScenarioOptions {
+  keyMode?: KeyScenarioMode;
+  overrides?: QuestionOverride[];
+  tamperChosen?: boolean;
+}
 
 export interface GeneratedQuestionResult {
   questionNo: number;
   officialOption: 1 | 2 | 3 | 4;
   chosenOption: 1 | 2 | 3 | 4 | null;
   status: QuestionOutcome;
+  changedFromTentative?: boolean;
+  transition?: "RIGHT" | "BONUS" | "DROPPED";
 }
 
 export interface GeneratedStudentProfile {
@@ -83,6 +101,8 @@ export interface GeneratedPartSummary {
   right: number;
   wrong: number;
   unattempted: number;
+  bonus: number;
+  dropped: number;
   rawScore: string;
   questions: GeneratedQuestionResult[];
 }
@@ -90,10 +110,14 @@ export interface GeneratedPartSummary {
 export interface GeneratedSheetPayload {
   profile: GeneratedStudentProfile;
   part: GeneratedPartSummary;
+  keyMode: KeyScenarioMode;
+  changedQuestions: number[];
   overall: {
     right: number;
     wrong: number;
     unattempted: number;
+    bonus: number;
+    dropped: number;
     totalQuestions: number;
     rawScore: string;
     markingScheme: { rightMarks: string; wrongMarks: string };
@@ -213,9 +237,9 @@ function pick<T>(rng: () => number, items: readonly T[]): T {
   return items[Math.min(idx, items.length - 1)] as T;
 }
 
-/** Exact fixed-point quarter-mark scoring (+1.00000 right, -0.25000 wrong) without float drift. */
-function formatCpoScore(right: number, wrong: number): string {
-  const quarterUnits = right * 4 - wrong; // in 0.25 increments
+/** Exact fixed-point quarter-mark scoring (+1.00000 right/bonus, -0.25000 wrong) without float drift. */
+function formatCpoScore(right: number, wrong: number, bonus = 0): string {
+  const quarterUnits = (right + bonus) * 4 - wrong; // in 0.25 increments
   const scaled = BigInt(quarterUnits) * 25_000n; // 10^5 scale
   const negative = scaled < 0n;
   const abs = negative ? -scaled : scaled;
@@ -261,13 +285,55 @@ export function generateStudentProfile(
   };
 }
 
+export function buildScenarioOverrides(
+  enckey: string,
+  options?: SheetScenarioOptions,
+): Map<number, QuestionOverride> {
+  const mode = options?.keyMode ?? "TENTATIVE";
+  const map = new Map<number, QuestionOverride>();
+
+  if (mode === "FINAL_CLEAN") {
+    // 3 realistic changes (3% of 100 Qs — safely under 15% cap):
+    // Q3 option changed -> 2, Q28 -> BONUS, Q55 -> DROPPED.
+    map.set(3, { questionNo: 3, officialOption: 2, transition: "RIGHT" });
+    map.set(28, { questionNo: 28, transition: "BONUS" });
+    map.set(55, { questionNo: 55, transition: "DROPPED" });
+  } else if (mode === "CONFLICT") {
+    // Deliberately split Q4 between Option 1 and Option 4 based on enckey hash parity.
+    const parity = seedFromString(`conflict:${enckey}`) % 2;
+    map.set(4, {
+      questionNo: 4,
+      officialOption: parity === 0 ? 1 : 4,
+      transition: "RIGHT",
+    });
+  } else if (mode === "MASS_FLIP") {
+    // Flip 25% of questions (25/100) to trip the 15% mass-flip emergency brake.
+    for (let q = 1; q <= 25; q++) {
+      map.set(q, {
+        questionNo: q,
+        transition: q % 2 === 0 ? "BONUS" : "DROPPED",
+      });
+    }
+  } else if (mode === "CUSTOM" && options?.overrides) {
+    for (const ov of options.overrides) {
+      if (ov.questionNo >= 1 && ov.questionNo <= 100) {
+        map.set(ov.questionNo, ov);
+      }
+    }
+  }
+
+  return map;
+}
+
 export function generatePartAnswers(
   rawEncKey: string,
   part: SscPartNumber,
+  scenario?: SheetScenarioOptions,
 ): GeneratedPartSummary {
   const enckey = normalizeEncKey(rawEncKey);
   const meta = SSC_PART_META[part];
   const rng = mulberry32(seedFromString(`ssc-cpo-2026:part-${part}:${enckey}`));
+  const overrideMap = buildScenarioOverrides(enckey, scenario);
 
   // Deterministic per-candidate skill profile so realistic scores vary widely (e.g. 50%..92% accuracy)
   const profileRng = mulberry32(seedFromString(`ssc-cpo-2026:skill:${enckey}`));
@@ -278,45 +344,66 @@ export function generatePartAnswers(
   let right = 0;
   let wrong = 0;
   let unattempted = 0;
+  let bonus = 0;
+  let dropped = 0;
 
   for (let i = 0; i < meta.questionCount; i++) {
     const questionNo = meta.firstQuestionNo + i;
-    const officialOption = (1 + Math.floor(rng() * 4)) as 1 | 2 | 3 | 4;
+    const baseOfficialOption = (1 + Math.floor(rng() * 4)) as 1 | 2 | 3 | 4;
     const attempted = rng() < attemptRate;
+    const baseChosenOption: 1 | 2 | 3 | 4 | null = !attempted
+      ? null
+      : rng() < accuracyRate
+        ? baseOfficialOption
+        : pick(
+            rng,
+            ([1, 2, 3, 4] as const).filter((opt) => opt !== baseOfficialOption),
+          );
 
-    if (!attempted) {
+    // Optional tamper mode flips Q1's chosenOption to test anti-spoofing rejection.
+    const chosenOption: 1 | 2 | 3 | 4 | null =
+      scenario?.tamperChosen && questionNo === 1
+        ? ((((baseChosenOption ?? 1) % 4) + 1) as 1 | 2 | 3 | 4)
+        : baseChosenOption;
+
+    const ov = overrideMap.get(questionNo);
+    const officialOption =
+      ov?.transition === "RIGHT" && ov.officialOption
+        ? ov.officialOption
+        : baseOfficialOption;
+    const transition = ov?.transition ?? "RIGHT";
+    const changedFromTentative = Boolean(
+      ov &&
+        (ov.transition !== "RIGHT" ||
+          (ov.officialOption && ov.officialOption !== baseOfficialOption)),
+    );
+
+    let status: QuestionOutcome;
+    if (transition === "BONUS") {
+      status = "BONUS";
+      bonus++;
+    } else if (transition === "DROPPED") {
+      status = "DROPPED";
+      dropped++;
+    } else if (chosenOption === null) {
+      status = "UNATTEMPTED";
       unattempted++;
-      questions.push({
-        questionNo,
-        officialOption,
-        chosenOption: null,
-        status: "UNATTEMPTED",
-      });
-      continue;
+    } else if (chosenOption === officialOption) {
+      status = "RIGHT";
+      right++;
+    } else {
+      status = "WRONG";
+      wrong++;
     }
 
-    const isCorrect = rng() < accuracyRate;
-    if (isCorrect) {
-      right++;
-      questions.push({
-        questionNo,
-        officialOption,
-        chosenOption: officialOption,
-        status: "RIGHT",
-      });
-    } else {
-      const wrongChoices = ([1, 2, 3, 4] as const).filter(
-        (opt) => opt !== officialOption,
-      );
-      const chosenOption = pick(rng, wrongChoices);
-      wrong++;
-      questions.push({
-        questionNo,
-        officialOption,
-        chosenOption,
-        status: "WRONG",
-      });
-    }
+    questions.push({
+      questionNo,
+      officialOption,
+      chosenOption,
+      status,
+      ...(changedFromTentative ? { changedFromTentative: true } : {}),
+      ...(transition !== "RIGHT" ? { transition } : {}),
+    });
   }
 
   return {
@@ -326,7 +413,9 @@ export function generatePartAnswers(
     right,
     wrong,
     unattempted,
-    rawScore: formatCpoScore(right, wrong),
+    bonus,
+    dropped,
+    rawScore: formatCpoScore(right, wrong, bonus),
     questions,
   };
 }
@@ -334,25 +423,63 @@ export function generatePartAnswers(
 export function generateSheetPayload(
   rawEncKey: string,
   part: SscPartNumber,
+  scenario?: SheetScenarioOptions,
 ): GeneratedSheetPayload {
   const profile = generateStudentProfile(rawEncKey);
-  const allParts = SSC_PARTS.map((p) => generatePartAnswers(profile.enckey, p));
+  const allParts = SSC_PARTS.map((p) =>
+    generatePartAnswers(profile.enckey, p, scenario),
+  );
   const selectedPart = allParts[part - 1] as GeneratedPartSummary;
 
   const totalRight = allParts.reduce((acc, p) => acc + p.right, 0);
   const totalWrong = allParts.reduce((acc, p) => acc + p.wrong, 0);
   const totalUnattempted = allParts.reduce((acc, p) => acc + p.unattempted, 0);
+  const totalBonus = allParts.reduce((acc, p) => acc + p.bonus, 0);
+  const totalDropped = allParts.reduce((acc, p) => acc + p.dropped, 0);
+  const changedQuestions = allParts
+    .flatMap((p) => p.questions)
+    .filter((q) => q.changedFromTentative)
+    .map((q) => q.questionNo);
 
   return {
     profile,
     part: selectedPart,
+    keyMode: scenario?.keyMode ?? "TENTATIVE",
+    changedQuestions,
     overall: {
       right: totalRight,
       wrong: totalWrong,
       unattempted: totalUnattempted,
-      totalQuestions: totalRight + totalWrong + totalUnattempted,
-      rawScore: formatCpoScore(totalRight, totalWrong),
+      bonus: totalBonus,
+      dropped: totalDropped,
+      totalQuestions:
+        totalRight + totalWrong + totalUnattempted + totalBonus + totalDropped,
+      rawScore: formatCpoScore(totalRight, totalWrong, totalBonus),
       markingScheme: { rightMarks: "1.00000", wrongMarks: "-0.25000" },
     },
   };
+}
+
+/**
+ * Finds two distinct deterministic enckeys guaranteed to share the exact same
+ * testDate + testTimeAndShift (and opposite CONFLICT hash parity for easy testing).
+ */
+export function findPairedEnckeysSameShift(
+  seedPrefix = "pair",
+): [GeneratedStudentProfile, GeneratedStudentProfile] {
+  const first = generateStudentProfile(`${seedPrefix}-A`);
+  const targetParity = 1 - (seedFromString(`conflict:${first.enckey}`) % 2);
+  for (let i = 1; i <= 500; i++) {
+    const candidate = generateStudentProfile(`${seedPrefix}-B-${i}`);
+    const candParity = seedFromString(`conflict:${candidate.enckey}`) % 2;
+    if (
+      candidate.testDate === first.testDate &&
+      candidate.testTimeAndShift === first.testTimeAndShift &&
+      candParity === targetParity &&
+      candidate.rollNumber !== first.rollNumber
+    ) {
+      return [first, candidate];
+    }
+  }
+  return [first, generateStudentProfile(`${seedPrefix}-B-fallback`)];
 }

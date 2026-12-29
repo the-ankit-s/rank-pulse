@@ -1,6 +1,8 @@
 import {
   addDecimal,
+  CONFIDENCE_Z_BY_LEVEL,
   type ConfidenceBand,
+  type ConfidenceIntervalLevel,
   divDecimal,
   formatDecimal,
   mulDecimal,
@@ -20,9 +22,14 @@ export function computeConfidenceBand(options: {
   sampleCount: number;
   minSampleCount?: number;
   zScore?: string;
+  confidenceIntervalLevel?: ConfidenceIntervalLevel;
 }): ConfidenceBand {
   const minSample = options.minSampleCount ?? 30;
-  const z5 = parseDecimal(options.zScore ?? "1.96000");
+  const zStr =
+    options.confidenceIntervalLevel !== undefined
+      ? CONFIDENCE_Z_BY_LEVEL[options.confidenceIntervalLevel]
+      : (options.zScore ?? "1.96000");
+  const z5 = parseDecimal(zStr);
   const mid5 = parseDecimal(options.midScore);
   const sd5 = parseDecimal(options.sd);
   const n = Math.max(0, options.sampleCount);

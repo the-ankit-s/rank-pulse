@@ -10,6 +10,7 @@ import {
   Globe,
   Plus,
   Upload,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -21,7 +22,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { adminApi, type QuarantineRow } from "@/lib/admin-api";
 import { extractApiError } from "@/lib/http";
-import { useParserSandboxStore } from "@/stores/parser-sandbox-store";
+import {
+  type LoadedSampleFile,
+  useParserSandboxStore,
+} from "@/stores/parser-sandbox-store";
+
+const MAX_COMBINED_BYTES = 2 * 1024 * 1024;
+const MAX_MULTI_FILES = 4;
 
 interface SampleInputBarProps {
   examCycleId: string;
@@ -35,12 +42,14 @@ export function SampleInputBar({
   onAddAsFixture,
 }: SampleInputBarProps) {
   const sampleHtml = useParserSandboxStore((s) => s.sampleHtml);
+  const sampleFiles = useParserSandboxStore((s) => s.sampleFiles);
   const sampleSourceLabel = useParserSandboxStore((s) => s.sampleSourceLabel);
   const sampleExpanded = useParserSandboxStore((s) => s.sampleExpanded);
   const autoPreview = useParserSandboxStore((s) => s.autoPreview);
   const draftFetch = useParserSandboxStore((s) => s.draftProfile.fetch);
   const fixtures = useParserSandboxStore((s) => s.fixtures);
   const setSampleHtml = useParserSandboxStore((s) => s.setSampleHtml);
+  const setSampleFiles = useParserSandboxStore((s) => s.setSampleFiles);
   const setSampleExpanded = useParserSandboxStore((s) => s.setSampleExpanded);
   const setAutoPreview = useParserSandboxStore((s) => s.setAutoPreview);
 
@@ -96,30 +105,58 @@ export function SampleInputBar({
     onError: (err) => toast.error(extractApiError(err).message),
   });
 
-  const handleFileUpload = async (file?: File) => {
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("HTML fixture must be <= 2 MB");
+  const handleFilesUpload = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const selected = Array.from(fileList);
+    if (selected.length > MAX_MULTI_FILES) {
+      toast.error(
+        `Select at most ${MAX_MULTI_FILES} HTML files (PART-A..PART-D)`,
+      );
       return;
     }
-    const text = await file.text();
-    setSampleHtml(
-      text,
-      `Uploaded: ${file.name} (${Math.round(file.size / 1024)} KB)`,
+    const invalid = selected.find(
+      (f) =>
+        !f.name.toLowerCase().endsWith(".html") &&
+        !f.name.toLowerCase().endsWith(".htm"),
     );
+    if (invalid) {
+      toast.error(`"${invalid.name}" is not a .html or .htm file`);
+      return;
+    }
+    const totalBytes = selected.reduce((sum, f) => sum + f.size, 0);
+    if (totalBytes > MAX_COMBINED_BYTES) {
+      toast.error("Combined HTML files exceed the 2 MB limit");
+      return;
+    }
+
+    const sorted = [...selected].sort((a, b) => a.name.localeCompare(b.name));
+    const loaded: LoadedSampleFile[] = await Promise.all(
+      sorted.map(async (f) => ({
+        name: f.name,
+        size: f.size,
+        html: await f.text(),
+      })),
+    );
+    setSampleFiles(loaded);
     setSampleExpanded(false);
-    toast.success(`Loaded ${file.name}`);
+    toast.success(
+      loaded.length === 1
+        ? `Loaded ${loaded[0]?.name}`
+        : `Loaded & merged ${loaded.length} part files (${Math.round(totalBytes / 1024)} KB)`,
+    );
   };
+
+  const totalBytes = sampleFiles.reduce((sum, f) => sum + f.size, 0);
 
   return (
     <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
         <button
           type="button"
           onClick={() => setSampleExpanded(!sampleExpanded)}
           className="flex min-w-0 items-center gap-2 text-left text-xs font-medium hover:text-accent"
         >
-          <FileCode2 className="h-4 w-4 shrink-0 text-accent" />
+          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="font-semibold">Sample Sheet</span>
           <Badge
             variant={sampleHtml ? "safe" : "neutral"}
@@ -135,12 +172,12 @@ export function SampleInputBar({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium">
             <input
               type="checkbox"
               checked={autoPreview}
               onChange={(e) => setAutoPreview(e.target.checked)}
-              className="accent-blue-600"
+              className="accent-accent"
             />
             Auto-Preview
           </label>
@@ -148,27 +185,55 @@ export function SampleInputBar({
             type="button"
             size="sm"
             variant="outline"
-            className="h-7 gap-1 px-2 text-[11px]"
+            className="h-6 gap-1 px-2 text-[11px]"
             disabled={!sampleHtml.trim()}
             onClick={onAddAsFixture}
           >
             <Plus className="h-3 w-3" />
-            Add as Fixture
+            Fixture
           </Button>
         </div>
       </div>
 
+      {sampleFiles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-surface-muted/20 px-3 py-1.5">
+          {sampleFiles.map((file, idx) => (
+            <span
+              key={`${file.name}-${file.size}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 font-mono text-[10px]"
+            >
+              <span className="max-w-[180px] truncate">{file.name}</span>
+              <span className="text-muted-foreground tabular-nums">
+                {Math.round(file.size / 1024)} KB
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove ${file.name}`}
+                onClick={() =>
+                  setSampleFiles(sampleFiles.filter((_, i) => i !== idx))
+                }
+              >
+                <X className="h-3 w-3 text-muted-foreground hover:text-danger" />
+              </button>
+            </span>
+          ))}
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground tabular-nums">
+            {Math.round(totalBytes / 1024)} KB / 2048 KB
+          </span>
+        </div>
+      )}
+
       {sampleExpanded && (
         <div className="border-t border-border bg-surface-muted/30 p-3">
-          <Tabs defaultValue="paste" className="space-y-2.5">
+          <Tabs defaultValue="upload" className="space-y-2.5">
             <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
-              <TabsTrigger value="paste" className="gap-1 text-xs">
-                <ClipboardPaste className="h-3 w-3" />
-                Paste HTML
-              </TabsTrigger>
               <TabsTrigger value="upload" className="gap-1 text-xs">
                 <Upload className="h-3 w-3" />
                 Upload .html
+              </TabsTrigger>
+              <TabsTrigger value="paste" className="gap-1 text-xs">
+                <ClipboardPaste className="h-3 w-3" />
+                Paste HTML
               </TabsTrigger>
               <TabsTrigger value="url" className="gap-1 text-xs">
                 <Globe className="h-3 w-3" />
@@ -179,6 +244,30 @@ export function SampleInputBar({
                 Saved / Captures
               </TabsTrigger>
             </TabsList>
+
+            <TabsContent value="upload">
+              <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-background px-4 py-6 text-center transition-colors hover:border-accent/60">
+                <Upload className="h-5 w-5 text-muted-foreground" />
+                <span className="mt-1.5 text-xs font-medium">
+                  Select 1 file (TCS iON) or all 4 PART-A..D files (SSC
+                  Eduquity)
+                </span>
+                <span className="mt-0.5 text-[11px] text-muted-foreground">
+                  Up to 4 `.html` / `.htm` files, combined &lt;= 2 MB. Full
+                  unstripped student metadata stays private.
+                </span>
+                <input
+                  type="file"
+                  accept=".html,.htm,text/html"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleFilesUpload(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </TabsContent>
 
             <TabsContent value="paste">
               <Textarea
@@ -196,25 +285,6 @@ export function SampleInputBar({
                   )
                 }
               />
-            </TabsContent>
-
-            <TabsContent value="upload">
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-border bg-background px-4 py-6 text-center transition-colors hover:border-accent/60">
-                <Upload className="h-5 w-5 text-muted-foreground" />
-                <span className="mt-1.5 text-xs font-medium">
-                  Click to choose a `.html` or `.htm` response sheet (&lt;= 2
-                  MB)
-                </span>
-                <span className="mt-0.5 text-[11px] text-muted-foreground">
-                  Full student metadata stays intact inside the private sandbox.
-                </span>
-                <input
-                  type="file"
-                  accept=".html,.htm,text/html"
-                  className="hidden"
-                  onChange={(e) => void handleFileUpload(e.target.files?.[0])}
-                />
-              </label>
             </TabsContent>
 
             <TabsContent value="url" className="space-y-2">
@@ -248,7 +318,7 @@ export function SampleInputBar({
                   {draftFetch.allowedHosts.length > 0
                     ? draftFetch.allowedHosts.join(", ")
                     : "none set — add host in Fetch tab"}
-                  ) with strict SSRF & private-IP protection.
+                  ) with strict SSRF &amp; private-IP protection.
                 </span>
                 {lastFetchMeta && (
                   <Badge variant="safe" className="tabular-nums">

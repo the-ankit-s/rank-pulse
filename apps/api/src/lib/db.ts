@@ -1,5 +1,6 @@
 import {
   and,
+  asc,
   createDb,
   type Database,
   desc,
@@ -7,6 +8,7 @@ import {
   gte,
   ilike,
   inArray,
+  isNull,
   lte,
   or,
   sql,
@@ -18,7 +20,21 @@ type DbHandle = ReturnType<typeof createDb>;
 
 let dbHandle: DbHandle | null = null;
 
-export { and, createDb, desc, eq, gte, ilike, inArray, lte, or, schema, sql };
+export {
+  and,
+  asc,
+  createDb,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lte,
+  or,
+  schema,
+  sql,
+};
 
 export function getDb(): Database | null {
   if (!env.DATABASE_URL) return null;

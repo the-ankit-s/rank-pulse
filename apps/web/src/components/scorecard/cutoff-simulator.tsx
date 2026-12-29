@@ -41,12 +41,12 @@ export function CutoffSimulator({
 
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--navy)] px-5 py-3 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-navy px-5 py-3 text-on-solid">
         <div>
           <h2 className="text-xs font-bold">
             Post-Preference / Zone Cutoff Simulator
           </h2>
-          <p className="text-[11px] text-blue-100 tabular-nums">
+          <p className="text-[11px] text-on-solid/80 tabular-nums">
             Score Compared: {Number(candidateScore).toFixed(2)}
           </p>
         </div>
@@ -55,7 +55,7 @@ export function CutoffSimulator({
             variant="ghost"
             size="sm"
             onClick={() => resetPreferences(catalog)}
-            className="text-white hover:bg-white/10 hover:text-white"
+            className="text-on-solid hover:bg-on-solid/10 hover:text-on-solid"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset

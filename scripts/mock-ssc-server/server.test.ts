@@ -99,4 +99,437 @@ describe("mock SSC CPO answer-key server", () => {
       `${OFFICIAL_BASE_PATH}/ViewCandResponse.aspx?enckey=`,
     );
   });
+
+  it("supports FINAL_CLEAN, CONFLICT, MASS_FLIP, TAMPER_CHOSEN, and CUSTOM overrides", async () => {
+    const h = createMockSscHandler({ port: 4010 });
+    const baseUrl = `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse.aspx`;
+
+    // Dashboard HTML loads cleanly
+    const dash = await h(new Request("http://localhost:4010/"));
+    expect(dash.status).toBe(200);
+    const dashHtml = await dash.text();
+    expect(dashHtml).toContain("Mock SSC CPO 2026 — Test Bench");
+    expect(dashHtml).toContain("Key &amp; Quorum Lab");
+    expect(dashHtml).toContain("Candidate Inspector");
+
+    // Get paired same-shift enckeys with opposite CONFLICT parity
+    const pairRes = await h(
+      new Request("http://localhost:4010/__sample-pair?seed=test-pair"),
+    );
+    const { pair } = (await pairRes.json()) as {
+      pair: [
+        { enckey: string; testDate: string; testTimeAndShift: string },
+        { enckey: string; testDate: string; testTimeAndShift: string },
+      ];
+    };
+    expect(pair[0].testDate).toBe(pair[1].testDate);
+    expect(pair[0].testTimeAndShift).toBe(pair[1].testTimeAndShift);
+
+    // Baseline tentative
+    const baseJson = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[0].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+
+    // FINAL_CLEAN keeps chosenOption identical while mutating Q3, Q28, Q55
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "final_clean" }),
+      }),
+    );
+    const cleanJson = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[0].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+    expect(cleanJson.changedQuestions).toContain(28);
+    expect(cleanJson.changedQuestions).toContain(55);
+    expect(
+      baseJson.part.questions.every(
+        (q, i) => q.chosenOption === cleanJson.part.questions[i]?.chosenOption,
+      ),
+    ).toBe(true);
+
+    // CONFLICT splits Q4 between paired students
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "conflict" }),
+      }),
+    );
+    const c1 = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[0].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+    const c2 = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[1].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+    expect(
+      c1.part.questions.find((q) => q.questionNo === 4)?.officialOption,
+    ).not.toBe(
+      c2.part.questions.find((q) => q.questionNo === 4)?.officialOption,
+    );
+
+    // MASS_FLIP flips 25 questions (25%)
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "mass_flip" }),
+      }),
+    );
+    const massJson = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[0].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+    expect(massJson.changedQuestions.length).toBe(25);
+
+    // TAMPER_CHOSEN flips Q1 chosenOption
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "tamper" }),
+      }),
+    );
+    const tampJson = (await (
+      await h(new Request(`${baseUrl}?enckey=${pair[0].enckey}&format=json`))
+    ).json()) as ReturnType<typeof generateSheetPayload>;
+    expect(tampJson.part.questions[0]?.chosenOption).not.toBe(
+      baseJson.part.questions[0]?.chosenOption,
+    );
+
+    // Security trap endpoints
+    const ssrf = await h(new Request("http://localhost:4010/__redirect-ssrf"));
+    expect(ssrf.status).toBe(302);
+    expect(ssrf.headers.get("location")).toContain("169.254.169.254");
+
+    const oversize = await h(new Request("http://localhost:4010/__oversize"));
+    expect((await oversize.text()).length).toBeGreaterThan(2 * 1024 * 1024);
+
+    // Built-in self-test passes every assertion
+    const selfTest = (await (
+      await h(new Request("http://localhost:4010/__self-test"))
+    ).json()) as { checks: Array<{ name: string; pass: boolean }> };
+    expect(selfTest.checks.every((c) => c.pass)).toBe(true);
+
+    // Request log captured hits
+    const logs = (await (
+      await h(new Request("http://localhost:4010/__logs"))
+    ).json()) as { logs: unknown[] };
+    expect(logs.logs.length).toBeGreaterThan(0);
+  });
+
+  it("supports v2 key-diff, loopback-only Rank Mitra proxy guards, download header, and outcomeCounts", async () => {
+    const h = createMockSscHandler({ port: 4010 });
+    const enckey = "DiffCheckKey123";
+    const baseUrl = `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse.aspx?enckey=${enckey}`;
+
+    // Tentative key-diff has 4 parts × 25 Qs, overall accuracy, and 0 diffs
+    const baseDiff = (await (
+      await h(new Request(`http://localhost:4010/__key-diff?enckey=${enckey}`))
+    ).json()) as {
+      diffs: unknown[];
+      scoreDelta: string;
+      overall: { totalQuestions: number; accuracyPct: number };
+      partSummaries: Array<{
+        questions: Array<{
+          tentativeOfficialOption: number;
+          transition: string;
+        }>;
+      }>;
+    };
+    expect(baseDiff.diffs.length).toBe(0);
+    expect(Number(baseDiff.scoreDelta)).toBe(0);
+    expect(baseDiff.overall.totalQuestions).toBe(100);
+    expect(baseDiff.overall.accuracyPct).toBeGreaterThanOrEqual(0);
+    expect(baseDiff.overall.accuracyPct).toBeLessThanOrEqual(100);
+    expect(baseDiff.partSummaries.length).toBe(4);
+    expect(baseDiff.partSummaries.every((p) => p.questions.length === 25)).toBe(
+      true,
+    );
+    expect(
+      baseDiff.partSummaries[0]?.questions[0]?.tentativeOfficialOption,
+    ).toBeGreaterThanOrEqual(1);
+    expect(baseDiff.partSummaries[0]?.questions[0]?.transition).toBeDefined();
+
+    // Switching to FINAL_CLEAN reports diffs across parts
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "final_clean" }),
+      }),
+    );
+    const finalDiff = (await (
+      await h(new Request(`http://localhost:4010/__key-diff?enckey=${enckey}`))
+    ).json()) as { diffs: Array<{ questionNo: number }> };
+    expect(finalDiff.diffs.length).toBeGreaterThanOrEqual(3);
+
+    // Loopback-only SSRF guards block external hosts
+    const badCycles = await h(
+      new Request("http://localhost:4010/__rm-cycles?apiBase=http://evil.com"),
+    );
+    expect(badCycles.status).toBe(400);
+
+    const badSend = await h(
+      new Request("http://localhost:4010/__send-to-rankmitra", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          apiBase: "http://169.254.169.254",
+          examCycleId: "00000000-0000-4000-8000-000000000001",
+          enckey,
+        }),
+      }),
+    );
+    expect(badSend.status).toBe(400);
+
+    const missingSend = await h(
+      new Request("http://localhost:4010/__send-to-rankmitra", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ apiBase: "http://localhost:3001" }),
+      }),
+    );
+    expect(missingSend.status).toBe(400);
+
+    // ?download=1 adds Content-Disposition attachment header
+    const dlRes = await h(new Request(`${baseUrl}&download=1`));
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-disposition")).toContain(
+      `attachment; filename="mock-ssc-${enckey}-part1.html"`,
+    );
+
+    // /__logs returns outcomeCounts and full URL per entry
+    const logsData = (await (
+      await h(new Request("http://localhost:4010/__logs"))
+    ).json()) as {
+      logs: Array<{ url: string; outcome: string }>;
+      outcomeCounts: Record<string, number>;
+    };
+    expect(logsData.logs[0]?.url).toContain("download=1");
+    expect(logsData.outcomeCounts.OK).toBe(1);
+  });
+
+  it("renders valid v3 dashboard JS with slider dirty-state protection and forwards validated Rank Mitra tags", async () => {
+    const h = createMockSscHandler({ port: 4010 });
+    const dashHtml = await (
+      await h(new Request("http://localhost:4010/"))
+    ).text();
+    const match = dashHtml.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    // Must parse as valid JS without executing DOM code
+    expect(() => new Function(match?.[1] ?? "")).not.toThrow();
+
+    expect(dashHtml).toContain("Key Revisions &amp; Quorum");
+    expect(dashHtml).toContain("Latency, Outages &amp; Faults");
+    expect(dashHtml).toContain("Security &amp; Anti-Spoofing");
+    expect(dashHtml).toContain("Auto-Apply");
+    expect(dashHtml).toContain("Export CSV");
+    expect(dashHtml).toContain("qDetailPanel");
+    expect(dashHtml).toContain("(!chaosDirty && activeDragCount === 0)");
+
+    // Loopback mock target to verify optional tag forwarding & fallback sanitization
+    let capturedBody: Record<string, unknown> | null = null;
+    const stubApi = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        capturedBody = (await req.json()) as Record<string, unknown>;
+        return Response.json({ jobId: "stub-job-123" });
+      },
+    });
+    try {
+      const okRes = await h(
+        new Request("http://localhost:4010/__send-to-rankmitra", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            apiBase: `http://127.0.0.1:${stubApi.port}`,
+            examCycleId: "00000000-0000-4000-8000-000000000001",
+            enckey: "TagTest1",
+            verticalCategory: "OBC",
+            gender: "FEMALE",
+            regionCode: "UP",
+          }),
+        }),
+      );
+      expect(okRes.status).toBe(200);
+      expect(capturedBody?.verticalCategory).toBe("OBC");
+      expect(capturedBody?.gender).toBe("FEMALE");
+      expect(capturedBody?.regionCode).toBe("UP");
+
+      const fallbackRes = await h(
+        new Request("http://localhost:4010/__send-to-rankmitra", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            apiBase: `http://127.0.0.1:${stubApi.port}`,
+            examCycleId: "00000000-0000-4000-8000-000000000001",
+            enckey: "TagTest2",
+            verticalCategory: "INVALID",
+            gender: "BOGUS",
+            regionCode: "bad/code",
+          }),
+        }),
+      );
+      expect(fallbackRes.status).toBe(200);
+      expect(capturedBody?.verticalCategory).toBe("UR");
+      expect(capturedBody?.gender).toBe("MALE");
+      expect(capturedBody?.regionCode).toBe("DL");
+    } finally {
+      stubApi.stop(true);
+    }
+  });
+
+  it("supports HTTP 429, wrong-board login page, XSS inject, and dropPartLinks faults", async () => {
+    const h = createMockSscHandler({ port: 4010 });
+    const baseUrl = `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse.aspx?enckey=FaultTest1`;
+
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          preset: "rate_limit",
+          chaos: { error429Rate: 1 },
+        }),
+      }),
+    );
+    expect((await h(new Request(baseUrl))).status).toBe(429);
+
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "wrong_board" }),
+      }),
+    );
+    const loginHtml = await (await h(new Request(baseUrl))).text();
+    expect(loginHtml).toContain("Session Expired");
+
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          preset: "xss",
+          scenario: { xssInject: true, dropPartLinks: true },
+        }),
+      }),
+    );
+    const xssHtml = await (await h(new Request(baseUrl))).text();
+    expect(xssHtml).toContain("<script>window.__xss=1</script>");
+    expect(xssHtml).not.toContain('id="P2"');
+
+    // failParts returns 503 only for the requested parts
+    await h(
+      new Request("http://localhost:4010/__control", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          preset: "healthy",
+          scenario: { failParts: [3, 4] },
+        }),
+      }),
+    );
+    expect(
+      (
+        await h(
+          new Request(
+            `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse.aspx?enckey=PartFail1`,
+          ),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h(
+          new Request(
+            `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse2.aspx?enckey=PartFail1`,
+          ),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h(
+          new Request(
+            `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse3.aspx?enckey=PartFail1`,
+          ),
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      (
+        await h(
+          new Request(
+            `http://localhost:4010${OFFICIAL_BASE_PATH}/ViewCandResponse4.aspx?enckey=PartFail1`,
+          ),
+        )
+      ).status,
+    ).toBe(503);
+  });
+
+  it("serves Discovery Lab dashboard tab and passes all 3 discovery suites", async () => {
+    const h = createMockSscHandler({ port: 0 });
+    const dashHtml = await (
+      await h(new Request("http://localhost:4010/"))
+    ).text();
+    expect(dashHtml).toContain('data-tab="discovery"');
+    expect(dashHtml).toContain("Discovery Sources Test Lab");
+
+    const srv = Bun.serve({ port: 0, fetch: h });
+    try {
+      const origin = `http://127.0.0.1:${srv.port}`;
+
+      // All 3 suites in normal mode (includes ~4.8s real 1.2s delay across 5 detail fetches).
+      const normalRes = await fetch(`${origin}/__discovery/run-tests`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target: "all", mode: "normal" }),
+      });
+      expect(normalRes.status).toBe(200);
+      const normal = (await normalRes.json()) as {
+        allPass: boolean;
+        suites: Array<{
+          key: string;
+          status: string;
+          checks: Array<{ name: string; pass: boolean; detail: string }>;
+        }>;
+      };
+      expect(normal.suites).toHaveLength(3);
+      expect(normal.allPass).toBe(true);
+
+      // Blocked & CAPTCHA modes stop politely without bypassing.
+      for (const mode of ["blocked", "captcha"] as const) {
+        const res = await fetch(`${origin}/__discovery/run-tests`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: "sarkari_web", mode }),
+        });
+        const data = (await res.json()) as { allPass: boolean };
+        expect(data.allPass).toBe(true);
+
+        const tgRes = await fetch(`${origin}/__discovery/run-tests`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: "telegram_web", mode }),
+        });
+        const tgData = (await tgRes.json()) as { allPass: boolean };
+        expect(tgData.allPass).toBe(true);
+      }
+
+      // Loopback SSRF guard rejects non-local manual URLs.
+      const ssrfRes = await fetch(`${origin}/__discovery/run-tests`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          target: "manual_import",
+          manualUrl: "https://example.com/blocked",
+        }),
+      });
+      expect(ssrfRes.status).toBe(400);
+    } finally {
+      srv.stop(true);
+    }
+  }, 20_000);
 });

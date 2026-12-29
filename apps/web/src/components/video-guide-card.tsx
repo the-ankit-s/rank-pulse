@@ -18,33 +18,71 @@ export function VideoGuideCard({
   id = "video-guide",
   title = "Video - How To Submit Answer Key & Check Marks?",
   subtitle = "Step-by-step video guide explaining how to copy the TCS iON / Eduquity response sheet link or upload downloaded HTML file.",
-  overlayTitle = "Watch Video Guide: How to Check Marks & Score on RankMitra",
-  overlaySubtitle = "RankMitra पर Marks और Rank कैसे देखें?",
+  overlayTitle = "Watch Video Guide: How to Check Marks & Score on RankPulse",
+  overlaySubtitle = "RankPulse पर Marks और Rank कैसे देखें?",
+  compact = false,
 }: {
   id?: string;
   title?: string;
   subtitle?: string;
   overlayTitle?: string;
   overlaySubtitle?: string;
+  compact?: boolean;
 }) {
   const [activated, setActivated] = useState(false);
 
   return (
     <section
       id={id}
-      className="overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-xs"
+      className={
+        compact
+          ? "overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-xs"
+          : "overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-xs"
+      }
     >
       <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white">
-          <Play className="h-3 w-3 fill-current" />
+        <span
+          className={
+            compact
+              ? "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-danger text-on-solid"
+              : "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-danger text-on-solid"
+          }
+        >
+          <Play
+            className={
+              compact ? "h-2.5 w-2.5 fill-current" : "h-3 w-3 fill-current"
+            }
+          />
         </span>
         <div>
-          <h2 className="text-sm font-bold text-foreground">{title}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
+          <h2
+            className={
+              compact
+                ? "text-xs font-bold text-foreground"
+                : "text-sm font-bold text-foreground"
+            }
+          >
+            {title}
+          </h2>
+          <p
+            className={
+              compact
+                ? "mt-0.5 text-[11px] text-muted-foreground"
+                : "mt-0.5 text-xs text-muted-foreground"
+            }
+          >
+            {subtitle}
+          </p>
         </div>
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-xl bg-slate-950">
+      <div
+        className={
+          compact
+            ? "mt-3 overflow-hidden rounded-xl bg-navy"
+            : "mt-4 overflow-hidden rounded-xl bg-navy"
+        }
+      >
         {GUIDE_VIDEO_URL && activated ? (
           <MediaPlayer
             title={overlayTitle}
@@ -68,14 +106,42 @@ export function VideoGuideCard({
                 );
               }
             }}
-            className="group relative flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 px-6 text-center text-white"
+            className={
+              compact
+                ? "group relative flex aspect-video w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-navy via-navy to-overlay px-4 text-center text-on-solid"
+                : "group relative flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-navy via-navy to-overlay px-6 text-center text-on-solid"
+            }
           >
-            <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg transition-transform group-hover:scale-105">
-              <Play className="ml-0.5 h-6 w-6 fill-current" />
+            <span
+              className={
+                compact
+                  ? "inline-flex h-11 w-11 items-center justify-center rounded-full bg-danger text-on-solid shadow-lg transition-transform group-hover:scale-105"
+                  : "inline-flex h-14 w-14 items-center justify-center rounded-full bg-danger text-on-solid shadow-lg transition-transform group-hover:scale-105"
+              }
+            >
+              <Play
+                className={
+                  compact
+                    ? "ml-0.5 h-5 w-5 fill-current"
+                    : "ml-0.5 h-6 w-6 fill-current"
+                }
+              />
             </span>
-            <div className="space-y-1">
-              <p className="text-sm font-bold">{overlayTitle}</p>
-              <p className="text-xs text-slate-300">{overlaySubtitle}</p>
+            <div className="space-y-0.5">
+              <p
+                className={compact ? "text-xs font-bold" : "text-sm font-bold"}
+              >
+                {overlayTitle}
+              </p>
+              <p
+                className={
+                  compact
+                    ? "text-[11px] text-on-solid/80"
+                    : "text-xs text-on-solid/80"
+                }
+              >
+                {overlaySubtitle}
+              </p>
             </div>
           </button>
         )}

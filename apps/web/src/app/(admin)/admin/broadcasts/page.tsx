@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Send } from "lucide-react";
+import { Bell, Send } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
@@ -10,12 +10,15 @@ import {
   RequireAdminSection,
   useAdminContext,
 } from "@/components/admin/admin-shell";
+import { TelegramSettingsDrawer } from "@/components/admin/telegram-settings-drawer";
 import { VirtualTable } from "@/components/admin/virtual-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QueryErrorState } from "@/components/ui/query-error-state";
 import {
   Select,
   SelectContent,
@@ -24,12 +27,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { adminApi } from "@/lib/admin-api";
+import { adminApi, type BroadcastNoteRow } from "@/lib/admin-api";
+import { isSuperAdmin } from "@/lib/admin-rbac";
 import { extractApiError } from "@/lib/http";
+import { createOptimisticCachePatch } from "@/lib/optimistic";
 
 function BroadcastsContent() {
-  const { selectedCycleId } = useAdminContext();
+  const { user, selectedCycleId } = useAdminContext();
   const queryClient = useQueryClient();
+  const [telegramOpen, setTelegramOpen] = useState(false);
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -38,7 +44,7 @@ function BroadcastsContent() {
     "DRAFT",
   );
 
-  const { data } = useQuery({
+  const { data, isError, error, refetch, isFetching } = useQuery({
     queryKey: ["admin", "broadcasts", selectedCycleId],
     queryFn: () => adminApi.listBroadcasts(selectedCycleId),
     enabled: Boolean(selectedCycleId),
@@ -47,7 +53,7 @@ function BroadcastsContent() {
   const createMutation = useMutation({
     mutationFn: () =>
       adminApi.createBroadcast(selectedCycleId, {
-        channel: "@Rankmitra",
+        channel: "@RankPulse",
         title: title.trim(),
         body: body.trim(),
         categoryTag: categoryTag.trim() || "CUTOFF_UPDATE",
@@ -67,24 +73,47 @@ function BroadcastsContent() {
   const publishMutation = useMutation({
     mutationFn: (id: string) =>
       adminApi.updateBroadcast(id, { status: "PUBLISHED" }),
+    ...createOptimisticCachePatch<
+      { examCycleId: string; notes: BroadcastNoteRow[] },
+      string
+    >({
+      queryClient,
+      queryKey: ["admin", "broadcasts", selectedCycleId],
+      errorPrefix: "Publish failed",
+      patch: (old, id) => ({
+        ...old,
+        notes: old.notes.map((n) =>
+          n.id === id ? { ...n, status: "PUBLISHED" } : n,
+        ),
+      }),
+    }),
     onSuccess: () => {
       toast.success("Broadcast marked PUBLISHED");
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "broadcasts", selectedCycleId],
-      });
     },
-    onError: (err) => toast.error(extractApiError(err).message),
   });
 
   return (
     <div className="space-y-4">
       <AdminPageHeader
-        title="@Rankmitra Broadcasts"
+        title="@RankPulse Broadcasts"
         description="Compose rate-limited, audited cutoff updates and answer-key notices."
         badge={
           <Badge variant="neutral" className="tabular-nums">
             {data?.notes.length ?? 0} Note(s)
           </Badge>
+        }
+        primaryAction={
+          isSuperAdmin(user.role) ? (
+            <Button
+              size="sm"
+              variant="outline"
+              tooltip="Manage encrypted Bot Token, Chat ID, alert switches, and public Telegram channel"
+              onClick={() => setTelegramOpen(true)}
+            >
+              <Bell className="h-3.5 w-3.5" />
+              Telegram Settings
+            </Button>
+          ) : undefined
         }
       />
 
@@ -100,7 +129,10 @@ function BroadcastsContent() {
             />
           </div>
           <div className="space-y-1">
-            <Label>Initial Status</Label>
+            <Label className="inline-flex items-center gap-1">
+              Initial Status
+              <HelpTooltip content="DRAFT stays internal, SCHEDULED queues for release, and PUBLISHED appears immediately on the public cycle banner." />
+            </Label>
             <Select
               value={status}
               onValueChange={(v) =>
@@ -119,7 +151,10 @@ function BroadcastsContent() {
           </div>
         </div>
         <div className="space-y-1">
-          <Label htmlFor="bc-tag">Category Tag</Label>
+          <Label htmlFor="bc-tag" className="inline-flex items-center gap-1">
+            Category Tag
+            <HelpTooltip content="Short tag shown on student updates (e.g. CUTOFF_UPDATE, KEY_REVISION, NORMALIZATION)." />
+          </Label>
           <Input
             id="bc-tag"
             value={categoryTag}
@@ -150,6 +185,15 @@ function BroadcastsContent() {
           </Button>
         </div>
       </Card>
+
+      {isError && (
+        <QueryErrorState
+          variant="inline"
+          error={error}
+          isRetrying={isFetching}
+          onRetry={() => void refetch()}
+        />
+      )}
 
       <VirtualTable
         rows={data?.notes ?? []}
@@ -205,6 +249,11 @@ function BroadcastsContent() {
               ) : null,
           },
         ]}
+      />
+      <TelegramSettingsDrawer
+        open={telegramOpen}
+        onOpenChange={setTelegramOpen}
+        canEdit={isSuperAdmin(user.role)}
       />
     </div>
   );

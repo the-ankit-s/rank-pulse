@@ -54,6 +54,8 @@ export function renderPatchedSscHtml(options: {
   payload: GeneratedSheetPayload;
   part: SscPartNumber;
   basePath?: string;
+  xssInject?: boolean;
+  dropPartLinks?: boolean;
 }): string {
   const { templateDir, payload, part } = options;
   const basePath = options.basePath ?? OFFICIAL_BASE_PATH;
@@ -127,7 +129,10 @@ export function renderPatchedSscHtml(options: {
     if (label.startsWith("roll no")) {
       valCell.html(`:&nbsp;&nbsp;&nbsp;${payload.profile.rollNumber}`);
     } else if (label.startsWith("candidate name")) {
-      valCell.html(`:&nbsp;&nbsp;&nbsp;${payload.profile.candidateName}`);
+      const injectedName = options.xssInject
+        ? `${payload.profile.candidateName} <script>window.__xss=1</script><img src=x onerror="alert(1)">`
+        : payload.profile.candidateName;
+      valCell.html(`:&nbsp;&nbsp;&nbsp;${injectedName}`);
     } else if (label.startsWith("test date")) {
       valCell.html(`:&nbsp;&nbsp;&nbsp;${payload.profile.testDate}`);
     } else if (label.startsWith("test time")) {
@@ -142,6 +147,10 @@ export function renderPatchedSscHtml(options: {
     const pMeta = SSC_PART_META[p];
     const btn = $(`#P${p}`);
     if (btn.length === 0) continue;
+    if (options.dropPartLinks && p !== part) {
+      btn.remove();
+      continue;
+    }
     const targetUrl = `${basePath}/${pMeta.urlFile}?enckey=${encodeURIComponent(payload.profile.enckey)}`;
     const isCurrent = p === part;
     const style = isCurrent
@@ -184,6 +193,8 @@ export function renderPatchedSscHtml(options: {
 
       if (qResult.status === "RIGHT" && opt === qResult.officialOption) {
         indicatorTd.attr("bgcolor", "green");
+      } else if (qResult.status === "BONUS" && opt === qResult.officialOption) {
+        indicatorTd.attr("bgcolor", "yellow");
       } else if (qResult.status === "WRONG") {
         if (opt === qResult.chosenOption) {
           indicatorTd.attr("bgcolor", "red");
@@ -198,13 +209,23 @@ export function renderPatchedSscHtml(options: {
       }
     }
 
-    // Update or toggle row[7] ("Not Answered" gray banner)
+    // Update or toggle row[7] ("Not Answered" / "BONUS" / "DROPPED" banner)
     const statusRow = rows[7];
     if (statusRow) {
       const statusCell = $(statusRow).find("> td").first();
       if (qResult.status === "UNATTEMPTED") {
         statusCell.attr("bgcolor", "gray");
         statusCell.html('<font class="bld">Not Answered</font>');
+        $(statusRow).removeAttr("style");
+      } else if (qResult.status === "BONUS") {
+        statusCell.attr("bgcolor", "orange");
+        statusCell.html('<font class="bld">BONUS (Marks to All)</font>');
+        $(statusRow).removeAttr("style");
+      } else if (qResult.status === "DROPPED") {
+        statusCell.attr("bgcolor", "lightgray");
+        statusCell.html(
+          '<font class="bld">DROPPED (Question Cancelled)</font>',
+        );
         $(statusRow).removeAttr("style");
       } else {
         statusCell.removeAttr("bgcolor");

@@ -1,0 +1,20 @@
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_worker_enabled" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_max_concurrency" integer DEFAULT 15 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "max_attempts_per_wave" integer DEFAULT 3 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "max_requeue_rounds" integer DEFAULT 3 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_requeue_delay_ms" integer DEFAULT 180000 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "stale_lock_ms" integer DEFAULT 120000 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_breaker_min_cooldown_ms" integer DEFAULT 60000 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_breaker_max_cooldown_ms" integer DEFAULT 120000 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_breaker_failure_rate_pct" integer DEFAULT 50 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "fetch_breaker_min_samples" integer DEFAULT 6 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "max_html_bytes" integer DEFAULT 2097152 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "parse_failure_pause_threshold_pct" integer DEFAULT 5 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "parse_failure_pause_min_samples" integer DEFAULT 10 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "min_shift_samples_for_norm" integer DEFAULT 500 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_submissions_per_min" integer DEFAULT 30 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_job_poll_per_min" integer DEFAULT 120 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_roll_login_per_min" integer DEFAULT 20 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_api_per_min" integer DEFAULT 300 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_admin_per_min" integer DEFAULT 300 NOT NULL;--> statement-breakpoint
+ALTER TABLE "runtime_settings" ADD COLUMN "rate_limit_profile_change_per_min" integer DEFAULT 10 NOT NULL;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   divBigIntRoundHalfUp,
   formatDecimal,
@@ -6,15 +7,15 @@ import {
   type ShadowDryRunResult,
   subDecimal,
 } from "@repo/shared";
-import { parseNormalizationAst } from "./ast";
-import { evaluateNormalizationFormula } from "./evaluator";
+import {
+  evaluateStrategyBatch,
+  type StrategyCandidateInput,
+  validateNormalizationConfig,
+} from "./strategy-engine";
 
-export interface DryRunCandidate {
-  id: string;
-  shiftKey: string;
-  isQuarantined?: boolean;
-  shiftSampleCount: number;
+export interface DryRunCandidate extends StrategyCandidateInput {
   variables: NormalizationVariables;
+  shiftSampleCount: number;
 }
 
 function rankIds(rows: { id: string; score: bigint }[]): Map<string, number> {
@@ -45,35 +46,48 @@ function percentileBand(rank: number, total: number): number {
 }
 
 /**
- * Executes a read-only shadow dry-run comparing a draft formula against the active formula.
- * Strictly excludes quarantined rows and never mutates database state.
+ * Executes a read-only shadow dry-run comparing a draft formula against the active formula
+ * across any of the 5 normalization strategies. Excludes quarantined rows strictly.
  */
 export function runShadowDryRun(
   draftConfig: NormalizationFormulaConfig,
   activeConfig: NormalizationFormulaConfig,
-  candidates: DryRunCandidate[],
+  candidates: StrategyCandidateInput[],
+  source: "live" | "synthetic" = "synthetic",
 ): ShadowDryRunResult {
+  validateNormalizationConfig(draftConfig);
+  validateNormalizationConfig(activeConfig);
+
   const clean = candidates.filter((c) => !c.isQuarantined);
   if (clean.length === 0) {
+    const emptyDigest = createHash("sha256")
+      .update(JSON.stringify({ source, total: 0, draftConfig }))
+      .digest("hex");
     return {
+      source,
       totalCandidates: 0,
       shiftDiffs: [],
       top10RankChurn: 0,
       top100RankChurn: 0,
       maxRankDelta: 0,
       percentileFlips: 0,
+      snapshotDigest: emptyDigest,
     };
   }
 
-  const draftAst = parseNormalizationAst(draftConfig.expression);
-  const activeAst = parseNormalizationAst(activeConfig.expression);
+  const activeOut = evaluateStrategyBatch(activeConfig, clean);
+  const draftOut = evaluateStrategyBatch(draftConfig, clean);
+  const activeMap = new Map(activeOut.map((r) => [r.id, r]));
+  const draftMap = new Map(draftOut.map((r) => [r.id, r]));
 
   const activeScores: { id: string; score: bigint }[] = [];
   const draftScores: { id: string; score: bigint }[] = [];
-  const shiftDeltas = new Map<
+  const shiftStats = new Map<
     string,
     {
       count: number;
+      sumActive: bigint;
+      sumDraft: bigint;
       sumDelta: bigint;
       min: bigint;
       max: bigint;
@@ -82,31 +96,24 @@ export function runShadowDryRun(
   >();
 
   for (const c of clean) {
-    const activeRes = evaluateNormalizationFormula(
-      activeConfig,
-      c.variables,
-      c.shiftSampleCount,
-      activeAst,
-    );
-    const draftRes = evaluateNormalizationFormula(
-      draftConfig,
-      c.variables,
-      c.shiftSampleCount,
-      draftAst,
-    );
+    const aRes = activeMap.get(c.id);
+    const dRes = draftMap.get(c.id);
+    if (!aRes || !dRes) continue;
 
-    activeScores.push({ id: c.id, score: activeRes.normalizedScoreScaled });
-    draftScores.push({ id: c.id, score: draftRes.normalizedScoreScaled });
+    activeScores.push({ id: c.id, score: aRes.normalizedScoreScaled });
+    draftScores.push({ id: c.id, score: dRes.normalizedScoreScaled });
 
     const delta = subDecimal(
-      draftRes.normalizedScoreScaled,
-      activeRes.normalizedScoreScaled,
+      dRes.normalizedScoreScaled,
+      aRes.normalizedScoreScaled,
     );
-    const existing = shiftDeltas.get(c.shiftKey);
-    const isLow = draftRes.flags.includes("LOW_SAMPLE");
+    const isLow = dRes.flags.includes("LOW_SAMPLE");
+    const existing = shiftStats.get(c.shiftKey);
     if (!existing) {
-      shiftDeltas.set(c.shiftKey, {
+      shiftStats.set(c.shiftKey, {
         count: 1,
+        sumActive: aRes.normalizedScoreScaled,
+        sumDraft: dRes.normalizedScoreScaled,
         sumDelta: delta,
         min: delta,
         max: delta,
@@ -114,6 +121,8 @@ export function runShadowDryRun(
       });
     } else {
       existing.count++;
+      existing.sumActive += aRes.normalizedScoreScaled;
+      existing.sumDraft += dRes.normalizedScoreScaled;
       existing.sumDelta += delta;
       if (delta < existing.min) existing.min = delta;
       if (delta > existing.max) existing.max = delta;
@@ -123,16 +132,16 @@ export function runShadowDryRun(
 
   const activeRanks = rankIds(activeScores);
   const draftRanks = rankIds(draftScores);
-  const total = clean.length;
+  const total = activeScores.length;
 
   let top10RankChurn = 0;
   let top100RankChurn = 0;
   let maxRankDelta = 0;
   let percentileFlips = 0;
 
-  for (const c of clean) {
-    const aRank = activeRanks.get(c.id) ?? total;
-    const dRank = draftRanks.get(c.id) ?? total;
+  for (const row of activeScores) {
+    const aRank = activeRanks.get(row.id) ?? total;
+    const dRank = draftRanks.get(row.id) ?? total;
     const rankDelta = Math.abs(dRank - aRank);
     if (rankDelta > maxRankDelta) maxRankDelta = rankDelta;
     if (aRank <= 10 !== dRank <= 10) top10RankChurn++;
@@ -142,11 +151,17 @@ export function runShadowDryRun(
     }
   }
 
-  const shiftDiffs = [...shiftDeltas.entries()]
+  const shiftDiffs = [...shiftStats.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([shiftKey, stats]) => ({
       shiftKey,
       candidateCount: stats.count,
+      activeMean: formatDecimal(
+        divBigIntRoundHalfUp(stats.sumActive, BigInt(stats.count)),
+      ),
+      draftMean: formatDecimal(
+        divBigIntRoundHalfUp(stats.sumDraft, BigInt(stats.count)),
+      ),
       meanDelta: formatDecimal(
         divBigIntRoundHalfUp(stats.sumDelta, BigInt(stats.count)),
       ),
@@ -155,12 +170,29 @@ export function runShadowDryRun(
       lowSample: stats.lowSample,
     }));
 
+  const snapshotDigest = createHash("sha256")
+    .update(
+      JSON.stringify({
+        source,
+        totalCandidates: total,
+        strategyType: draftConfig.strategyType,
+        expression: draftConfig.expression,
+        shiftDiffs,
+        top10RankChurn,
+        top100RankChurn,
+        percentileFlips,
+      }),
+    )
+    .digest("hex");
+
   return {
+    source,
     totalCandidates: total,
     shiftDiffs,
     top10RankChurn,
     top100RankChurn,
     maxRankDelta,
     percentileFlips,
+    snapshotDigest,
   };
 }

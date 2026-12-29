@@ -1,39 +1,19 @@
 import {
   type PickedElementMessage,
   pickedElementMessageSchema,
+  stripUntrustedHtmlForPreview,
 } from "@repo/shared";
+import { DOM_INSPECTOR_THEME } from "./canvas-theme";
 
 /**
  * Strips executable elements and inline event handlers before rendering inside
  * `<iframe srcdoc="..." sandbox="allow-scripts">` (NO `allow-same-origin`).
  */
-export function stripUntrustedHtmlForInspector(rawHtml: string): string {
-  let clean = rawHtml;
-  // Remove script, noscript, iframe, object, embed, and base tags (with bodies where applicable).
-  clean = clean.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
-  clean = clean.replace(/<script\b[^>]*\/?>/gi, "");
-  clean = clean.replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript\s*>/gi, "");
-  clean = clean.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, "");
-  clean = clean.replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, "");
-  clean = clean.replace(/<embed\b[^>]*\/?>/gi, "");
-  clean = clean.replace(/<base\b[^>]*\/?>/gi, "");
-  clean = clean.replace(
-    /<meta\b[^>]*http-equiv\s*=\s*(['"]?)refresh\1[^>]*\/?>/gi,
-    "",
-  );
-  // Strip inline event handlers (onclick=..., onerror=..., onload=..., etc.)
-  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  // Neutralize javascript: URLs in href/src/action attributes
-  clean = clean.replace(
-    /(\s+(?:href|src|action)\s*=\s*["']?)\s*javascript:[^"'\s>]*/gi,
-    "$1#",
-  );
-  return clean;
-}
+export const stripUntrustedHtmlForInspector = stripUntrustedHtmlForPreview;
 
 const INSPECTOR_HELPER_SCRIPT = `<style id="__rm-inspector-style">
-  .__rm-hover { outline: 2px solid #2563EB !important; outline-offset: -1px !important; background-color: rgba(37, 99, 235, 0.08) !important; cursor: crosshair !important; }
-  .__rm-selected { outline: 2px solid #10B981 !important; outline-offset: -1px !important; background-color: rgba(16, 185, 129, 0.14) !important; }
+  .__rm-hover { outline: 2px solid ${DOM_INSPECTOR_THEME.hoverOutline} !important; outline-offset: -1px !important; background-color: rgba(37, 99, 235, 0.08) !important; cursor: crosshair !important; }
+  .__rm-selected { outline: 2px solid ${DOM_INSPECTOR_THEME.selectedOutline} !important; outline-offset: -1px !important; background-color: rgba(16, 185, 129, 0.14) !important; }
 </style>
 <script>
 (function() {
@@ -41,6 +21,15 @@ const INSPECTOR_HELPER_SCRIPT = `<style id="__rm-inspector-style">
   var selected = null;
   function escAttr(s) { return String(s).replace(/\\\\/g, "\\\\\\\\").replace(/'/g, "\\\\'"); }
   function shortText(el) { return (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 140); }
+  function countCss(sel) {
+    try { return document.querySelectorAll(sel).length; } catch (_e) { return 0; }
+  }
+  function countXPath(xp) {
+    try {
+      var res = document.evaluate(xp, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      return res.snapshotLength;
+    } catch (_e) { return 0; }
+  }
   function buildCssCandidates(el) {
     var out = [];
     var tag = el.tagName.toLowerCase();
@@ -56,6 +45,10 @@ const INSPECTOR_HELPER_SCRIPT = `<style id="__rm-inspector-style">
     if (parent && parent.id) {
       var idx = Array.prototype.indexOf.call(parent.children, el) + 1;
       out.push("#" + parent.id + " > " + tag + ":nth-child(" + idx + ")");
+    }
+    if (parent && parent.tagName && parent.tagName.toLowerCase() === "tr" && tag === "td") {
+      var ci = Array.prototype.indexOf.call(parent.children, el) + 1;
+      out.push("tr > td:nth-child(" + ci + ")");
     }
     if (out.indexOf(tag) === -1) out.push(tag);
     return out.slice(0, 8);
@@ -99,13 +92,19 @@ const INSPECTOR_HELPER_SCRIPT = `<style id="__rm-inspector-style">
     selected = t;
     selected.classList.remove("__rm-hover");
     selected.classList.add("__rm-selected");
+    var cssCandidates = buildCssCandidates(t);
+    var xpathCandidates = buildXPathCandidates(t);
+    var cssMatchCounts = cssCandidates.map(countCss);
+    var xpathMatchCounts = xpathCandidates.map(countXPath);
     var img = t.tagName.toLowerCase() === "img" ? t.getAttribute("src") : (t.querySelector ? (t.querySelector("img") && t.querySelector("img").getAttribute("src")) : "");
     window.parent.postMessage({
       type: "RANKMITRA_ELEMENT_PICKED",
       tag: t.tagName.toLowerCase(),
       textPreview: shortText(t),
-      cssCandidates: buildCssCandidates(t),
-      xpathCandidates: buildXPathCandidates(t),
+      cssCandidates: cssCandidates,
+      xpathCandidates: xpathCandidates,
+      cssMatchCounts: cssMatchCounts,
+      xpathMatchCounts: xpathMatchCounts,
       hasBgColor: t.getAttribute("bgcolor") || undefined,
       imageSrc: img || undefined
     }, "*");

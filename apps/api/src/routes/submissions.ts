@@ -1,12 +1,14 @@
 import {
   candidateSubmissionFieldsSchema,
   fetchUrlSubmissionSchema,
+  finalKeyRefreshRequestSchema,
   type Gender,
   type GenericCalcRequest,
   genericCalcRequestSchema,
-  genericCalcResponseSchema,
   type HorizontalCategory,
+  isRegionCodeValidForType,
   type PaperLanguage,
+  profileChangeRequestInputSchema,
   type RegionCode,
   rollNumberLoginSchema,
   type SubmissionOutcome,
@@ -15,66 +17,87 @@ import {
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { defineHandler } from "hono/handler";
+import { z } from "zod";
 import { env } from "../env";
 import { recordParseAttempt } from "../ingestion/failure-tracker";
-import { fetchResponseSheetSafely, MAX_HTML_BYTES } from "../ingestion/fetcher";
-import { evaluateQuarantine } from "../ingestion/quarantine";
 import {
-  calculateGenericScore,
-  scoreParsedQuestions,
-} from "../ingestion/scoring";
-import { SsrfBlockedError } from "../ingestion/ssrf";
+  enqueueUrlFetchJob,
+  getFetchJobStatus,
+  persistParsedSubmission,
+} from "../ingestion/fetch-worker";
+import { calculateGenericScore } from "../ingestion/scoring";
+import { SsrfBlockedError, validateOutboundUrl } from "../ingestion/ssrf";
+import { verifySubmissionOwnerToken } from "../lib/candidate-key";
 import { sha256Hex, storeUnstrippedCapture } from "../lib/capture-storage";
-import { and, desc, eq, getDb, schema } from "../lib/db";
+import { and, desc, eq, getDb, schema, sql } from "../lib/db";
+import {
+  evaluateProfileChangeAutoApproval,
+  profileDetailsDiffer,
+  shiftSubmissionHistogramBucket,
+} from "../lib/histogram-shift";
+import { runWithIdempotency } from "../lib/idempotency";
 import { hashPasswordArgon2id, verifyPasswordArgon2id } from "../lib/password";
+import { getRuntimeSettings } from "../lib/runtime-settings";
+import {
+  CACHE_INVALIDATION_CHANNELS,
+  publishCacheInvalidation,
+} from "../lib/storage";
 import { logger } from "../logger";
 import { createScopedRateLimiter } from "../middleware/rate-limit";
 import {
-  extractMultiPartLinks,
   ParseFailureError,
   parseMultiPartResponseSheets,
+  parseResponseSheetHtmlWithTrace,
 } from "../parser/engine";
 import { getActiveExamCycleContext } from "../parser/profile-cache";
-import { routeAndParseWithVariants } from "../parser/router";
+import { dispatchParseStrategy } from "../parser/strategies/registry";
 
+const uuidParamSchema = z.uuid();
 const submissionRateLimiter = createScopedRateLimiter({
   scope: "submissions",
   windowMs: 60_000,
-  limit: 30,
+  limit: async () => (await getRuntimeSettings()).rateLimitSubmissionsPerMin,
+});
+
+const jobPollRateLimiter = createScopedRateLimiter({
+  scope: "fetch-job-poll",
+  windowMs: 60_000,
+  limit: async () => (await getRuntimeSettings()).rateLimitJobPollPerMin,
 });
 
 const loginRateLimiter = createScopedRateLimiter({
   scope: "roll-login",
   windowMs: 60_000,
-  limit: 20,
+  limit: async () => (await getRuntimeSettings()).rateLimitRollLoginPerMin,
 });
+
+const profileChangeRateLimiter = createScopedRateLimiter({
+  scope: "profile-change-request",
+  windowMs: 60_000,
+  limit: async () => (await getRuntimeSettings()).rateLimitProfileChangePerMin,
+});
+
+const refreshFinalKeyCooldown = new Map<string, number>();
+const HARD_UPLOAD_BODY_CEILING_BYTES = 12 * 1024 * 1024; // Outer DoS ceiling; runtime_settings.maxHtmlBytes enforces live cap (0.5–10 MB).
+const REFRESH_COOLDOWN_MS = 15 * 60_000; // 1 refresh per 15 min per submission
+
+function formatBytesMb(bytes: number): string {
+  const mb = Math.round((bytes / (1024 * 1024)) * 10) / 10;
+  return `${mb} MB`;
+}
 
 interface IngestionMeta {
   examCycleId: string;
   verticalCategory: VerticalCategory;
   horizontalCategory: HorizontalCategory;
   gender: Gender;
-  regionCode?: RegionCode;
+  regionCode: RegionCode;
   paperLanguage: PaperLanguage;
   password?: string;
   extraFields: Record<string, unknown>;
   sourceType: "URL" | "HTML_UPLOAD";
   sourceUrl?: string;
   fileName?: string;
-}
-
-function parseDobToDate(rawDob: string): Date | null {
-  const isoLike = Date.parse(rawDob);
-  if (!Number.isNaN(isoLike)) return new Date(isoLike);
-  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(rawDob.trim());
-  if (dmy) {
-    const day = Number(dmy[1]);
-    const month = Number(dmy[2]) - 1;
-    const year = Number(dmy[3]);
-    const d = new Date(Date.UTC(year, month, day));
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  return null;
 }
 
 function isAllowedHtmlFilename(filename: string): boolean {
@@ -107,47 +130,19 @@ async function ingestHtml(
   }
 
   let parsed: ReturnType<typeof parseMultiPartResponseSheets>;
-  let matchedProfileId = context.parserProfileId;
-  let matchedProfileVersion = context.parserProfileVersion;
-  let matchedProfile = context.profile;
-  let matchedStrategyType = context.profile.strategyType;
+  const matchedProfileId = context.parserProfileId;
+  const matchedProfileVersion = context.parserProfileVersion;
+  const matchedProfile = context.profile;
 
   try {
-    if (additionalHtmlPages.length > 0) {
-      const routeTry = routeAndParseWithVariants({
-        html,
-        variants: context.variants,
-        sourceUrl: meta.sourceUrl,
-      });
-      if (routeTry.winner) {
-        matchedProfileId = routeTry.winner.profileId;
-        matchedProfileVersion = routeTry.winner.version;
-        matchedProfile = routeTry.winner.profile;
-        matchedStrategyType = routeTry.winner.strategyType;
-      }
-      parsed = parseMultiPartResponseSheets(
-        [html, ...additionalHtmlPages],
-        matchedProfile,
-      );
-    } else {
-      const routed = routeAndParseWithVariants({
-        html,
-        variants: context.variants,
-        sourceUrl: meta.sourceUrl,
-      });
-      if (!routed.parsed || !routed.winner) {
-        const firstErr = routed.diagnostics.find((d) => d.error)?.error;
-        throw new ParseFailureError(
-          firstErr ?? "No active parser variant matched this response sheet",
-          routed.trace.filter((t) => t.status === "FAILED").map((t) => t.field),
-        );
-      }
-      parsed = routed.parsed;
-      matchedProfileId = routed.winner.profileId;
-      matchedProfileVersion = routed.winner.version;
-      matchedProfile = routed.winner.profile;
-      matchedStrategyType = routed.winner.strategyType;
-    }
+    // Strictly execute only the single admin-assigned parser profile for this exam cycle.
+    parsed =
+      additionalHtmlPages.length > 0
+        ? parseMultiPartResponseSheets(
+            [html, ...additionalHtmlPages],
+            matchedProfile,
+          )
+        : dispatchParseStrategy(html, matchedProfile);
   } catch (err) {
     const failStats = await recordParseAttempt({
       examCycleId: meta.examCycleId,
@@ -157,9 +152,13 @@ async function ingestHtml(
 
     let captureStorageKey: string | null = null;
     if (failStats.shouldCapture) {
+      const fullRawHtml =
+        additionalHtmlPages.length > 0
+          ? [html, ...additionalHtmlPages].join("\n")
+          : html;
       const stored = await storeUnstrippedCapture({
         examCycleId: meta.examCycleId,
-        html,
+        html: fullRawHtml,
         reasonTag: "parse-failure",
         encryptionKeyBase64: env.CAPTURE_ENCRYPTION_KEY,
       });
@@ -208,15 +207,33 @@ async function ingestHtml(
       );
     }
 
+    const isPartialEduquityPart =
+      additionalHtmlPages.length === 0 &&
+      err instanceof ParseFailureError &&
+      err.failedFields.length > 0 &&
+      err.failedFields.every((f) => f.startsWith("metadata."));
+    const partialDiag = isPartialEduquityPart
+      ? parseResponseSheetHtmlWithTrace(html, matchedProfile)
+      : null;
+    const responseCode =
+      partialDiag?.code === "INCOMPLETE_PART_METADATA"
+        ? partialDiag.code
+        : err instanceof ParseFailureError
+          ? err.code
+          : "PARSE_FAILED";
+    const responseMessage =
+      partialDiag?.code === "INCOMPLETE_PART_METADATA" && partialDiag.error
+        ? partialDiag.error
+        : err instanceof Error
+          ? err.message
+          : "Failed to parse response sheet HTML";
+
     return {
       ok: false,
       status: 422,
       body: {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to parse response sheet HTML",
-        code: err instanceof ParseFailureError ? err.code : "PARSE_FAILED",
+        error: responseMessage,
+        code: responseCode,
         failedFields: err instanceof ParseFailureError ? err.failedFields : [],
         failureRatePct: failStats.failureRatePct,
         captureRecorded: Boolean(captureStorageKey),
@@ -230,154 +247,41 @@ async function ingestHtml(
     thresholdPct: context.parseFailureThresholdPct,
   });
 
-  const { score, subjectBreakdown } = scoreParsedQuestions(
-    parsed.questions,
-    context.markingScheme,
-  );
-  const rawHtmlSha256 = sha256Hex(html);
-  const db = getDb();
+  const fullRawHtml =
+    additionalHtmlPages.length > 0
+      ? [html, ...additionalHtmlPages].join("\n")
+      : html;
+  const rawHtmlSha256 = sha256Hex(fullRawHtml);
+  const passwordHash = meta.password
+    ? await hashPasswordArgon2id(meta.password)
+    : null;
 
-  let existingAnswerDigest: string | null = null;
-  if (db) {
-    const [existing] = await db
-      .select({ parsedPayload: schema.submissions.parsedPayload })
-      .from(schema.submissions)
-      .where(
-        and(
-          eq(schema.submissions.examCycleId, meta.examCycleId),
-          eq(schema.submissions.rollNumber, parsed.metadata.rollNumber),
-        ),
-      )
-      .orderBy(desc(schema.submissions.createdAt))
-      .limit(1);
-
-    const digest = existing?.parsedPayload?.answerDigestSha256;
-    if (typeof digest === "string") {
-      existingAnswerDigest = digest;
-    }
-  }
-
-  const quarantineEval = evaluateQuarantine({
-    html,
+  // Fallback manual HTML uploads are saved encrypted, scored immediately, marked unverified,
+  // and excluded from official ranks/averages/normalization.
+  const isVerified = meta.sourceType === "URL";
+  const outcome = await persistParsedSubmission({
+    examCycleId: meta.examCycleId,
     parsed,
+    rawHtml: fullRawHtml,
+    rawHtmlStorageKey: null,
+    rawHtmlSha256,
+    profileId: matchedProfileId,
+    profileVersion: matchedProfileVersion,
     profile: matchedProfile,
     markingScheme: context.markingScheme,
-    score,
-    existingAnswerDigest,
+    verticalCategory: meta.verticalCategory,
+    horizontalCategory: meta.horizontalCategory,
+    gender: meta.gender,
+    regionCode: meta.regionCode ?? null,
+    paperLanguage: meta.paperLanguage,
+    passwordHash,
+    extraFields: meta.extraFields,
+    sourceType: meta.sourceType,
+    sourceUrl: meta.sourceUrl ?? null,
+    isVerified,
   });
 
-  let rawHtmlStorageKey: string | null = null;
-  if (quarantineEval.quarantined) {
-    const stored = await storeUnstrippedCapture({
-      examCycleId: meta.examCycleId,
-      html,
-      reasonTag: "quarantine",
-      encryptionKeyBase64: env.CAPTURE_ENCRYPTION_KEY,
-    });
-    rawHtmlStorageKey = stored.storageKey;
-  }
-
-  let submissionId: string | null = null;
-  let quarantineId: string | null = null;
-
-  if (db) {
-    const passwordHash = meta.password
-      ? await hashPasswordArgon2id(meta.password)
-      : null;
-
-    await db.transaction(async (tx) => {
-      const [inserted] = await tx
-        .insert(schema.submissions)
-        .values({
-          examCycleId: meta.examCycleId,
-          rollNumber: parsed.metadata.rollNumber,
-          passwordHash,
-          candidateName: parsed.metadata.candidateName,
-          dob: parseDobToDate(parsed.metadata.dob),
-          examDate: parseDobToDate(parsed.metadata.examDate),
-          examTime: parsed.metadata.examTime,
-          shiftKey: `${parsed.metadata.examDate}|${parsed.metadata.examTime}`,
-          venue: parsed.metadata.venue,
-          examSubject: parsed.metadata.examSubject,
-          verticalCategory: meta.verticalCategory,
-          horizontalCategory: meta.horizontalCategory,
-          gender: meta.gender,
-          regionCode: meta.regionCode ?? null,
-          paperLanguage: meta.paperLanguage,
-          extraFields: meta.extraFields,
-          sourceType: meta.sourceType,
-          sourceUrl: meta.sourceUrl ?? null,
-          rawHtmlStorageKey,
-          rawHtmlSha256,
-          parsedPayload: parsed as unknown as Record<string, unknown>,
-          parserProfileId: matchedProfileId,
-          matchedParserProfileId: matchedProfileId,
-          matchedStrategyType,
-          isQuarantined: quarantineEval.quarantined,
-        })
-        .returning({ id: schema.submissions.id });
-
-      submissionId = inserted?.id ?? null;
-
-      if (submissionId) {
-        await tx.insert(schema.scoreSnapshots).values({
-          submissionId,
-          examCycleId: meta.examCycleId,
-          version: 1,
-          snapshotStage: "TENTATIVE",
-          answerKeyVersion: 1,
-          rawScore: score.rawScore,
-          bonusMarks: score.bonusMarks,
-          bonusIncludedInTotal: score.bonusIncludedInTotal,
-          accuracyPct: score.accuracyPct,
-          attemptedCount: score.attemptedCount,
-          unattemptedCount: score.unattemptedCount,
-          rightCount: score.rightCount,
-          wrongCount: score.wrongCount,
-          subjectBreakdown,
-        });
-      }
-
-      if (quarantineEval.quarantined && quarantineEval.reasons[0]) {
-        const [qRow] = await tx
-          .insert(schema.quarantine)
-          .values({
-            examCycleId: meta.examCycleId,
-            submissionId,
-            rollNumber: parsed.metadata.rollNumber,
-            reason: quarantineEval.reasons[0],
-            details: {
-              allReasons: quarantineEval.reasons,
-              ...quarantineEval.details,
-            },
-            rawHtmlStorageKey,
-            rawPayload: {
-              metadata: parsed.metadata,
-              parsed,
-              score,
-              subjectBreakdown,
-            },
-            status: "PENDING",
-          })
-          .returning({ id: schema.quarantine.id });
-        quarantineId = qRow?.id ?? null;
-      }
-    });
-  }
-
-  return {
-    ok: true,
-    data: {
-      submissionId,
-      quarantineId,
-      isQuarantined: quarantineEval.quarantined,
-      quarantineReasons: quarantineEval.reasons,
-      metadata: parsed.metadata,
-      score,
-      subjectBreakdown,
-      parserProfileVersion: matchedProfileVersion,
-    },
-  };
+  return { ok: true, data: outcome };
 }
 
 export const submissionsRouter = new Hono()
@@ -385,15 +289,45 @@ export const submissionsRouter = new Hono()
     "/generic-calculate",
     defineHandler({
       json: genericCalcRequestSchema,
-      response: genericCalcResponseSchema,
-    })((_c, { json }: { json: GenericCalcRequest }) =>
-      calculateGenericScore(json),
+    })((c, { json }: { json: GenericCalcRequest }) =>
+      runWithIdempotency({
+        c,
+        scope: "generic_calc",
+        payloadForHash: json,
+        execute: async () => ({
+          status: 200,
+          body: calculateGenericScore(json),
+        }),
+      }),
     ),
   )
+  .get("/jobs/:jobId", jobPollRateLimiter, async (c) => {
+    const jobId = c.req.param("jobId");
+    if (!uuidParamSchema.safeParse(jobId).success) {
+      return c.json({ error: "Invalid jobId UUID" }, 400);
+    }
+    const status = await getFetchJobStatus(jobId);
+    if (!status) {
+      return c.json({ error: "Fetch job not found" }, 404);
+    }
+    return c.json(status);
+  })
   .post(
     "/fetch-url",
     submissionRateLimiter,
     defineHandler({ json: fetchUrlSubmissionSchema })(async (c, { json }) => {
+      const runtimeSettings = await getRuntimeSettings();
+      if (runtimeSettings.submissionsPaused) {
+        return c.json(
+          {
+            error:
+              "New submissions are temporarily paused due to high load. Existing scorecards remain readable.",
+            code: "SUBMISSIONS_PAUSED",
+          },
+          503,
+        );
+      }
+
       const context = await getActiveExamCycleContext(json.examCycleId);
       if (!context) {
         return c.json(
@@ -402,21 +336,30 @@ export const submissionsRouter = new Hono()
         );
       }
 
+      if (
+        context.regionType &&
+        !isRegionCodeValidForType(json.regionCode, context.regionType)
+      ) {
+        return c.json(
+          {
+            error:
+              context.regionType === "RRB_ZONES_21"
+                ? "Please select a valid RRB Zone for this railway exam."
+                : "Please select a valid Indian State / UT for this exam.",
+            code: "REGION_TYPE_MISMATCH",
+          },
+          400,
+        );
+      }
+
       const allowedHosts = getEffectiveAllowedHosts(
         context.allowedHosts,
         context.profile.fetch.allowedHosts,
       );
 
-      let fetched: Awaited<ReturnType<typeof fetchResponseSheetSafely>>;
+      // Fail fast with 403 on disallowed SSRF hosts/private IPs before queuing.
       try {
-        fetched = await fetchResponseSheetSafely({
-          url: json.url,
-          allowedHosts,
-          timeoutMs: context.profile.fetch.timeoutMs,
-          headers: context.profile.fetch.allowedHeaders,
-          encoding: context.profile.fetch.encoding,
-          retryCount: context.profile.fetch.retryCount,
-          maxBytes: MAX_HTML_BYTES,
+        await validateOutboundUrl(json.url, allowedHosts, undefined, {
           devLoopbackHosts:
             env.NODE_ENV !== "production" ? env.DEV_ALLOWED_LOOPBACK_HOSTS : [],
         });
@@ -429,92 +372,103 @@ export const submissionsRouter = new Hono()
             error:
               err instanceof Error
                 ? err.message
-                : "Failed to fetch response sheet URL",
+                : "Failed to validate response sheet URL",
           },
-          502,
+          400,
         );
       }
 
-      // Auto-fetch sibling multi-part pages (e.g. Eduquity PART-A..PART-D = 100 Qs total)
-      const siblingUrls = extractMultiPartLinks(
-        fetched.html,
-        context.profile,
-        fetched.finalUrl,
-      );
-      const additionalHtmlPages: string[] = [];
-      for (const siblingUrl of siblingUrls) {
-        try {
-          const siblingFetched = await fetchResponseSheetSafely({
-            url: siblingUrl,
-            allowedHosts,
-            timeoutMs: context.profile.fetch.timeoutMs,
-            headers: context.profile.fetch.allowedHeaders,
-            encoding: context.profile.fetch.encoding,
-            retryCount: context.profile.fetch.retryCount,
-            maxBytes: MAX_HTML_BYTES,
-            devLoopbackHosts:
-              env.NODE_ENV !== "production"
-                ? env.DEV_ALLOWED_LOOPBACK_HOSTS
-                : [],
-          });
-          additionalHtmlPages.push(siblingFetched.html);
-        } catch (err) {
-          if (err instanceof SsrfBlockedError) {
-            return c.json({ error: err.message, code: err.code }, 403);
-          }
-          logger.warn(
-            {
-              err,
-              examCycleId: json.examCycleId,
-              siblingUrl,
-            },
-            "Failed to fetch multi-part sibling response sheet page",
-          );
-        }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
       }
 
-      const outcome = await ingestHtml(
-        fetched.html,
-        {
-          examCycleId: json.examCycleId,
-          verticalCategory: json.verticalCategory,
-          horizontalCategory: json.horizontalCategory,
-          gender: json.gender,
-          regionCode: json.regionCode,
-          paperLanguage: json.paperLanguage,
-          password: json.password,
-          extraFields: json.extraFields,
-          sourceType: "URL",
-          sourceUrl: fetched.finalUrl,
+      return runWithIdempotency({
+        c,
+        scope: "fetch_url",
+        payloadForHash: {
+          ...json,
+          password: json.password ? sha256Hex(json.password) : undefined,
         },
-        additionalHtmlPages,
-      );
+        execute: async () => {
+          const enqueued = await enqueueUrlFetchJob({
+            examCycleId: json.examCycleId,
+            url: json.url,
+            verticalCategory: json.verticalCategory,
+            horizontalCategory: json.horizontalCategory,
+            gender: json.gender,
+            regionCode: json.regionCode,
+            paperLanguage: json.paperLanguage,
+            password: json.password,
+            extraFields: json.extraFields,
+          });
 
-      if (!outcome.ok) {
-        return c.json(outcome.body, outcome.status);
-      }
-      return c.json(outcome.data, outcome.data.isQuarantined ? 202 : 201);
+          if (enqueued.kind === "completed_local") {
+            return {
+              status: enqueued.outcome.isQuarantined ? 202 : 201,
+              body: enqueued.outcome,
+            };
+          }
+
+          return {
+            status: 202,
+            body: {
+              queued: true as const,
+              jobId: enqueued.jobId,
+              status: enqueued.status,
+              position: enqueued.position,
+              estimatedWaitSeconds: enqueued.estimatedWaitSeconds,
+              deduplicated: enqueued.deduplicated,
+              message: enqueued.message,
+              ...(enqueued.submissionId
+                ? { submissionId: enqueued.submissionId }
+                : {}),
+            },
+          };
+        },
+      });
     }),
   )
   .post(
     "/upload",
     submissionRateLimiter,
     bodyLimit({
-      maxSize: MAX_HTML_BYTES,
+      maxSize: HARD_UPLOAD_BODY_CEILING_BYTES,
       onError: (c) =>
-        c.json({ error: "Uploaded HTML file exceeds 2 MB limit" }, 413),
+        c.json({ error: "Uploaded HTML file exceeds 12 MB ceiling" }, 413),
     }),
     async (c) => {
+      const { maxHtmlBytes } = await getRuntimeSettings();
       const formData = await c.req.formData();
-      const file = formData.get("file");
-      if (!(file instanceof File)) {
+      const uploadedFiles = formData
+        .getAll("file")
+        .filter((item): item is File => item instanceof File);
+      if (uploadedFiles.length === 0) {
         return c.json({ error: "Missing .html file field" }, 400);
       }
-      if (!isAllowedHtmlFilename(file.name)) {
-        return c.json({ error: "Only .html and .htm files are allowed" }, 400);
+      if (uploadedFiles.length > 4) {
+        return c.json(
+          { error: "Upload at most 4 response-sheet HTML files together" },
+          400,
+        );
       }
-      if (file.size > MAX_HTML_BYTES) {
-        return c.json({ error: "Uploaded HTML file exceeds 2 MB limit" }, 413);
+      let totalBytes = 0;
+      for (const f of uploadedFiles) {
+        if (!isAllowedHtmlFilename(f.name)) {
+          return c.json(
+            { error: "Only .html and .htm files are allowed" },
+            400,
+          );
+        }
+        totalBytes += f.size;
+      }
+      if (totalBytes > maxHtmlBytes) {
+        return c.json(
+          {
+            error: `Uploaded HTML files exceed ${formatBytesMb(maxHtmlBytes)} combined limit`,
+          },
+          413,
+        );
       }
 
       let extraFields: Record<string, unknown> = {};
@@ -558,17 +512,67 @@ export const submissionsRouter = new Hono()
         );
       }
 
-      const html = await file.text();
-      const outcome = await ingestHtml(html, {
-        ...fieldsCheck.data,
-        sourceType: "HTML_UPLOAD",
-        fileName: file.name,
-      });
-
-      if (!outcome.ok) {
-        return c.json(outcome.body, outcome.status);
+      const uploadContext = await getActiveExamCycleContext(
+        fieldsCheck.data.examCycleId,
+      );
+      if (
+        uploadContext?.regionType &&
+        !isRegionCodeValidForType(
+          fieldsCheck.data.regionCode,
+          uploadContext.regionType,
+        )
+      ) {
+        return c.json(
+          {
+            error:
+              uploadContext.regionType === "RRB_ZONES_21"
+                ? "Please select a valid RRB Zone for this railway exam."
+                : "Please select a valid Indian State / UT for this exam.",
+            code: "REGION_TYPE_MISMATCH",
+          },
+          400,
+        );
       }
-      return c.json(outcome.data, outcome.data.isQuarantined ? 202 : 201);
+
+      const htmlPages = await Promise.all(uploadedFiles.map((f) => f.text()));
+      const primaryHtml = htmlPages[0] ?? "";
+      const additionalHtmlPages = htmlPages.slice(1);
+      return runWithIdempotency({
+        c,
+        scope: "upload",
+        payloadForHash: {
+          fields: {
+            ...fieldsCheck.data,
+            password: fieldsCheck.data.password
+              ? sha256Hex(fieldsCheck.data.password)
+              : undefined,
+          },
+          files: uploadedFiles.map((f, idx) => ({
+            name: f.name,
+            size: f.size,
+            sha256: sha256Hex(htmlPages[idx] ?? ""),
+          })),
+        },
+        execute: async () => {
+          const outcome = await ingestHtml(
+            primaryHtml,
+            {
+              ...fieldsCheck.data,
+              sourceType: "HTML_UPLOAD",
+              fileName: uploadedFiles.map((f) => f.name).join(", "),
+            },
+            additionalHtmlPages,
+          );
+
+          if (!outcome.ok) {
+            return { status: outcome.status, body: outcome.body };
+          }
+          return {
+            status: outcome.data.isQuarantined ? 202 : 201,
+            body: outcome.data,
+          };
+        },
+      });
     },
   )
   .post(
@@ -624,4 +628,401 @@ export const submissionsRouter = new Hono()
       const { passwordHash: _omitted, ...publicRecord } = submission;
       return c.json({ submission: publicRecord }, 200);
     }),
+  )
+  .post(
+    "/:submissionId/refresh-final-key",
+    submissionRateLimiter,
+    defineHandler({ json: finalKeyRefreshRequestSchema })(
+      async (c, { json }) => {
+        const submissionId = c.req.param("submissionId");
+        if (!submissionId || !uuidParamSchema.safeParse(submissionId).success) {
+          return c.json({ error: "Invalid submissionId UUID" }, 400);
+        }
+
+        const rt = await getRuntimeSettings();
+        if (rt.submissionsPaused) {
+          return c.json(
+            {
+              error:
+                "New fetches are temporarily paused due to high load. Please try again later.",
+              code: "SUBMISSIONS_PAUSED",
+            },
+            503,
+          );
+        }
+
+        const lastRefreshAt = refreshFinalKeyCooldown.get(submissionId) ?? 0;
+        const remainingMs = REFRESH_COOLDOWN_MS - (Date.now() - lastRefreshAt);
+        if (remainingMs > 0) {
+          return c.json(
+            {
+              error: `Already checked recently. Try again in ${Math.ceil(remainingMs / 60_000)} minute(s).`,
+              code: "REFRESH_COOLDOWN",
+            },
+            429,
+          );
+        }
+
+        const db = getDb();
+        if (!db) {
+          return c.json({ error: "Database is not configured" }, 503);
+        }
+
+        const [sub] = await db
+          .select()
+          .from(schema.submissions)
+          .where(eq(schema.submissions.id, submissionId))
+          .limit(1);
+        if (!sub) {
+          return c.json({ error: "Submission not found" }, 404);
+        }
+
+        const targetUrl = json.url?.trim() || sub.sourceUrl;
+        if (!targetUrl) {
+          return c.json(
+            {
+              error:
+                "Paste the official SSC/RRB final answer-key URL to check for updates.",
+              code: "URL_REQUIRED",
+            },
+            400,
+          );
+        }
+
+        const context = await getActiveExamCycleContext(sub.examCycleId);
+        if (!context) {
+          return c.json({ error: "Exam cycle not found" }, 404);
+        }
+
+        const allowedHosts = getEffectiveAllowedHosts(
+          context.allowedHosts,
+          context.profile.fetch.allowedHosts,
+        );
+
+        try {
+          await validateOutboundUrl(targetUrl, allowedHosts, undefined, {
+            devLoopbackHosts:
+              env.NODE_ENV !== "production"
+                ? env.DEV_ALLOWED_LOOPBACK_HOSTS
+                : [],
+          });
+        } catch (err) {
+          if (err instanceof SsrfBlockedError) {
+            return c.json({ error: err.message, code: err.code }, 403);
+          }
+          return c.json(
+            {
+              error:
+                err instanceof Error ? err.message : "Invalid answer-key URL",
+            },
+            400,
+          );
+        }
+
+        refreshFinalKeyCooldown.set(submissionId, Date.now());
+        const enqueued = await enqueueUrlFetchJob({
+          examCycleId: sub.examCycleId,
+          url: targetUrl,
+          verticalCategory: sub.verticalCategory,
+          horizontalCategory: sub.horizontalCategory,
+          gender: sub.gender,
+          regionCode: (sub.regionCode as RegionCode | null) ?? undefined,
+          paperLanguage: sub.paperLanguage,
+          extraFields: (sub.extraFields as Record<string, unknown>) ?? {},
+          forceRefetch: true,
+        });
+
+        if (enqueued.kind === "completed_local") {
+          return c.json({ queued: false, outcome: enqueued.outcome }, 200);
+        }
+
+        return c.json(
+          {
+            queued: true as const,
+            jobId: enqueued.jobId,
+            status: enqueued.status,
+            position: enqueued.position,
+            estimatedWaitSeconds: enqueued.estimatedWaitSeconds,
+            deduplicated: enqueued.deduplicated,
+            message:
+              "Queued to politely re-check the official final answer key.",
+          },
+          202,
+        );
+      },
+    ),
+  )
+  .post(
+    "/:submissionId/request-profile-change",
+    profileChangeRateLimiter,
+    defineHandler({ json: profileChangeRequestInputSchema })(
+      async (c, { json }) => {
+        const submissionId = c.req.param("submissionId");
+        if (!submissionId || !uuidParamSchema.safeParse(submissionId).success) {
+          return c.json({ error: "Invalid submissionId UUID" }, 400);
+        }
+
+        const db = getDb();
+        if (!db) {
+          return c.json({ error: "Database is not configured" }, 503);
+        }
+
+        const [sub] = await db
+          .select({
+            id: schema.submissions.id,
+            examCycleId: schema.submissions.examCycleId,
+            rollNumber: schema.submissions.rollNumber,
+            shiftKey: schema.submissions.shiftKey,
+            passwordHash: schema.submissions.passwordHash,
+            verticalCategory: schema.submissions.verticalCategory,
+            horizontalCategory: schema.submissions.horizontalCategory,
+            gender: schema.submissions.gender,
+            regionCode: schema.submissions.regionCode,
+            paperLanguage: schema.submissions.paperLanguage,
+            extraFields: schema.submissions.extraFields,
+            isVerified: schema.submissions.isVerified,
+            isQuarantined: schema.submissions.isQuarantined,
+            isPartial: schema.submissions.isPartial,
+            createdAt: schema.submissions.createdAt,
+          })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.id, submissionId))
+          .limit(1);
+
+        if (!sub) {
+          return c.json({ error: "Submission not found" }, 404);
+        }
+
+        const [cycleRow] = await db
+          .select({ regionType: schema.examCycles.regionType })
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.id, sub.examCycleId))
+          .limit(1);
+        if (
+          cycleRow &&
+          !isRegionCodeValidForType(json.regionCode, cycleRow.regionType)
+        ) {
+          return c.json(
+            {
+              error:
+                cycleRow.regionType === "RRB_ZONES_21"
+                  ? "Please select a valid RRB Zone for this railway exam."
+                  : "Please select a valid Indian State / UT for this exam.",
+              code: "REGION_TYPE_MISMATCH",
+            },
+            400,
+          );
+        }
+
+        const currentDetails = {
+          verticalCategory: sub.verticalCategory,
+          horizontalCategory: sub.horizontalCategory,
+          gender: sub.gender,
+          regionCode: (sub.regionCode as RegionCode | null) ?? null,
+          paperLanguage: sub.paperLanguage,
+          extraFields: (sub.extraFields as Record<string, unknown>) ?? {},
+        };
+
+        const requestedDetails = {
+          verticalCategory: json.verticalCategory,
+          horizontalCategory: json.horizontalCategory,
+          gender: json.gender,
+          regionCode: json.regionCode,
+          paperLanguage: json.paperLanguage,
+          extraFields: { ...(json.extraFields ?? {}) },
+        };
+
+        if (!profileDetailsDiffer(currentDetails, requestedDetails)) {
+          return c.json(
+            {
+              error:
+                "Requested details are identical to your currently saved details.",
+              code: "NO_CHANGES",
+            },
+            400,
+          );
+        }
+
+        return runWithIdempotency({
+          c,
+          scope: "profile_change",
+          payloadForHash: {
+            submissionId,
+            requestedDetails,
+            note: json.note ?? null,
+          },
+          execute: async () => {
+            const [pendingRow] = await db
+              .select({ id: schema.profileChangeRequests.id })
+              .from(schema.profileChangeRequests)
+              .where(
+                and(
+                  eq(schema.profileChangeRequests.submissionId, submissionId),
+                  eq(schema.profileChangeRequests.status, "PENDING"),
+                ),
+              )
+              .limit(1);
+
+            if (pendingRow) {
+              return {
+                status: 409,
+                body: {
+                  error:
+                    "You already have a pending change request awaiting admin review.",
+                  code: "REQUEST_ALREADY_PENDING",
+                },
+              };
+            }
+
+            const [priorCountRow] = await db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(schema.profileChangeRequests)
+              .where(
+                and(
+                  eq(schema.profileChangeRequests.submissionId, submissionId),
+                  sql`${schema.profileChangeRequests.status} IN ('AUTO_APPROVED', 'APPROVED')`,
+                ),
+              );
+
+            const ownerTokenVerified = verifySubmissionOwnerToken(
+              submissionId,
+              json.ownerToken,
+            );
+            const passcodeVerified =
+              sub.passwordHash && json.password
+                ? await verifyPasswordArgon2id(
+                    json.password as string,
+                    sub.passwordHash as string,
+                  )
+                : false;
+
+            const decision = evaluateProfileChangeAutoApproval({
+              isVerified: sub.isVerified,
+              isQuarantined: sub.isQuarantined,
+              isPartial: sub.isPartial,
+              createdAt: sub.createdAt,
+              priorAutoOrApprovedCount: priorCountRow?.count ?? 0,
+              hasPasscode: Boolean(sub.passwordHash),
+              passcodeVerified,
+              ownerTokenVerified,
+              current: currentDetails,
+              requested: requestedDetails,
+            });
+
+            const requestId = c.res.headers.get("x-request-id") ?? null;
+
+            if (decision.autoApprove) {
+              await db.transaction(async (tx) => {
+                await tx
+                  .update(schema.submissions)
+                  .set({
+                    verticalCategory: requestedDetails.verticalCategory,
+                    horizontalCategory: requestedDetails.horizontalCategory,
+                    gender: requestedDetails.gender,
+                    regionCode: requestedDetails.regionCode,
+                    paperLanguage: requestedDetails.paperLanguage,
+                    extraFields: requestedDetails.extraFields,
+                    updatedAt: new Date(),
+                  })
+                  .where(eq(schema.submissions.id, submissionId));
+
+                await shiftSubmissionHistogramBucket(tx, {
+                  submissionId,
+                  examCycleId: sub.examCycleId,
+                  shiftKey: sub.shiftKey,
+                  isVerified: sub.isVerified,
+                  isQuarantined: sub.isQuarantined,
+                  isPartial: sub.isPartial,
+                  oldVertical: sub.verticalCategory,
+                  oldGender: sub.gender,
+                  newVertical: requestedDetails.verticalCategory,
+                  newGender: requestedDetails.gender,
+                });
+
+                await tx.insert(schema.profileChangeRequests).values({
+                  examCycleId: sub.examCycleId,
+                  submissionId,
+                  rollNumber: sub.rollNumber,
+                  currentDetails,
+                  requestedDetails,
+                  reasonNote: json.note ?? null,
+                  status: "AUTO_APPROVED",
+                  autoApprovalReason: decision.reason,
+                  reviewedBy: "SYSTEM_AUTO",
+                  reviewedAt: new Date(),
+                  resolutionNote: decision.reason,
+                });
+
+                await tx.insert(schema.auditLogs).values({
+                  actorUserId: "system:auto-profile-correct",
+                  actorRole: "SUPPORT",
+                  action: "CANDIDATE_PROFILE_AUTO_UPDATED",
+                  targetType: "submission",
+                  targetId: submissionId,
+                  beforeJson: currentDetails as unknown as Record<
+                    string,
+                    unknown
+                  >,
+                  afterJson: {
+                    ...(requestedDetails as unknown as Record<string, unknown>),
+                    reason: decision.reason,
+                    userNote: json.note ?? null,
+                  },
+                  requestId,
+                });
+              });
+
+              await publishCacheInvalidation(
+                CACHE_INVALIDATION_CHANNELS.analytics,
+                sub.examCycleId,
+              );
+
+              return {
+                status: 200,
+                body: {
+                  status: "AUTO_APPROVED" as const,
+                  reason: decision.reason,
+                  updatedDetails: requestedDetails,
+                },
+              };
+            }
+
+            const [created] = await db
+              .insert(schema.profileChangeRequests)
+              .values({
+                examCycleId: sub.examCycleId,
+                submissionId,
+                rollNumber: sub.rollNumber,
+                currentDetails,
+                requestedDetails,
+                reasonNote: json.note ?? null,
+                status: "PENDING",
+                autoApprovalReason: decision.reason,
+              })
+              .onConflictDoNothing()
+              .returning({ id: schema.profileChangeRequests.id });
+
+            if (!created) {
+              return {
+                status: 409,
+                body: {
+                  error:
+                    "You already have a pending change request awaiting admin review.",
+                  code: "REQUEST_ALREADY_PENDING",
+                },
+              };
+            }
+
+            return {
+              status: 202,
+              body: {
+                status: "PENDING" as const,
+                requestId: created.id,
+                reason: decision.reason,
+              },
+            };
+          },
+        });
+      },
+    ),
   );

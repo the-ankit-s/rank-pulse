@@ -7,7 +7,6 @@ import {
   type ParserFixtureCase,
   type ParserProfileConfig,
   type ParserSelectorChain,
-  type ParserStrategyType,
   parserProfileConfigSchema,
   type SelectorEntry,
   type SelectorFilter,
@@ -39,6 +38,12 @@ export type PickerTargetKey =
 export interface ZodIssueItem {
   path: string;
   message: string;
+}
+
+export interface LoadedSampleFile {
+  name: string;
+  size: number;
+  html: string;
 }
 
 export const EMPTY_STARTER_PROFILE: ParserProfileConfig = {
@@ -165,40 +170,13 @@ function getTargetChain(
   if (target.group === "metadata") {
     return profile.metadata[target.field];
   }
-  const block = profile.questionBlock ?? {
-    container: {
-      selectors: [{ type: "css" as const, expr: ".q" }],
-      regexGroup: 1,
-    },
-    questionId: {
-      selectors: [{ type: "css" as const, expr: ".qid" }],
-      regexGroup: 1,
-    },
-    section: {
-      selectors: [{ type: "css" as const, expr: ".sec" }],
-      regexGroup: 1,
-    },
-    chosenOption: {
-      selectors: [{ type: "css" as const, expr: ".chosen" }],
-      regexGroup: 1,
-    },
-    officialKey: {
-      selectors: [{ type: "css" as const, expr: ".key" }],
-      regexGroup: 1,
-    },
-    optionTexts: {
-      selectors: [{ type: "css" as const, expr: ".opt" }],
-      regexGroup: 1,
-    },
-  };
-  profile.questionBlock = block;
-  const existing = block[target.field];
+  const existing = profile.questionBlock[target.field];
   if (existing) return existing;
   const created: ParserSelectorChain = {
     selectors: [{ type: "css", expr: "tr" }],
     regexGroup: 1,
   };
-  block[target.field] = created;
+  profile.questionBlock[target.field] = created;
   return created;
 }
 
@@ -227,6 +205,7 @@ export function formatPickerTarget(target: PickerTargetKey): string {
 
 interface ParserSandboxState {
   loadedCycleId: string | null;
+  loadedProfileId: string | null;
   activeProfileBaseline: ParserProfileConfig | null;
   draftProfile: ParserProfileConfig;
   rawJson: string;
@@ -236,6 +215,7 @@ interface ParserSandboxState {
   activePickerField: PickerTargetKey | null;
 
   sampleHtml: string;
+  sampleFiles: LoadedSampleFile[];
   sampleSourceLabel: string;
   sampleExpanded: boolean;
   autoPreview: boolean;
@@ -247,11 +227,16 @@ interface ParserSandboxState {
 
   setEditorMode: (mode: "visual" | "json") => void;
   setActivePickerField: (target: PickerTargetKey | null) => void;
-  hydrateFromActive: (cycleId: string, profile: ParserProfileConfig) => void;
+  hydrateFromActive: (
+    cycleId: string,
+    profile: ParserProfileConfig,
+    profileId?: string | null,
+  ) => void;
   loadProfile: (profile: ParserProfileConfig, label?: string) => void;
   setRawJson: (json: string) => void;
 
   setSampleHtml: (html: string, label: string) => void;
+  setSampleFiles: (files: LoadedSampleFile[]) => void;
   setSampleExpanded: (expanded: boolean) => void;
   setAutoPreview: (enabled: boolean) => void;
   setSandboxResult: (result: ParserSandboxResult | null) => void;
@@ -289,12 +274,12 @@ interface ParserSandboxState {
   applyPickedSelector: (
     target: PickerTargetKey,
     entry: SelectorEntry,
-    mode?: "prepend" | "append",
+    mode?: "prepend" | "append" | "replace",
   ) => void;
+  patchDraftProfile: (updater: (profile: ParserProfileConfig) => void) => void;
 
   setSectionMap: (map: Record<string, NormalizedSubject>) => void;
   setDefaultSubject: (subject: NormalizedSubject | undefined) => void;
-  setStrategyType: (strategyType: ParserStrategyType) => void;
   updateFingerprint: (patch: Partial<ParserFingerprint>) => void;
   updateOptionNormalizer: (
     patch: Partial<ParserProfileConfig["optionNormalizer"]>,
@@ -310,6 +295,7 @@ interface ParserSandboxState {
 export const useParserSandboxStore = create<ParserSandboxState>()(
   immer((set) => ({
     loadedCycleId: null,
+    loadedProfileId: null,
     activeProfileBaseline: null,
     draftProfile: EMPTY_STARTER_PROFILE,
     rawJson: JSON.stringify(EMPTY_STARTER_PROFILE, null, 2),
@@ -319,6 +305,7 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
     activePickerField: null,
 
     sampleHtml: "",
+    sampleFiles: [],
     sampleSourceLabel: "No sample loaded",
     sampleExpanded: true,
     autoPreview: false,
@@ -344,12 +331,13 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
         state.activePickerField = target;
       }),
 
-    hydrateFromActive: (cycleId, profile) =>
+    hydrateFromActive: (cycleId, profile, profileId = null) =>
       set((state) => {
         const normalized = parserProfileConfigSchema.parse(
           normalizeLegacyParserProfile(profile),
         );
         state.loadedCycleId = cycleId;
+        state.loadedProfileId = profileId;
         state.activeProfileBaseline = structuredClone(normalized);
         state.draftProfile = structuredClone(normalized);
         const synced = validateAndSerialize(normalized);
@@ -403,7 +391,27 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
     setSampleHtml: (html, label) =>
       set((state) => {
         state.sampleHtml = html;
+        state.sampleFiles = [];
         state.sampleSourceLabel = label;
+        state.skeletonResult = null;
+      }),
+
+    setSampleFiles: (files) =>
+      set((state) => {
+        state.sampleFiles = files;
+        if (files.length === 0) {
+          state.sampleHtml = "";
+          state.sampleSourceLabel = "No sample loaded";
+        } else {
+          const totalKb = Math.round(
+            files.reduce((sum, f) => sum + f.size, 0) / 1024,
+          );
+          state.sampleHtml = files.map((f) => f.html).join("\n");
+          state.sampleSourceLabel =
+            files.length === 1
+              ? `${files[0]?.name ?? "sheet.html"} (${totalKb} KB)`
+              : `${files.length} files merged (${totalKb} KB)`;
+        }
         state.skeletonResult = null;
       }),
 
@@ -546,16 +554,28 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
     applyPickedSelector: (target, entry, mode = "prepend") =>
       set((state) => {
         const chain = getTargetChain(state.draftProfile, target);
-        const exists = chain.selectors.some(
-          (s) => s.type === entry.type && s.expr === entry.expr,
-        );
-        if (!exists) {
-          if (mode === "prepend") {
-            chain.selectors.unshift(entry);
-          } else {
-            chain.selectors.push(entry);
+        if (mode === "replace") {
+          chain.selectors = [entry];
+        } else {
+          const exists = chain.selectors.some(
+            (s) => s.type === entry.type && s.expr === entry.expr,
+          );
+          if (!exists) {
+            if (mode === "prepend") {
+              chain.selectors.unshift(entry);
+            } else {
+              chain.selectors.push(entry);
+            }
           }
         }
+        const synced = validateAndSerialize(state.draftProfile);
+        state.rawJson = synced.rawJson;
+        state.zodIssues = synced.zodIssues;
+      }),
+
+    patchDraftProfile: (updater) =>
+      set((state) => {
+        updater(state.draftProfile);
         const synced = validateAndSerialize(state.draftProfile);
         state.rawJson = synced.rawJson;
         state.zodIssues = synced.zodIssues;
@@ -573,144 +593,6 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
       set((state) => {
         state.draftProfile.defaultSubject = subject;
         const synced = validateAndSerialize(state.draftProfile);
-        state.rawJson = synced.rawJson;
-        state.zodIssues = synced.zodIssues;
-      }),
-
-    setStrategyType: (strategyType) =>
-      set((state) => {
-        const base = {
-          schemaVersion: 1 as const,
-          fetch: state.draftProfile.fetch,
-          preTransforms: state.draftProfile.preTransforms,
-          skipUnknownSections: state.draftProfile.skipUnknownSections,
-          expectedSectionCounts: state.draftProfile.expectedSectionCounts,
-          fingerprint: state.draftProfile.fingerprint,
-          metadata: state.draftProfile.metadata,
-          multiPart: state.draftProfile.multiPart,
-          tokenMap: state.draftProfile.tokenMap,
-          sectionMap: state.draftProfile.sectionMap,
-          defaultSubject: state.draftProfile.defaultSubject,
-          optionNormalizer: state.draftProfile.optionNormalizer,
-          integrity: state.draftProfile.integrity,
-          expectedQuestionCount: state.draftProfile.expectedQuestionCount,
-        };
-        let next: ParserProfileConfig;
-        if (strategyType === "flat_stream") {
-          next = {
-            ...base,
-            strategyType: "flat_stream",
-            stream: {
-              rootSelector: { type: "css", expr: ".sheet-stream" },
-              childSelector: { type: "css", expr: "> *" },
-              sectionStart: {
-                selectors: [{ type: "css", expr: "h2.section" }],
-                regexGroup: 1,
-              },
-              questionStart: {
-                selectors: [{ type: "css", expr: ".q-start" }],
-                regexGroup: 1,
-              },
-              questionId: {
-                selectors: [{ type: "css", expr: ".qid" }],
-                regex: "(\\d+)",
-                regexGroup: 1,
-              },
-              chosenOption: {
-                selectors: [{ type: "css", expr: ".chosen" }],
-                regexGroup: 1,
-              },
-              officialKey: {
-                selectors: [{ type: "css", expr: ".key" }],
-                regexGroup: 1,
-              },
-            },
-          };
-        } else if (strategyType === "table_matrix") {
-          next = {
-            ...base,
-            strategyType: "table_matrix",
-            tableMatrix: {
-              tableSelector: { type: "css", expr: "table.response-matrix" },
-              columns: {
-                questionId: "question id",
-                section: "section",
-                chosenOption: "chosen",
-                officialKey: "official key",
-                statusToken: "status",
-              },
-              headerAliases: {},
-            },
-          };
-        } else if (strategyType === "embedded_json") {
-          next = {
-            ...base,
-            strategyType: "embedded_json",
-            embeddedJson: {
-              scriptSelector: { type: "css", expr: "script#__NEXT_DATA__" },
-              extractionRegex: "(\\{[\\s\\S]*\\})",
-              regexGroup: 1,
-              rootPath: "props.pageProps.sheet",
-              candidatePathMap: {
-                candidateName: "candidate.name",
-                rollNumber: "candidate.rollNumber",
-                dob: "candidate.dob",
-                examDate: "exam.date",
-                examTime: "exam.time",
-                venue: "exam.venue",
-                examSubject: "exam.subject",
-              },
-              questionsPath: "questions",
-              questionPathMap: {
-                questionId: "id",
-                section: "section",
-                chosenOption: "chosen",
-                officialKey: "key",
-                statusToken: "status",
-                optionsPath: "options",
-              },
-            },
-          };
-        } else if (strategyType === "response_plus_master_key") {
-          next = {
-            ...base,
-            strategyType: "response_plus_master_key",
-            responseKeyJoin: {
-              rowSelector: {
-                selectors: [{ type: "css", expr: ".omr-row" }],
-                regexGroup: 1,
-              },
-              questionId: {
-                selectors: [{ type: "css", expr: ".qid" }],
-                regexGroup: 1,
-              },
-              chosenOption: {
-                selectors: [{ type: "css", expr: ".chosen" }],
-                regexGroup: 1,
-              },
-              section: {
-                selectors: [{ type: "css", expr: ".sec" }],
-                regexGroup: 1,
-                optional: true,
-              },
-            },
-          };
-        } else {
-          next = {
-            ...base,
-            strategyType: "nested_block",
-            questionBlock:
-              state.draftProfile.questionBlock ??
-              (
-                EMPTY_STARTER_PROFILE as Extract<
-                  ParserProfileConfig,
-                  { strategyType: "nested_block" }
-                >
-              ).questionBlock,
-          };
-        }
-        state.draftProfile = next;
-        const synced = validateAndSerialize(next);
         state.rawJson = synced.rawJson;
         state.zodIssues = synced.zodIssues;
       }),
@@ -756,7 +638,6 @@ export const useParserSandboxStore = create<ParserSandboxState>()(
 
     toggleEduquityColorMode: (enabled) =>
       set((state) => {
-        if (state.draftProfile.strategyType !== "nested_block") return;
         const qb = state.draftProfile.questionBlock;
         if (enabled) {
           qb.optionRows = qb.optionRows ?? {

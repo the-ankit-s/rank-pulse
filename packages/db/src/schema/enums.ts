@@ -1,10 +1,14 @@
 import {
   ADMIN_ROLES,
+  DLQ_FAILURE_CATEGORIES,
+  DLQ_STATUSES,
   EXAM_CYCLE_STATUSES,
+  FETCH_JOB_STATUSES,
   GENDERS,
   HORIZONTAL_CATEGORIES,
+  NORMALIZATION_FORMULA_SLOTS,
+  NORMALIZATION_STRATEGY_TYPES,
   PAPER_LANGUAGE_CODES,
-  PARSER_STRATEGY_TYPES,
   QUARANTINE_REASONS,
   QUARANTINE_STATUSES,
   REGION_TYPES,
@@ -13,6 +17,15 @@ import {
   VERTICAL_CATEGORIES,
 } from "@repo/shared";
 import { pgEnum } from "drizzle-orm/pg-core";
+
+/** Preserved full PostgreSQL enum values so migrations remain strictly additive (zero DROP TYPE). */
+const DB_PARSER_STRATEGY_TYPES = [
+  "nested_block",
+  "flat_stream",
+  "table_matrix",
+  "embedded_json",
+  "response_plus_master_key",
+] as const;
 
 export const verticalCategoryEnum = pgEnum(
   "vertical_category",
@@ -45,5 +58,22 @@ export const quarantineStatusEnum = pgEnum(
 );
 export const parserStrategyTypeEnum = pgEnum(
   "parser_strategy_type",
-  PARSER_STRATEGY_TYPES,
+  DB_PARSER_STRATEGY_TYPES,
+);
+export const normalizationStrategyTypeEnum = pgEnum(
+  "normalization_strategy_type",
+  NORMALIZATION_STRATEGY_TYPES,
+);
+export const normalizationFormulaSlotEnum = pgEnum(
+  "normalization_formula_slot",
+  NORMALIZATION_FORMULA_SLOTS,
+);
+export const fetchJobStatusEnum = pgEnum(
+  "fetch_job_status",
+  FETCH_JOB_STATUSES,
+);
+export const dlqStatusEnum = pgEnum("dlq_status", DLQ_STATUSES);
+export const dlqFailureCategoryEnum = pgEnum(
+  "dlq_failure_category",
+  DLQ_FAILURE_CATEGORIES,
 );

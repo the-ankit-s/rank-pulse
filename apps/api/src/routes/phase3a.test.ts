@@ -87,16 +87,38 @@ describe("Phase 3A RBAC guards across all admin routes", () => {
   it("blocks unauthenticated calls with 401 or 503 (when auth unconfigured)", async () => {
     const requests: Array<[string, RequestInit?]> = [
       ["/api/admin/exam-cycles"],
+      ["/api/admin/fetch-queue/status"],
+      ["/api/admin/runtime-settings"],
+      ["/api/admin/runtime-settings", { method: "PATCH", body: "{}" }],
       ["/api/admin/exam-cycles", { method: "POST", body: "{}" }],
+      [
+        `/api/admin/exam-cycles/${cycleId}?confirmSlug=test`,
+        { method: "DELETE" },
+      ],
       ["/api/admin/parser/sandbox", { method: "POST", body: "{}" }],
       [`/api/admin/parser/versions/${cycleId}`],
       ["/api/admin/parser/publish", { method: "POST", body: "{}" }],
+      ["/api/admin/parser/assign", { method: "POST", body: "{}" }],
+      ["/api/admin/parser/global-templates", { method: "POST", body: "{}" }],
+      [
+        `/api/admin/parser/global-templates/${cycleId}`,
+        { method: "PATCH", body: "{}" },
+      ],
+      [`/api/admin/parser/global-templates/${cycleId}`, { method: "DELETE" }],
       ["/api/admin/parser/rollback", { method: "POST", body: "{}" }],
       ["/api/admin/parser/failed-captures"],
       [`/api/admin/parser/failed-captures/${cycleId}/html`, { method: "GET" }],
       [`/api/admin/normalization/versions/${cycleId}`],
+      ["/api/admin/normalization/global-templates"],
       ["/api/admin/normalization/publish", { method: "POST", body: "{}" }],
       [`/api/admin/final-key/releases/${cycleId}`],
+      [`/api/admin/final-key/sync-status/${cycleId}`],
+      [
+        `/api/admin/final-key/alerts/${cycleId}/resolve`,
+        { method: "POST", body: "{}" },
+      ],
+      [`/api/admin/final-key/sync-status/${cycleId}`],
+      [`/api/admin/final-key/alerts/${cycleId}/resolve`, { method: "POST", body: "{}" }],
       ["/api/admin/final-key/preview", { method: "POST", body: "{}" }],
       ["/api/admin/final-key/rescore", { method: "POST", body: "{}" }],
       ["/api/admin/final-key/rollback", { method: "POST", body: "{}" }],
@@ -105,18 +127,44 @@ describe("Phase 3A RBAC guards across all admin routes", () => {
         { method: "PATCH", body: "{}" },
       ],
       [`/api/admin/quarantine/${cycleId}`],
+      [`/api/admin/quarantine/${cycleId}/html-preview`],
+      [`/api/admin/quarantine/${cycleId}/retry-parse`, { method: "POST" }],
+      ["/api/admin/quarantine/bulk-action", { method: "POST", body: "{}" }],
       [`/api/admin/attendance/${cycleId}`],
       [`/api/admin/vacancies/${cycleId}`],
+      [`/api/admin/candidates?examCycleId=${cycleId}`],
       ["/api/admin/candidates/lookup?rollNumber=12345"],
+      [`/api/admin/candidates/export?examCycleId=${cycleId}`],
+      ["/api/admin/candidates/bulk-action", { method: "POST", body: "{}" }],
+      [`/api/admin/candidates/${cycleId}/inspect`],
+      [`/api/admin/candidates/${cycleId}/html-preview`],
+      [`/api/admin/candidates/${cycleId}/html`],
+      [
+        `/api/admin/candidates/${cycleId}/reset-passcode`,
+        { method: "POST", body: "{}" },
+      ],
+      [
+        `/api/admin/candidates/${cycleId}/profile`,
+        { method: "PATCH", body: "{}" },
+      ],
+      [
+        `/api/admin/candidates/${cycleId}/quarantine-toggle`,
+        { method: "POST", body: "{}" },
+      ],
+      [`/api/admin/candidates/${cycleId}/rescore`, { method: "POST" }],
+      [`/api/admin/exam-cycles/${cycleId}/shifts`],
       [`/api/admin/broadcasts/${cycleId}`],
       ["/api/admin/audit-logs"],
+      ["/api/admin/audit-logs/facets"],
+      ["/api/admin/audit-logs/export"],
     ];
 
-    for (const [path, init] of requests) {
+    for (const [idx, [path, init]] of requests.entries()) {
       const res = await app.request(path, {
         ...init,
         headers: {
           "content-type": "application/json",
+          "x-forwarded-for": `198.51.100.${idx + 1}`,
           ...(init?.headers ?? {}),
         },
       });
@@ -158,6 +206,15 @@ describe("Phase 3A publish gates (pure evaluators)", () => {
   it("blocks server-side normalization golden verification on 0.00001 diff", () => {
     const result = runGoldenDataset(
       {
+        strategyType: "algebraic_ast",
+        scope: "overall",
+        prorateDroppedQuestions: false,
+        roundingMode: "ROUND_HALF_UP",
+        decimalPlaces: 5,
+        zeroDivisionFallback: "raw_passthrough",
+        confidenceIntervalLevel: "95",
+        topCohortPct: "0.10000",
+        baseShiftRule: "all_shifts_mean",
         expression: "M_ij + 1.00000",
         scoreFloor: null,
         scoreCeiling: null,

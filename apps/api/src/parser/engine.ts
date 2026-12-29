@@ -469,7 +469,7 @@ export function extractMultiPartLinks(
   return siblings;
 }
 
-function parseSingleNestedBlockHtml(
+export function parseSingleNestedBlockHtml(
   html: string,
   rawProfile: ParserProfileConfig,
   options?: { allowPartialMetadata?: boolean },
@@ -829,6 +829,9 @@ export interface TracedParseResult {
   error?: string;
   code?: string;
   failedFields?: string[];
+  partialMetadata?: ParsedStudentMetadata;
+  partialQuestions?: ParsedQuestion[];
+  watermarkRollHint?: string | null;
 }
 
 /**
@@ -1028,6 +1031,37 @@ export function parseResponseSheetHtmlWithTrace(
   }
 
   if (failedFields.length > 0) {
+    const onlyMetadataMissing =
+      containerTrace.elements.length > 0 &&
+      failedFields.every((field) => field.startsWith("metadata."));
+
+    if (onlyMetadataMissing) {
+      try {
+        const partial = parseSingleNestedBlockHtml(html, profile, {
+          allowPartialMetadata: true,
+        });
+        const wmMatch =
+          /class=['"]watermark-text['"][^>]*>\s*([A-Za-z0-9]+)\s*</i.exec(html);
+        const watermarkRollHint = wmMatch?.[1]?.trim() || null;
+        const missingNames = failedFields
+          .map((f) => f.replace("metadata.", ""))
+          .join(", ");
+        return {
+          parsed: null,
+          trace,
+          durationMs: roundMs(performance.now() - totalStart),
+          error: `Parsed ${partial.questions.length} question(s), but required metadata is blank on this page (${missingNames}). On official SSC Eduquity sheets, PART-A leaves candidate details blank — select PART-A..PART-D together (or paste the live URL) to complete all 100 questions and candidate details.`,
+          code: "INCOMPLETE_PART_METADATA",
+          failedFields,
+          partialMetadata: partial.metadata,
+          partialQuestions: partial.questions,
+          watermarkRollHint,
+        };
+      } catch {
+        // Fall through to standard PARSE_FAILED when question extraction also fails.
+      }
+    }
+
     return {
       parsed: null,
       trace,
@@ -1065,6 +1099,7 @@ export function parseResponseSheetHtmlWithTrace(
 export function parseMultiPartResponseSheets(
   htmlPages: readonly string[],
   rawProfile: ParserProfileConfig,
+  options?: { allowPartialMetadata?: boolean },
 ): ParsedResponseSheet {
   if (htmlPages.length === 0) {
     throw new ParseFailureError("No HTML pages provided for multi-part parse");
@@ -1074,7 +1109,9 @@ export function parseMultiPartResponseSheets(
     splitConcatenatedHtmlDocuments(page),
   );
   if (expandedPages.length === 1) {
-    return parseSingleNestedBlockHtml(expandedPages[0] ?? "", rawProfile);
+    return parseSingleNestedBlockHtml(expandedPages[0] ?? "", rawProfile, {
+      allowPartialMetadata: options?.allowPartialMetadata,
+    });
   }
 
   const profile = parserProfileConfigSchema.parse(
@@ -1107,7 +1144,10 @@ export function parseMultiPartResponseSheets(
       .find((val) => typeof val === "string" && val.trim().length > 0);
     if (found) {
       mergedMetadata[field] = found;
-    } else if (profile.metadata[field].optional) {
+    } else if (
+      profile.metadata[field].optional ||
+      options?.allowPartialMetadata
+    ) {
       mergedMetadata[field] = "";
     } else {
       missingMetadata.push(`metadata.${field}`);

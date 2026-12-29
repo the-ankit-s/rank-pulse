@@ -110,7 +110,30 @@ export const CACHE_INVALIDATION_CHANNELS = {
   parserProfile: "rank_mitra_invalidate_parser_profile",
   normalizationFormula: "rank_mitra_invalidate_normalization_formula",
   analytics: "rank_mitra_invalidate_analytics",
+  runtimeSettings: "rank_mitra_invalidate_runtime_settings",
 } as const;
+
+type InvalidationHook = (payload: string) => void;
+const analyticsInvalidationHooks = new Set<InvalidationHook>();
+const runtimeSettingsInvalidationHooks = new Set<InvalidationHook>();
+
+export function registerAnalyticsInvalidationHook(
+  hook: InvalidationHook,
+): () => void {
+  analyticsInvalidationHooks.add(hook);
+  return () => {
+    analyticsInvalidationHooks.delete(hook);
+  };
+}
+
+export function registerRuntimeSettingsInvalidationHook(
+  hook: InvalidationHook,
+): () => void {
+  runtimeSettingsInvalidationHooks.add(hook);
+  return () => {
+    runtimeSettingsInvalidationHooks.delete(hook);
+  };
+}
 
 export type CacheInvalidationChannel =
   (typeof CACHE_INVALIDATION_CHANNELS)[keyof typeof CACHE_INVALIDATION_CHANNELS];
@@ -132,6 +155,8 @@ export const cacheKeys = {
   ) => `histogram:${examCycleId}:${mode}:${step}:${shiftKey}:${category}`,
   objections: (examCycleId: string, shiftKey: string) =>
     `objections:${examCycleId}:${shiftKey}`,
+  latestExamDetail: (slug: string) => `latest-exams:detail:${slug}`,
+  latestExamsCatalog: () => "latest-exams:catalog:v1",
 } as const;
 
 async function deleteRedisPattern(pattern: string): Promise<void> {
@@ -200,7 +225,29 @@ export async function handleCacheInvalidationMessage(
     return;
   }
   if (channel === CACHE_INVALIDATION_CHANNELS.analytics) {
+    for (const hook of analyticsInvalidationHooks) {
+      hook(examCycleId);
+    }
+    if (examCycleId === "latest-exams") {
+      if (env.REDIS_URL) {
+        await deleteRedisPattern("rank-mitra:latest-exams:*");
+      } else {
+        const keys = await storage.getKeys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith("latest-exams:"))
+            .map((k) => storage.removeItem(k)),
+        );
+      }
+      return;
+    }
     await clearAnalyticsCachesForCycle(examCycleId);
+    return;
+  }
+  if (channel === CACHE_INVALIDATION_CHANNELS.runtimeSettings) {
+    for (const hook of runtimeSettingsInvalidationHooks) {
+      hook(examCycleId);
+    }
   }
 }
 

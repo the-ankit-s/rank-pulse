@@ -142,9 +142,21 @@ describe("Submission routes", () => {
           examCycleId: TEST_CYCLE_ID,
           url: "http://169.254.169.254/latest/meta-data/",
           verticalCategory: "UR",
+          regionCode: "DL",
         }),
       });
       expect(res.status).toBe(403);
+
+      const missingRegionRes = await app.request("/api/submissions/fetch-url", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          examCycleId: TEST_CYCLE_ID,
+          url: "https://ssc.digialm.com/sheet.html",
+          verticalCategory: "UR",
+        }),
+      });
+      expect(missingRegionRes.status).toBe(400);
     } finally {
       await invalidateParserProfileCache(TEST_CYCLE_ID);
       clearCycleContextOverrides();
@@ -154,6 +166,7 @@ describe("Submission routes", () => {
   it("POST /api/submissions/upload parses valid HTML and retains full metadata", async () => {
     registerCycleContextForTesting({
       examCycleId: TEST_CYCLE_ID,
+      regionType: "STATES_36",
       parserProfileId: "00000000-0000-4000-8000-000000000902",
       parserProfileVersion: 1,
       profile: TEST_PROFILE,
@@ -171,6 +184,7 @@ describe("Submission routes", () => {
       const form = new FormData();
       form.append("examCycleId", TEST_CYCLE_ID);
       form.append("verticalCategory", "OBC");
+      form.append("regionCode", "UP");
       form.append(
         "file",
         new File([VALID_UPLOAD_HTML], "sheet.html", { type: "text/html" }),
@@ -191,6 +205,21 @@ describe("Submission routes", () => {
       expect(body.metadata.rollNumber).toBe("4401009988");
       expect(body.metadata.venue).toBe("Lucknow Digital Center");
       expect(body.score.totalScore).toBe("1.50000");
+
+      // Mismatched RRB zone on a STATES_36 exam must be rejected with 400.
+      const badRegionForm = new FormData();
+      badRegionForm.append("examCycleId", TEST_CYCLE_ID);
+      badRegionForm.append("verticalCategory", "OBC");
+      badRegionForm.append("regionCode", "RRB_PATNA");
+      badRegionForm.append(
+        "file",
+        new File([VALID_UPLOAD_HTML], "sheet.html", { type: "text/html" }),
+      );
+      const badRegionRes = await app.request("/api/submissions/upload", {
+        method: "POST",
+        body: badRegionForm,
+      });
+      expect(badRegionRes.status).toBe(400);
     } finally {
       await invalidateParserProfileCache(TEST_CYCLE_ID);
       clearCycleContextOverrides();

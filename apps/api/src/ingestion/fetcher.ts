@@ -5,8 +5,54 @@ import {
   validateOutboundUrl,
 } from "./ssrf";
 
-export const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB strict limit
+export const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB default limit (live-configurable via runtime_settings)
 const MAX_REDIRECTS = 3;
+
+export type UpstreamFetchErrorCode =
+  "FETCH_TIMEOUT" | "UPSTREAM_CONNECTION_RESET" | "UPSTREAM_ERROR";
+
+export function classifyUpstreamFetchError(
+  err: unknown,
+  timeoutMs: number,
+): { code: UpstreamFetchErrorCode; message: string } {
+  const name = err instanceof Error ? err.name.toLowerCase() : "";
+  const rawMessage =
+    err instanceof Error ? err.message : String(err ?? "Unknown fetch error");
+  const lower = rawMessage.toLowerCase();
+  const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
+
+  if (
+    name === "timeouterror" ||
+    name === "aborterror" ||
+    lower.includes("aborted due to timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("timeout")
+  ) {
+    return {
+      code: "FETCH_TIMEOUT",
+      message: `Upstream server did not respond within ${timeoutSec}s.`,
+    };
+  }
+
+  if (
+    lower.includes("socket connection was closed") ||
+    lower.includes("econnreset") ||
+    lower.includes("connection reset") ||
+    lower.includes("socket hang up") ||
+    lower.includes("epipe")
+  ) {
+    return {
+      code: "UPSTREAM_CONNECTION_RESET",
+      message:
+        "Upstream server closed the connection before sending a response.",
+    };
+  }
+
+  return {
+    code: "UPSTREAM_ERROR",
+    message: rawMessage.slice(0, 400),
+  };
+}
 
 const ALLOWED_REQUEST_HEADERS = new Set([
   "accept",
@@ -42,7 +88,8 @@ function sanitizeHeaders(
   rawHeaders: Record<string, string> | undefined,
 ): Record<string, string> {
   const safe: Record<string, string> = {
-    accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+    // HTML-only Accept header; never request/prefetch question images, CSS, or JS assets.
+    accept: "text/html,application/xhtml+xml;q=0.9",
   };
   if (!rawHeaders) return safe;
 
@@ -87,19 +134,24 @@ async function readBoundedText(
   const chunks: Uint8Array[] = [];
   let total = 0;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new SsrfBlockedError(
-        `Response exceeds ${maxBytes} byte limit`,
-        "RESPONSE_TOO_LARGE",
-      );
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new SsrfBlockedError(
+          `Response exceeds ${maxBytes} byte limit`,
+          "RESPONSE_TOO_LARGE",
+        );
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    throw err;
   }
 
   const merged = Buffer.concat(chunks, total);
@@ -127,84 +179,112 @@ async function fetchOnceSafely(options: {
   let currentUrl = options.initialUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const response = await options.fetcher.raw(currentUrl.toString(), {
-      method: "GET",
-      headers: options.headers,
-      redirect: "manual",
-      timeout: options.timeoutMs,
-      ignoreResponseError: true,
-      responseType: "stream",
-    });
-
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) {
-        throw new SsrfBlockedError(
-          "Redirect response missing Location header",
-          "INVALID_REDIRECT",
-        );
-      }
-      if (hop === MAX_REDIRECTS) {
-        throw new SsrfBlockedError(
-          `Exceeded maximum redirect hops (${MAX_REDIRECTS})`,
-          "TOO_MANY_REDIRECTS",
-        );
-      }
-      const nextUrl = new URL(location, currentUrl).toString();
-      const validatedNext = await validateOutboundUrl(
-        nextUrl,
-        options.allowedHosts,
-        options.dnsResolver,
-        { devLoopbackHosts: options.devLoopbackHosts },
+    const abortController = new AbortController();
+    const timer = setTimeout(() => {
+      abortController.abort(
+        new DOMException(
+          `The operation timed out after ${options.timeoutMs}ms`,
+          "TimeoutError",
+        ),
       );
-      if (
-        currentUrl.protocol === "https:" &&
-        validatedNext.protocol === "http:"
-      ) {
-        throw new SsrfBlockedError(
-          "HTTPS to HTTP protocol downgrade across redirect is blocked",
-          "PROTOCOL_DOWNGRADE_BLOCKED",
-        );
-      }
-      currentUrl = validatedNext;
-      continue;
-    }
+    }, options.timeoutMs);
 
-    if (!response.ok) {
-      if (response.status >= 500 && response.status < 600) {
-        throw new TransientFetchError(
+    try {
+      const response = await options.fetcher.raw(currentUrl.toString(), {
+        method: "GET",
+        headers: options.headers,
+        redirect: "manual",
+        signal: abortController.signal,
+        ignoreResponseError: true,
+        responseType: "stream",
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) {
+          throw new SsrfBlockedError(
+            "Redirect response missing Location header",
+            "INVALID_REDIRECT",
+          );
+        }
+        if (hop === MAX_REDIRECTS) {
+          throw new SsrfBlockedError(
+            `Exceeded maximum redirect hops (${MAX_REDIRECTS})`,
+            "TOO_MANY_REDIRECTS",
+          );
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        const validatedNext = await validateOutboundUrl(
+          nextUrl,
+          options.allowedHosts,
+          options.dnsResolver,
+          { devLoopbackHosts: options.devLoopbackHosts },
+        );
+        if (
+          currentUrl.protocol === "https:" &&
+          validatedNext.protocol === "http:"
+        ) {
+          throw new SsrfBlockedError(
+            "HTTPS to HTTP protocol downgrade across redirect is blocked",
+            "PROTOCOL_DOWNGRADE_BLOCKED",
+          );
+        }
+        currentUrl = validatedNext;
+        continue;
+      }
+
+      if (!response.ok) {
+        if (
+          response.status === 429 ||
+          (response.status >= 500 && response.status < 600)
+        ) {
+          throw new TransientFetchError(
+            `Upstream response-sheet fetch failed with status ${response.status}`,
+          );
+        }
+        throw new Error(
           `Upstream response-sheet fetch failed with status ${response.status}`,
         );
       }
-      throw new Error(
-        `Upstream response-sheet fetch failed with status ${response.status}`,
+
+      const contentType = response.headers.get("content-type") ?? "";
+      const { text, byteLength } = await readBoundedText(
+        response,
+        options.maxBytes,
+        options.encoding,
       );
+
+      if (
+        contentType &&
+        !contentType.toLowerCase().includes("html") &&
+        !contentType.toLowerCase().includes("text/plain")
+      ) {
+        throw new SsrfBlockedError(
+          `Unexpected content-type: "${contentType}"`,
+          "INVALID_CONTENT_TYPE",
+        );
+      }
+
+      return {
+        finalUrl: currentUrl.toString(),
+        html: text,
+        byteLength,
+        contentType,
+      };
+    } catch (err) {
+      if (abortController.signal.aborted) {
+        throw (
+          abortController.signal.reason ??
+          new DOMException(
+            `The operation timed out after ${options.timeoutMs}ms`,
+            "TimeoutError",
+          )
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-
-    const contentType = response.headers.get("content-type") ?? "";
-    const { text, byteLength } = await readBoundedText(
-      response,
-      options.maxBytes,
-      options.encoding,
-    );
-
-    if (
-      contentType &&
-      !contentType.toLowerCase().includes("html") &&
-      !contentType.toLowerCase().includes("text/plain")
-    ) {
-      throw new SsrfBlockedError(
-        `Unexpected content-type: "${contentType}"`,
-        "INVALID_CONTENT_TYPE",
-      );
-    }
-
-    return {
-      finalUrl: currentUrl.toString(),
-      html: text,
-      byteLength,
-      contentType,
-    };
   }
 
   throw new SsrfBlockedError("Redirect loop detected", "TOO_MANY_REDIRECTS");
@@ -219,7 +299,7 @@ export async function fetchResponseSheetSafely(
   options: SafeFetchOptions,
 ): Promise<SafeFetchResult> {
   const maxBytes = options.maxBytes ?? MAX_HTML_BYTES;
-  const timeoutMs = options.timeoutMs ?? 10_000;
+  const timeoutMs = options.timeoutMs ?? 30_000;
   const encoding = options.encoding?.trim() || "utf-8";
   const maxRetries = Math.min(Math.max(options.retryCount ?? 0, 0), 3);
   const headers = sanitizeHeaders(options.headers);

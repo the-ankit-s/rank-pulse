@@ -15,11 +15,14 @@ import { VirtualTable } from "@/components/admin/virtual-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QueryErrorState } from "@/components/ui/query-error-state";
 import { Textarea } from "@/components/ui/textarea";
-import { adminApi } from "@/lib/admin-api";
+import { adminApi, type ObjectionReviewRow } from "@/lib/admin-api";
 import { extractApiError } from "@/lib/http";
+import { createOptimisticCachePatch } from "@/lib/optimistic";
 
 function ObjectionsContent() {
   const { selectedCycleId, selectedCycle, refetchCycles, refetchOverview } =
@@ -42,13 +45,25 @@ function ObjectionsContent() {
     }
   }, [selectedCycle?.objectionThresholds]);
 
-  const { data: summaryData } = useQuery({
+  const {
+    data: summaryData,
+    isError: summaryError,
+    error: summaryErrObj,
+    refetch: refetchSummary,
+    isFetching: summaryFetching,
+  } = useQuery({
     queryKey: ["analytics", "objections", selectedCycleId, shiftKey],
     queryFn: () => adminApi.getObjectionSummary(selectedCycleId, shiftKey),
     enabled: Boolean(selectedCycleId && shiftKey.trim()),
   });
 
-  const { data: reviewsData } = useQuery({
+  const {
+    data: reviewsData,
+    isError: reviewsError,
+    error: reviewsErrObj,
+    refetch: refetchReviews,
+    isFetching: reviewsFetching,
+  } = useQuery({
     queryKey: ["admin", "objections", selectedCycleId],
     queryFn: () => adminApi.listObjectionReviews(selectedCycleId),
     enabled: Boolean(selectedCycleId),
@@ -78,14 +93,41 @@ function ObjectionsContent() {
         decision: payload.decision,
         pinnedNote: payload.pinnedNote || null,
       }),
+    ...createOptimisticCachePatch<
+      { examCycleId: string; reviews: ObjectionReviewRow[] },
+      {
+        questionId: string;
+        decision: "OPEN" | "VERIFIED" | "DISMISSED";
+        pinnedNote: string;
+      }
+    >({
+      queryClient,
+      queryKey: ["admin", "objections", selectedCycleId],
+      errorPrefix: "Could not save review",
+      patch: (old, payload) => {
+        const exists = old.reviews.some(
+          (r) => r.shiftKey === shiftKey && r.questionId === payload.questionId,
+        );
+        return {
+          ...old,
+          reviews: exists
+            ? old.reviews.map((r) =>
+                r.shiftKey === shiftKey && r.questionId === payload.questionId
+                  ? {
+                      ...r,
+                      decision: payload.decision,
+                      pinnedNote: payload.pinnedNote || null,
+                    }
+                  : r,
+              )
+            : old.reviews,
+        };
+      },
+    }),
     onSuccess: () => {
       toast.success("Objection review saved");
       refetchOverview();
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "objections", selectedCycleId],
-      });
     },
-    onError: (err) => toast.error(extractApiError(err).message),
   });
 
   const reviewMap = new Map(
@@ -109,6 +151,7 @@ function ObjectionsContent() {
           <Button
             size="sm"
             disabled={!selectedCycleId || thresholdMutation.isPending}
+            tooltip="Save consensus rules for flagging potentially wrong answer-key questions"
             onClick={() => thresholdMutation.mutate()}
           >
             <Save className="h-3.5 w-3.5" />
@@ -120,8 +163,12 @@ function ObjectionsContent() {
       <Card className="sticky top-[7.75rem] z-10 p-3">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1">
-            <Label htmlFor="obj-shift" className="text-[11px]">
+            <Label
+              htmlFor="obj-shift"
+              className="inline-flex items-center gap-1 text-[11px]"
+            >
               Shift Key
+              <HelpTooltip content="Exact exam shift key to inspect crowdsourced objection signals (e.g. 2026-09-10-S1)." />
             </Label>
             <Input
               id="obj-shift"
@@ -131,8 +178,12 @@ function ObjectionsContent() {
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="obj-top" className="text-[11px]">
+            <Label
+              htmlFor="obj-top"
+              className="inline-flex items-center gap-1 text-[11px]"
+            >
               Top Cohort %
+              <HelpTooltip content="Only top-scoring students (default top 10%) vote on likely wrong questions to reduce random noise." />
             </Label>
             <Input
               id="obj-top"
@@ -200,6 +251,18 @@ function ObjectionsContent() {
           </div>
         </div>
       </Card>
+
+      {(summaryError || reviewsError) && (
+        <QueryErrorState
+          variant="inline"
+          error={summaryError ? summaryErrObj : reviewsErrObj}
+          isRetrying={summaryFetching || reviewsFetching}
+          onRetry={() => {
+            if (summaryError) void refetchSummary();
+            if (reviewsError) void refetchReviews();
+          }}
+        />
+      )}
 
       <VirtualTable
         rows={summaryData?.items ?? []}
@@ -283,7 +346,7 @@ function ObjectionsContent() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    title="Inspect details"
+                    tooltip="Inspect question consensus details"
                     onClick={() => setInspectItem(item)}
                   >
                     <Eye className="h-3.5 w-3.5" />

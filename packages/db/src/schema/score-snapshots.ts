@@ -89,5 +89,9 @@ export const scoreSnapshots = pgTable(
       table.normalizedScore,
     ),
     index("score_snapshots_submission_id_idx").on(table.submissionId),
+    index("score_snapshots_sub_version_idx").on(
+      table.submissionId,
+      table.version,
+    ),
   ],
 );

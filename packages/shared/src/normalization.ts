@@ -1,9 +1,16 @@
 import { z } from "zod";
 import { numericStringSchema } from "./contracts";
 import {
+  baseShiftRuleSchema,
+  confidenceIntervalLevelSchema,
+  equipercentileTieRuleSchema,
   horizontalCategorySchema,
+  normalizationFormulaSlotSchema,
+  normalizationRoundingModeSchema,
+  normalizationScopeSchema,
   normalizedSubjectSchema,
   verticalCategorySchema,
+  zeroDivisionFallbackSchema,
 } from "./enums";
 
 export const NORMALIZATION_VARIABLES = [
@@ -41,12 +48,22 @@ export const NORMALIZATION_PRESETS = [
 export const normalizationPresetSchema = z.enum(NORMALIZATION_PRESETS);
 export type NormalizationPreset = z.infer<typeof normalizationPresetSchema>;
 
+export const CONFIDENCE_Z_BY_LEVEL: Record<
+  z.infer<typeof confidenceIntervalLevelSchema>,
+  string
+> = {
+  "90": "1.64485",
+  "95": "1.96000",
+  "99": "2.57583",
+};
+
 export const normalizationGuardFlagSchema = z.enum([
   "LOW_SAMPLE",
   "ZERO_DIVISION_FALLBACK",
   "NEGATIVE_SQRT_FALLBACK",
   "INVALID_EXPONENT_FALLBACK",
   "EXTRAPOLATED_BOUNDARY",
+  "DROPPED_PRORATED",
 ]);
 export type NormalizationGuardFlag = z.infer<
   typeof normalizationGuardFlagSchema
@@ -69,25 +86,168 @@ export type NormalizationVariables = z.infer<
   typeof normalizationVariablesSchema
 >;
 
-export const normalizationFormulaConfigSchema = z.object({
+const normalizationStageBaseSchema = z.object({
   presetName: normalizationPresetSchema.optional(),
-  expression: z.string().trim().min(1).max(500),
+  displayLabel: z.string().trim().min(1).max(120).optional(),
+  scope: normalizationScopeSchema.default("overall"),
+  prorateDroppedQuestions: z.boolean().default(false),
+  roundingMode: normalizationRoundingModeSchema.default("ROUND_HALF_UP"),
+  decimalPlaces: z.number().int().min(0).max(5).default(5),
   scoreFloor: numericStringSchema.nullable().default(null),
   scoreCeiling: numericStringSchema.nullable().default(null),
   minSampleCount: z.number().int().min(1).max(10_000).default(30),
+  zeroDivisionFallback: zeroDivisionFallbackSchema.default("raw_passthrough"),
+  confidenceIntervalLevel: confidenceIntervalLevelSchema.default("95"),
   confidenceZ: numericStringSchema.default("1.96000"),
   notes: z.string().max(1000).optional(),
 });
+
+export const algebraicAstConfigSchema = normalizationStageBaseSchema.extend({
+  strategyType: z.literal("algebraic_ast"),
+  expression: z.string().trim().min(1).max(500),
+  topCohortPct: numericStringSchema.default("0.10000"),
+  baseShiftRule: baseShiftRuleSchema.default("all_shifts_mean"),
+  customBaseShiftKey: z.string().trim().min(1).max(120).optional(),
+});
+export type AlgebraicAstConfig = z.infer<typeof algebraicAstConfigSchema>;
+
+export const equipercentileConfigSchema = normalizationStageBaseSchema.extend({
+  strategyType: z.literal("equipercentile"),
+  expression: z
+    .string()
+    .trim()
+    .max(500)
+    .default("clamp((pct_shift / 100) * max_marks, 0, max_marks)"),
+  tieRule: equipercentileTieRuleSchema.default("inclusive"),
+  percentileDecimals: z.union([z.literal(5), z.literal(7)]).default(7),
+  baseShiftRule: baseShiftRuleSchema.default("all_shifts_mean"),
+  customBaseShiftKey: z.string().trim().min(1).max(120).optional(),
+  interpolationMode: z.literal("linear").default("linear"),
+  boundaryClamp: z.boolean().default(true),
+});
+export type EquipercentileConfig = z.infer<typeof equipercentileConfigSchema>;
+
+export const percentileOnlyConfigSchema = normalizationStageBaseSchema.extend({
+  strategyType: z.literal("percentile_only"),
+  expression: z.string().trim().max(500).default("clamp(pct_shift, 0, 100)"),
+  tieRule: equipercentileTieRuleSchema.default("inclusive"),
+  percentileDecimals: z.union([z.literal(5), z.literal(7)]).default(7),
+});
+export type PercentileOnlyConfig = z.infer<typeof percentileOnlyConfigSchema>;
+
+export const zScoreLinearConfigSchema = normalizationStageBaseSchema.extend({
+  strategyType: z.literal("z_score_linear"),
+  expression: z
+    .string()
+    .trim()
+    .max(500)
+    .default("targetMean + ((M_ij - M_q) / sd_shift) * targetSd"),
+  targetMean: numericStringSchema.default("50.00000"),
+  targetSd: numericStringSchema.default("10.00000"),
+});
+export type ZScoreLinearConfig = z.infer<typeof zScoreLinearConfigSchema>;
+
+/** Non-recursive base strategy union used inside sectional_composite Subject-1..4 entries. */
+export const baseNormalizationStrategySchema = z.discriminatedUnion(
+  "strategyType",
+  [
+    algebraicAstConfigSchema,
+    equipercentileConfigSchema,
+    percentileOnlyConfigSchema,
+    zScoreLinearConfigSchema,
+  ],
+);
+export type BaseNormalizationStrategyConfig = z.infer<
+  typeof baseNormalizationStrategySchema
+>;
+
+export const sectionalSubjectEntrySchema = z.object({
+  strategy: baseNormalizationStrategySchema,
+  weight: numericStringSchema.default("0.25000"),
+});
+
+export const sectionalCompositeConfigSchema =
+  normalizationStageBaseSchema.extend({
+    strategyType: z.literal("sectional_composite"),
+    expression: z.string().trim().max(500).default("sectional_composite"),
+    aggregation: z.enum(["weighted_sum", "sum"]).default("weighted_sum"),
+    subjects: z.object({
+      "Subject-1": sectionalSubjectEntrySchema,
+      "Subject-2": sectionalSubjectEntrySchema,
+      "Subject-3": sectionalSubjectEntrySchema,
+      "Subject-4": sectionalSubjectEntrySchema,
+    }),
+  });
+export type SectionalCompositeConfig = z.infer<
+  typeof sectionalCompositeConfigSchema
+>;
+
+export const normalizationFormulaConfigSchema = z.discriminatedUnion(
+  "strategyType",
+  [
+    algebraicAstConfigSchema,
+    equipercentileConfigSchema,
+    percentileOnlyConfigSchema,
+    zScoreLinearConfigSchema,
+    sectionalCompositeConfigSchema,
+  ],
+);
 export type NormalizationFormulaConfig = z.infer<
   typeof normalizationFormulaConfigSchema
 >;
+
+/**
+ * Coerces legacy formula configs stored without `strategyType` into the
+ * `algebraic_ast` discriminated union shape.
+ */
+export function normalizeLegacyNormalizationConfig(raw: unknown): unknown {
+  if (raw && typeof raw === "object" && !("strategyType" in raw)) {
+    return {
+      ...(raw as Record<string, unknown>),
+      strategyType: "algebraic_ast",
+    };
+  }
+  return raw;
+}
+
+export function safeParseNormalizationConfig(raw: unknown) {
+  return normalizationFormulaConfigSchema.safeParse(
+    normalizeLegacyNormalizationConfig(raw),
+  );
+}
+
+export const compatNormalizationConfigSchema = z.preprocess(
+  normalizeLegacyNormalizationConfig,
+  normalizationFormulaConfigSchema,
+);
+
+export const shiftDistributionSchema = z.object({
+  shiftKey: z.string().trim().min(1).max(120),
+  scores: z.array(numericStringSchema).min(1).max(5000),
+});
+export type ShiftDistribution = z.infer<typeof shiftDistributionSchema>;
 
 export const goldenTestCaseSchema = z.object({
   id: z.string().min(1),
   description: z.string().min(1),
   shiftSampleCount: z.number().int().positive().default(100),
   variables: normalizationVariablesSchema,
+  /** Optional dropped-question proration inputs. */
+  totalQuestions: z.number().int().positive().optional(),
+  droppedQuestions: z.number().int().nonnegative().optional(),
+  /** Optional per-subject variable overrides for sectional_composite. */
+  subjectVariables: z
+    .partialRecord(normalizedSubjectSchema, normalizationVariablesSchema)
+    .optional(),
+  /** Optional shift distributions for equipercentile / percentile_only official examples. */
+  shiftDistributions: z.array(shiftDistributionSchema).min(1).optional(),
+  targetShiftKey: z.string().trim().min(1).max(120).optional(),
+  targetRawScore: numericStringSchema.optional(),
   expectedScore: numericStringSchema,
+  expectedPercentile: z
+    .string()
+    .regex(/^-?\d+(\.\d{1,7})?$/, "Expected decimal string with up to 7 places")
+    .optional(),
   expectedFlags: z.array(normalizationGuardFlagSchema).optional(),
 });
 export type GoldenTestCase = z.infer<typeof goldenTestCaseSchema>;
@@ -98,6 +258,8 @@ export const goldenTestResultRowSchema = z.object({
   expectedScore: numericStringSchema,
   actualScore: numericStringSchema,
   absDiff: numericStringSchema,
+  actualPercentile: z.string().optional(),
+  expectedPercentile: z.string().optional(),
   passed: z.boolean(),
   flags: z.array(normalizationGuardFlagSchema),
 });
@@ -135,19 +297,46 @@ export type ShiftDifficultyRow = z.infer<typeof shiftDifficultyRowSchema>;
 export const shadowShiftDiffSchema = z.object({
   shiftKey: z.string(),
   candidateCount: z.number().int().nonnegative(),
+  activeMean: numericStringSchema,
+  draftMean: numericStringSchema,
   meanDelta: numericStringSchema,
   minNormalizedDelta: numericStringSchema,
   maxNormalizedDelta: numericStringSchema,
   lowSample: z.boolean(),
 });
 
+export const shadowDryRunCandidateSchema = z.object({
+  id: z.string().min(1),
+  shiftKey: z.string().min(1),
+  isQuarantined: z.boolean().optional(),
+  shiftSampleCount: z.number().int().positive(),
+  totalQuestions: z.number().int().positive().optional(),
+  droppedQuestions: z.number().int().nonnegative().optional(),
+  variables: normalizationVariablesSchema,
+  subjectVariables: z
+    .partialRecord(normalizedSubjectSchema, normalizationVariablesSchema)
+    .optional(),
+});
+
+export const shadowDryRunRequestSchema = z.object({
+  source: z.enum(["live", "synthetic"]).default("live"),
+  examCycleId: z.uuid().optional(),
+  formulaSlot: normalizationFormulaSlotSchema.default("PRIMARY"),
+  draftConfig: compatNormalizationConfigSchema,
+  activeConfig: compatNormalizationConfigSchema.optional(),
+  candidates: z.array(shadowDryRunCandidateSchema).max(10_000).optional(),
+});
+export type ShadowDryRunRequest = z.infer<typeof shadowDryRunRequestSchema>;
+
 export const shadowDryRunResultSchema = z.object({
+  source: z.enum(["live", "synthetic"]),
   totalCandidates: z.number().int().nonnegative(),
   shiftDiffs: z.array(shadowShiftDiffSchema),
   top10RankChurn: z.number().int().nonnegative(),
   top100RankChurn: z.number().int().nonnegative(),
   maxRankDelta: z.number().int().nonnegative(),
   percentileFlips: z.number().int().nonnegative(),
+  snapshotDigest: z.string(),
 });
 export type ShadowDryRunResult = z.infer<typeof shadowDryRunResultSchema>;
 

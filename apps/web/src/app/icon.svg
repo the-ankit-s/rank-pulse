@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="rp-bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e1b4b" />
+      <stop offset="55%" stop-color="#312e81" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="rp-pulse" x1="10" y1="44" x2="54" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="55%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <linearGradient id="rp-sheen" x1="32" y1="2" x2="32" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#rp-bg)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.2" stroke-width="1.5" />
+  <rect x="2" y="2" width="60" height="28" rx="16" fill="url(#rp-sheen)" />
+  <rect x="11" y="38" width="9" height="15" rx="2.5" fill="#ffffff" fill-opacity="0.28" />
+  <rect x="27.5" y="28" width="9" height="25" rx="2.5" fill="#ffffff" fill-opacity="0.4" />
+  <rect x="44" y="17" width="9" height="36" rx="2.5" fill="#ffffff" fill-opacity="0.54" />
+  <path d="M8.5 41.5H17L24 31L31.5 40.5L40.8 20.8L48.6 25.8L54 16.5" stroke="url(#rp-pulse)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="54" cy="16.5" r="4.8" fill="#10b981" />
+  <circle cx="54" cy="16.5" r="2.3" fill="#ffffff" />
+</svg>

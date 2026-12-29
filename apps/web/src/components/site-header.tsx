@@ -1,18 +1,22 @@
 "use client";
 
-import { Calculator, HelpCircle, ShieldCheck } from "lucide-react";
+import { APP_NAME, APP_TAGLINE } from "@repo/shared";
+import {
+  Briefcase,
+  Calculator,
+  GitCompareArrows,
+  HelpCircle,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { cn } from "@/lib/utils";
+import { ActionTooltip } from "@/components/ui/action-tooltip";
+import { cn, interactivePressClass } from "@/lib/utils";
 
+/** Backwards-compatible export for any remaining shared imports. */
 export function BrandLogoPill() {
-  return (
-    <span className="inline-flex items-center rounded-lg bg-white px-3 py-1 text-sm font-black tracking-tight shadow-2xs ring-1 ring-black/5">
-      <span className="text-slate-900">RANK</span>
-      <span className="text-rose-600">MITRA</span>
-    </span>
-  );
+  return <BrandMark variant="onDark" />;
 }
 
 export function SiteHeader() {
@@ -20,54 +24,97 @@ export function SiteHeader() {
   const isHome = pathname === "/";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-amber-400/70 bg-gradient-to-r from-[var(--brand-yellow-soft)] to-[var(--brand-yellow)] shadow-2xs">
+    <header className="sticky top-0 z-40 border-b border-success/35 bg-gradient-to-r from-brand-bar to-brand-bar-end shadow-sm">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 transition-transform hover:scale-[1.01]"
-          aria-label="RankMitra Home"
-        >
-          <BrandLogoPill />
-        </Link>
+        <ActionTooltip content={`${APP_NAME} — ${APP_TAGLINE}`} side="bottom">
+          <Link
+            href="/"
+            className={cn(
+              "inline-flex items-center rounded-lg px-1 py-0.5 transition-transform hover:scale-[1.01]",
+              interactivePressClass,
+            )}
+            aria-label={`${APP_NAME} Home`}
+          >
+            <BrandMark variant="onDark" size="md" />
+          </Link>
+        </ActionTooltip>
 
         <nav
           className="flex items-center gap-2"
           aria-label="Primary navigation"
         >
-          <Link
-            href="/exam/universal"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-2xs ring-1 ring-black/5 transition-colors hover:bg-slate-50",
-              pathname === "/exam/universal" && "ring-2 ring-blue-600",
-            )}
+          <ActionTooltip
+            content="Calculate raw marks for any exam without an answer-key parser"
+            side="bottom"
           >
-            <Calculator className="h-3.5 w-3.5 text-blue-600" />
-            <span className="hidden sm:inline">Universal Calculator</span>
-            <span className="sm:hidden">Universal</span>
-          </Link>
+            <Link
+              href="/exam/universal"
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full bg-on-solid/12 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/20 backdrop-blur-xs transition-colors hover:bg-on-solid/20",
+                interactivePressClass,
+                pathname === "/exam/universal" &&
+                  "bg-accent text-accent-foreground ring-accent-border/60",
+              )}
+            >
+              <Calculator className="h-3.5 w-3.5 text-success" />
+              <span className="hidden sm:inline">Universal Calculator</span>
+              <span className="sm:hidden">Calculator</span>
+            </Link>
+          </ActionTooltip>
 
-          <Link
-            href={isHome ? "#video-guide" : "/#video-guide"}
-            className="hidden items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:bg-black/5 sm:inline-flex"
+          <ActionTooltip
+            content="Browse latest released exam notifications, dates, fees, and vacancies"
+            side="bottom"
           >
-            <HelpCircle className="h-3.5 w-3.5" />
-            How To Check
-          </Link>
+            <Link
+              href="/exams"
+              className={cn(
+                "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-on-solid/85 transition-colors hover:bg-on-solid/12 hover:text-on-solid md:inline-flex",
+                interactivePressClass,
+                pathname.startsWith("/exams") &&
+                  "bg-on-solid/18 font-semibold text-on-solid ring-1 ring-on-solid/25",
+              )}
+            >
+              <Briefcase className="h-3.5 w-3.5 text-success" />
+              Latest Exams
+            </Link>
+          </ActionTooltip>
 
-          <Link
-            href="/admin"
-            className={cn(
-              "hidden items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:bg-black/5 md:inline-flex",
-              pathname.startsWith("/admin") && "bg-black/10",
-            )}
+          <ActionTooltip
+            content="Compare up to 4 scorecards side-by-side using privacy-safe share links"
+            side="bottom"
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Admin
-          </Link>
+            <Link
+              href="/compare"
+              className={cn(
+                "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-on-solid/85 transition-colors hover:bg-on-solid/12 hover:text-on-solid md:inline-flex",
+                interactivePressClass,
+                pathname === "/compare" &&
+                  "bg-on-solid/18 font-semibold text-on-solid ring-1 ring-on-solid/25",
+              )}
+            >
+              <GitCompareArrows className="h-3.5 w-3.5 text-success" />
+              Compare
+            </Link>
+          </ActionTooltip>
 
-          <div className="rounded-full bg-white/80 p-0.5 text-slate-900 ring-1 ring-black/5">
-            <ThemeToggle />
-          </div>
+          <ActionTooltip
+            content="Watch the step-by-step response-sheet guide"
+            side="bottom"
+          >
+            <Link
+              href={isHome ? "#video-guide" : "/#video-guide"}
+              className={cn(
+                "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-on-solid/85 transition-colors hover:bg-on-solid/12 hover:text-on-solid sm:inline-flex",
+                interactivePressClass,
+              )}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              How To Check
+            </Link>
+          </ActionTooltip>
+
+          <ThemeToggle className="shadow-sm ring-1 ring-on-solid/20" />
         </nav>
       </div>
     </header>

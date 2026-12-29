@@ -11,12 +11,22 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { env } from "./env";
 import { auth } from "./lib/auth";
-import { cacheDriverName } from "./lib/storage";
+import { isAllowedCorsOriginSync } from "./lib/runtime-settings";
+import { computeReadinessSnapshot } from "./lib/uptime-alerts";
 import { logger } from "./logger";
-import { apiRateLimiter, authRateLimiter } from "./middleware/rate-limit";
+import {
+  adminApiRateLimiter,
+  apiRateLimiter,
+  authRateLimiter,
+  publicCatalogRateLimiter,
+} from "./middleware/rate-limit";
 import { requireRole } from "./middleware/rbac";
+import { adminCandidatesRouter } from "./routes/admin-candidates";
+import { adminExamBlueprintsRouter } from "./routes/admin-exam-blueprints";
 import { adminExamCyclesRouter } from "./routes/admin-exam-cycles";
+import { adminExamDiscoveryRouter } from "./routes/admin-exam-discovery";
 import { adminFinalKeyRouter } from "./routes/admin-final-key";
+import { adminLatestExamsRouter } from "./routes/admin-latest-exams";
 import { adminNormalizationRouter } from "./routes/admin-normalization";
 import { adminObjectionsRouter } from "./routes/admin-objections";
 import { adminOperationsRouter } from "./routes/admin-operations";
@@ -52,7 +62,14 @@ export function handleError(err: Error, c: Context) {
 }
 
 const app = new Hono()
-  .use("*", secureHeaders())
+  .use(
+    "*",
+    secureHeaders({
+      referrerPolicy: "strict-origin",
+      xContentTypeOptions: "nosniff",
+      xFrameOptions: "SAMEORIGIN",
+    }),
+  )
   .use("*", async (c, next) => {
     const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
     const examCycleId = c.req.header("x-exam-cycle-id");
@@ -82,16 +99,21 @@ const app = new Hono()
   .use(
     "*",
     cors({
-      origin: env.CORS_ORIGIN,
+      origin: (requestOrigin) =>
+        isAllowedCorsOriginSync(requestOrigin)
+          ? requestOrigin
+          : env.CORS_ORIGIN,
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: [
         "Content-Type",
         "Authorization",
         "X-Request-Id",
         "X-Exam-Cycle-Id",
+        "Idempotency-Key",
       ],
       exposeHeaders: [
         "X-Request-Id",
+        "X-Idempotent-Replay",
         "RateLimit-Limit",
         "RateLimit-Remaining",
         "RateLimit-Reset",
@@ -99,9 +121,28 @@ const app = new Hono()
       credentials: true,
     }),
   )
-  .use("/api/*", apiRateLimiter)
-  .use("/api/auth/*", authRateLimiter)
-  .use("/api/admin/*", authRateLimiter)
+  .use("/api/*", async (c, next) => {
+    // Cached read-only exam catalog serves Next.js SSR from a shared IP; give it its own generous bucket.
+    if (
+      c.req.method === "GET" &&
+      (c.req.path === "/api/public/exam-cycles" ||
+        c.req.path.startsWith("/api/public/exam-cycles/") ||
+        c.req.path === "/api/public/latest-exams" ||
+        c.req.path.startsWith("/api/public/latest-exams/"))
+    ) {
+      return publicCatalogRateLimiter(c, next);
+    }
+    return apiRateLimiter(c, next);
+  })
+  .use("/api/auth/*", async (c, next) => {
+    // Keep brute-force protection strict on mutating auth calls (sign-in/sign-up),
+    // while preventing read-only session checks from kicking admins out mid-session.
+    if (c.req.method === "GET" && c.req.path === "/api/auth/get-session") {
+      return adminApiRateLimiter(c, next);
+    }
+    return authRateLimiter(c, next);
+  })
+  .use("/api/admin/*", adminApiRateLimiter)
   .onError(handleError)
   .notFound((c) => c.json({ error: "Not Found" }, 404))
   .get(
@@ -112,14 +153,12 @@ const app = new Hono()
       timestamp: new Date().toISOString(),
     })),
   )
-  .get("/health/ready", (c) =>
-    c.json({
-      status: "ok" as const,
-      databaseConfigured: Boolean(env.DATABASE_URL),
-      cacheDriver: cacheDriverName,
-      authConfigured: Boolean(auth),
-    }),
-  )
+  .get("/health/ready", async (c) => {
+    const snap = await computeReadinessSnapshot();
+    const httpStatus =
+      snap.status === "draining" || snap.status === "unhealthy" ? 503 : 200;
+    return c.json(snap, httpStatus);
+  })
   .on(["GET", "POST"], "/api/auth/*", (c) => {
     if (!auth) {
       return c.json({ error: "Authentication service is not configured" }, 503);
@@ -139,10 +178,14 @@ const app = new Hono()
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
   .route("/api/admin/exam-cycles", adminExamCyclesRouter)
+  .route("/api/admin/exam-blueprints", adminExamBlueprintsRouter)
+  .route("/api/admin/exam-discovery", adminExamDiscoveryRouter)
+  .route("/api/admin/latest-exams", adminLatestExamsRouter)
   .route("/api/admin/parser", adminParserRouter)
   .route("/api/admin/normalization", adminNormalizationRouter)
   .route("/api/admin/final-key", adminFinalKeyRouter)
   .route("/api/admin/objections", adminObjectionsRouter)
+  .route("/api/admin/candidates", adminCandidatesRouter)
   .route("/api/admin", adminOperationsRouter)
   .get(
     "/api/hello",

@@ -1,28 +1,217 @@
 "use client";
 
-import type { GenericCalcResponse, ParsedStudentMetadata } from "@repo/shared";
+import type {
+  GenericCalcResponse,
+  MarkingScheme,
+  ParsedStudentMetadata,
+  VerticalCategory,
+} from "@repo/shared";
 import {
-  BarChart3,
-  Calendar,
+  AlertCircle,
+  Check,
   CheckCircle2,
-  ChevronRight,
-  Clock,
-  Layers,
+  ChevronDown,
+  GitCompareArrows,
+  MinusCircle,
+  PencilLine,
+  ShieldCheck,
+  SlidersHorizontal,
+  Target,
   TrendingUp,
   User2,
+  XCircle,
 } from "lucide-react";
+import { motion } from "motion/react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  type LiveScorecardRankSet,
+  usePublicExamCycles,
+} from "@/lib/public-api";
+import { cn } from "@/lib/utils";
+import {
+  type CategoryCutoffBand,
+  dedupeExamSubtitle,
+} from "./scorecard-visual-math";
 
 function initials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? "")
-    .join("");
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? "")
+      .join("") || "?"
+  );
 }
 
+function formatGenderChip(gender: string): string {
+  if (gender === "MALE") return "Male";
+  if (gender === "FEMALE") return "Female";
+  return "";
+}
+
+function formatShiftPretty(shiftKey: string): string {
+  return shiftKey.replace("|", " · ");
+}
+
+export function ScorecardActionBar({
+  examName,
+  examSlug,
+  stage,
+  snapshotBuiltAt,
+  onOpenWhatIf,
+  onOpenCompare,
+  refreshKeyAction,
+  exportActions,
+}: {
+  examName: string;
+  examSlug: string;
+  stage: "TENTATIVE" | "REVISED" | "FINAL";
+  snapshotBuiltAt?: string;
+  onOpenWhatIf?: () => void;
+  onOpenCompare?: () => void;
+  refreshKeyAction?: ReactNode;
+  exportActions?: ReactNode;
+}) {
+  const { data: cyclesData } = usePublicExamCycles();
+  const examCycles = cyclesData?.examCycles ?? [];
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border bg-surface px-3.5 py-2.5 shadow-xs">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="group inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-muted"
+            >
+              <span className="truncate text-sm font-extrabold tracking-tight text-foreground">
+                {examName}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground transition-colors group-hover:border-accent-border group-hover:text-accent-text">
+                Switch
+                <ChevronDown className="h-3 w-3" />
+              </span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+              Active Exam Cycles
+            </DropdownMenuLabel>
+            <DropdownMenuItem asChild>
+              <Link
+                href={`/exam/${examSlug}`}
+                className="flex items-center justify-between text-xs font-semibold text-accent-text"
+              >
+                <span>Submit another sheet for this exam</span>
+              </Link>
+            </DropdownMenuItem>
+            {examCycles.length > 0 && <DropdownMenuSeparator />}
+            {examCycles.map((cycle) => {
+              const isCurrent = cycle.slug === examSlug;
+              return (
+                <DropdownMenuItem key={cycle.id} asChild>
+                  <Link
+                    href={`/exam/${cycle.slug}`}
+                    className="flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">
+                        {cycle.name}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {cycle.examBody} ·{" "}
+                        {cycle.candidateCount.toLocaleString()} checked
+                      </p>
+                    </div>
+                    {isCurrent && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-success" />
+                    )}
+                  </Link>
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Badge
+          variant={stage === "FINAL" ? "safe" : "borderline"}
+          className="text-[10px]"
+        >
+          {stage === "FINAL" ? "Final Key Applied" : "Provisional"}
+        </Badge>
+
+        {snapshotBuiltAt && (
+          <span className="hidden text-[11px] text-muted-foreground tabular-nums xl:inline">
+            Updated{" "}
+            {new Date(snapshotBuiltAt).toLocaleString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onOpenWhatIf && (
+          <motion.div
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.95 }}
+            transition={{ type: "spring", stiffness: 520, damping: 28 }}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="group h-8 gap-1.5 px-2.5 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text"
+              tooltip="Open interactive What-If sliders right over your scorecard"
+              onClick={onOpenWhatIf}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-accent transition-transform duration-200 group-hover:scale-110 group-hover:rotate-6" />
+              <span className="hidden sm:inline">What-If</span>
+            </Button>
+          </motion.div>
+        )}
+        {onOpenCompare && (
+          <motion.div
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.95 }}
+            transition={{ type: "spring", stiffness: 520, damping: 28 }}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="group h-8 gap-1.5 px-2.5 text-xs font-semibold hover:border-success-border hover:bg-success-soft/50 hover:text-success-foreground"
+              tooltip="Compare your scores side-by-side with up to 3 friends"
+              onClick={onOpenCompare}
+            >
+              <GitCompareArrows className="h-3.5 w-3.5 text-success transition-transform duration-200 group-hover:scale-110 group-hover:translate-x-0.5" />
+              <span className="hidden sm:inline">Compare</span>
+            </Button>
+          </motion.div>
+        )}
+        {refreshKeyAction}
+        {exportActions}
+      </div>
+    </div>
+  );
+}
+
+/** Backwards-compatible alias. */
 export function ScorecardBreadcrumb({
   examName,
   examSlug,
@@ -31,32 +220,521 @@ export function ScorecardBreadcrumb({
   examSlug: string;
 }) {
   return (
-    <Link
-      href={`/exam/${examSlug}`}
-      className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-xs transition-colors hover:bg-surface-muted/60"
-    >
-      <div className="flex items-center gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-          <BarChart3 className="h-4 w-4" />
-        </span>
-        <div>
-          <p className="text-xs font-bold text-foreground">
-            {examName} Rank Predictor
+    <ScorecardActionBar
+      examName={examName}
+      examSlug={examSlug}
+      stage="TENTATIVE"
+    />
+  );
+}
+
+export function CandidateHeroBentoCard({
+  metadata,
+  score,
+  markingScheme,
+  category,
+  regionCode,
+  gender,
+  shiftKey,
+  totalChecked,
+  overallDelta,
+  normalizedScore,
+  scoreDiffFromPrevious,
+  cutoffBand,
+  shiftPositionNote,
+  isPartial,
+}: {
+  metadata: ParsedStudentMetadata;
+  score: GenericCalcResponse;
+  markingScheme: MarkingScheme;
+  category: VerticalCategory;
+  regionCode: string;
+  gender: string;
+  shiftKey: string;
+  totalChecked: number;
+  overallDelta: string | null;
+  normalizedScore: string | null;
+  scoreDiffFromPrevious: string | null;
+  cutoffBand: CategoryCutoffBand | null;
+  shiftPositionNote: string | null;
+  isPartial?: boolean;
+}) {
+  const rightMarksNum = Number(markingScheme.rightMarks) || 0;
+  const wrongMarksNum = Number(markingScheme.wrongMarks) || 0;
+  const earnedMarks = score.rightCount * rightMarksNum;
+  const lostMarks = score.wrongCount * Math.abs(wrongMarksNum);
+  const deltaNum = overallDelta !== null ? Number(overallDelta) : null;
+  const activeScoreNum = Number(normalizedScore ?? score.rawScore) || 0;
+  const hasDiff =
+    Boolean(scoreDiffFromPrevious) && scoreDiffFromPrevious !== "0.00000";
+
+  let calloutTone: "safe" | "warning" | "danger" | "info" = "info";
+  let calloutTitle = "Provisional standing summary";
+  if (isPartial) {
+    calloutTone = "info";
+    calloutTitle = "Partial preview loaded — fetching remaining sections";
+  } else if (cutoffBand) {
+    if (activeScoreNum >= cutoffBand.high) {
+      calloutTone = "safe";
+      calloutTitle = `Safe zone: above expected ${category} cut-off (${cutoffBand.low.toFixed(1)} – ${cutoffBand.high.toFixed(1)})`;
+    } else if (activeScoreNum >= cutoffBand.low) {
+      calloutTone = "warning";
+      calloutTitle = `Close call: inside expected ${category} cut-off (${cutoffBand.low.toFixed(1)} – ${cutoffBand.high.toFixed(1)})`;
+    } else {
+      calloutTone = "danger";
+      calloutTitle = `Reach zone: below expected ${category} cut-off (${cutoffBand.low.toFixed(1)} – ${cutoffBand.high.toFixed(1)})`;
+    }
+  } else if (deltaNum !== null) {
+    calloutTone = deltaNum >= 0 ? "safe" : "warning";
+    calloutTitle =
+      deltaNum >= 0
+        ? `Strong standing: +${deltaNum.toFixed(2)} marks above the overall average`
+        : `${Math.abs(deltaNum).toFixed(2)} marks below the overall average`;
+  }
+
+  const calloutClass =
+    calloutTone === "safe"
+      ? "border-success-border bg-success-soft/65 text-success-foreground"
+      : calloutTone === "warning"
+        ? "border-warning-border bg-warning-soft/70 text-warning-foreground"
+        : calloutTone === "danger"
+          ? "border-danger-border bg-danger-soft/65 text-danger-foreground"
+          : "border-accent-border bg-accent-soft/65 text-accent-text";
+
+  const chipParts = [
+    category,
+    regionCode && regionCode !== "ALL" ? regionCode : "",
+    formatGenderChip(gender),
+  ].filter(Boolean);
+
+  return (
+    <section className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 shadow-xs">
+      <div className="space-y-3.5">
+        {/* Candidate header */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-muted text-sm font-extrabold text-foreground">
+              {initials(metadata.candidateName)}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-lg font-extrabold tracking-tight text-foreground">
+                  {metadata.candidateName || "Candidate"}
+                </h1>
+                {chipParts.length > 0 && (
+                  <span className="rounded-md border border-border bg-surface-muted/80 px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
+                    {chipParts.join(" · ")}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                {dedupeExamSubtitle(
+                  metadata.rollNumber,
+                  metadata.examDate,
+                  shiftKey,
+                )}
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-3 py-1 text-[11px] font-bold text-success-foreground tabular-nums">
+            <span className="h-1.5 w-1.5 rounded-full bg-success" />
+            {totalChecked.toLocaleString()} checked here
+          </span>
+        </div>
+
+        {/* Dynamic Insight Callout */}
+        <div
+          className={cn(
+            "rounded-xl border px-3.5 py-2.5 text-xs",
+            calloutClass,
+          )}
+        >
+          <p className="flex items-center gap-1.5 font-bold">
+            {calloutTone === "safe" ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{calloutTitle}</span>
           </p>
-          <p className="text-[11px] text-muted-foreground">
-            Check marks with another answer key
+          <p className="mt-1 text-[11.5px] leading-relaxed text-foreground/85 tabular-nums">
+            {normalizedScore !== null ? (
+              <>
+                Your estimated normalised score is{" "}
+                <strong className="font-mono text-foreground">
+                  {Number(normalizedScore).toFixed(2)} /{" "}
+                  {Number(markingScheme.maxMarks).toFixed(0)}
+                </strong>
+                .{" "}
+                {shiftPositionNote
+                  ? `Your shift was ${shiftPositionNote.toLowerCase()}, adjusting your raw score (${Number(score.rawScore).toFixed(2)}) by `
+                  : `Adjusted from raw score (${Number(score.rawScore).toFixed(2)}) by `}
+                <strong
+                  className={cn(
+                    "font-mono",
+                    Number(normalizedScore) - Number(score.rawScore) >= 0
+                      ? "text-success-foreground"
+                      : "text-danger-foreground",
+                  )}
+                >
+                  {Number(normalizedScore) - Number(score.rawScore) >= 0
+                    ? "+"
+                    : ""}
+                  {(Number(normalizedScore) - Number(score.rawScore)).toFixed(
+                    2,
+                  )}
+                </strong>
+                .
+              </>
+            ) : (
+              <>
+                Raw score is{" "}
+                <strong className="font-mono text-foreground">
+                  {Number(score.rawScore).toFixed(2)} /{" "}
+                  {Number(markingScheme.maxMarks).toFixed(0)}
+                </strong>
+                {deltaNum !== null
+                  ? ` (${deltaNum >= 0 ? "+" : ""}${deltaNum.toFixed(2)} vs overall avg). `
+                  : ". "}
+                Normalisation unlocks automatically once your shift reaches the
+                minimum verified sample count.
+              </>
+            )}
+          </p>
+          {hasDiff && scoreDiffFromPrevious && (
+            <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-success-foreground tabular-nums">
+              <TrendingUp className="h-3 w-3" />
+              Answer key update:{" "}
+              {Number(scoreDiffFromPrevious) > 0
+                ? `+${Number(scoreDiffFromPrevious).toFixed(2)}`
+                : Number(scoreDiffFromPrevious).toFixed(2)}{" "}
+              marks
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* 4 Attempt KPI Tiles */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="rounded-xl border border-border bg-background/60 p-3">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span>Right</span>
+            <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold text-success-foreground tabular-nums">
+            {score.rightCount}
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+            +{earnedMarks.toFixed(2)} marks
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-background/60 p-3">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span>Wrong</span>
+            <XCircle className="h-3.5 w-3.5 text-danger" />
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold text-danger-foreground tabular-nums">
+            {score.wrongCount}
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+            −{lostMarks.toFixed(2)} negative
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-background/60 p-3">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span>Skipped</span>
+            <MinusCircle className="h-3.5 w-3.5 text-muted-foreground" />
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold text-foreground tabular-nums">
+            {score.unattemptedCount}
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+            {score.attemptedCount} attempted
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-background/60 p-3">
+          <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+            <span>Accuracy</span>
+            <Target className="h-3.5 w-3.5 text-accent" />
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold text-accent-text tabular-nums">
+            {Number(score.accuracyPct).toFixed(0)}%
+          </p>
+          <p className="mt-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+            {score.rightCount} of {score.attemptedCount} right
           </p>
         </div>
       </div>
-      <ChevronRight className="h-4 w-4 text-muted-foreground" />
-    </Link>
+    </section>
+  );
+}
+
+export function NormalisedGaugeBentoCard({
+  score,
+  maxMarks,
+  category,
+  overallRank,
+  normalizedScore,
+  primaryFormulaLabel,
+  secondaryNormalizedScores,
+  normalizedRanks,
+  minShiftSamplesForNorm,
+  shiftSampleCount,
+  cutoffBand,
+  overallAvg,
+  normScheduleSummary,
+}: {
+  score: GenericCalcResponse;
+  maxMarks: string;
+  category: VerticalCategory;
+  overallRank: { rank: number; total: number; percentile: string };
+  normalizedScore: string | null;
+  primaryFormulaLabel?: string;
+  secondaryNormalizedScores?: {
+    slot: "SECONDARY_1" | "SECONDARY_2";
+    label: string;
+    strategyType: string;
+    score: string | null;
+  }[];
+  normalizedRanks?: LiveScorecardRankSet;
+  minShiftSamplesForNorm?: number;
+  shiftSampleCount?: number;
+  cutoffBand: CategoryCutoffBand | null;
+  overallAvg: string | null;
+  normScheduleSummary?: string;
+}) {
+  const numericRaw = Math.max(0, Number(score.rawScore) || 0);
+  const numericMax = Math.max(1, Number(maxMarks) || 100);
+  const rawPct = Math.max(0, Math.min(100, (numericRaw / numericMax) * 100));
+  const topPct =
+    overallRank.total > 0
+      ? Math.max(0.01, (overallRank.rank / overallRank.total) * 100)
+      : null;
+
+  // Semi-circle SVG arc geometry (180 degrees)
+  const r = 54;
+  const halfCirc = Math.PI * r;
+  const dashOffset = halfCirc - (rawPct / 100) * halfCirc;
+
+  const activeCutoffScore = Number(normalizedScore ?? score.rawScore) || 0;
+  const cutoffSpanMin = cutoffBand
+    ? Math.max(0, Math.floor(cutoffBand.low - 6))
+    : 0;
+  const cutoffSpanMax = cutoffBand ? Math.ceil(cutoffBand.high + 6) : 100;
+  const cutoffSpan = Math.max(1, cutoffSpanMax - cutoffSpanMin);
+  const bandLeftPct = cutoffBand
+    ? Math.max(
+        0,
+        Math.min(100, ((cutoffBand.low - cutoffSpanMin) / cutoffSpan) * 100),
+      )
+    : 0;
+  const bandWidthPct = cutoffBand
+    ? Math.max(
+        4,
+        Math.min(
+          100 - bandLeftPct,
+          ((cutoffBand.high - cutoffBand.low) / cutoffSpan) * 100,
+        ),
+      )
+    : 0;
+  const markerPct = cutoffBand
+    ? Math.max(
+        4,
+        Math.min(96, ((activeCutoffScore - cutoffSpanMin) / cutoffSpan) * 100),
+      )
+    : 50;
+  const midDiff = cutoffBand ? activeCutoffScore - cutoffBand.mid : null;
+
+  return (
+    <section className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 shadow-xs">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[152px_1fr] sm:items-center">
+        {/* Semi-circle raw score gauge */}
+        <div className="flex flex-col items-center rounded-xl border border-border bg-background/60 px-3 pt-4 pb-3">
+          <div className="relative h-[86px] w-[132px]">
+            <svg
+              viewBox="0 0 132 82"
+              className="h-full w-full overflow-visible"
+              aria-hidden="true"
+            >
+              <path
+                d="M 12 70 A 54 54 0 0 1 120 70"
+                fill="none"
+                strokeWidth="10"
+                strokeLinecap="round"
+                className="stroke-surface-hover"
+              />
+              <motion.path
+                d="M 12 70 A 54 54 0 0 1 120 70"
+                fill="none"
+                strokeWidth="10"
+                strokeLinecap="round"
+                strokeDasharray={halfCirc}
+                initial={{ strokeDashoffset: halfCirc }}
+                animate={{ strokeDashoffset: dashOffset }}
+                transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                className="stroke-success"
+              />
+            </svg>
+            <div className="absolute inset-x-0 bottom-1 flex flex-col items-center text-center leading-tight">
+              <span className="font-mono text-xl font-extrabold text-foreground tabular-nums">
+                {numericRaw.toFixed(2)}
+              </span>
+              <span className="text-[9.5px] text-muted-foreground tabular-nums">
+                Raw score / {numericMax.toFixed(0)}
+              </span>
+            </div>
+          </div>
+          {topPct !== null && (
+            <span className="mt-1.5 rounded-full border border-success-border bg-success-soft px-2.5 py-0.5 text-[10px] font-bold text-success-foreground tabular-nums">
+              Top {topPct.toFixed(2)}%
+            </span>
+          )}
+        </div>
+
+        {/* Estimated normalised score & compact rank pills */}
+        <div className="min-w-0 space-y-2.5">
+          <div>
+            <p className="text-[11px] font-medium text-muted-foreground">
+              Estimated normalised score
+            </p>
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5">
+              <span className="font-mono text-3xl font-extrabold tracking-tight text-foreground tabular-nums">
+                {normalizedScore !== null
+                  ? Number(normalizedScore).toFixed(2)
+                  : "Pending"}
+              </span>
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {primaryFormulaLabel ?? "Formula-1"}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+              {secondaryNormalizedScores && secondaryNormalizedScores.length > 0
+                ? `${secondaryNormalizedScores[0]?.label}: ${secondaryNormalizedScores[0]?.score !== null ? Number(secondaryNormalizedScores[0]?.score).toFixed(2) : "—"} · `
+                : ""}
+              Bonus:{" "}
+              <strong className="font-mono text-success-foreground">
+                +{Number(score.bonusMarks).toFixed(2)}
+              </strong>
+            </p>
+          </div>
+
+          {normalizedRanks ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-border bg-background/70 px-2.5 py-2">
+                <p className="text-[10px] text-muted-foreground">
+                  Norm. overall
+                </p>
+                <p className="font-mono text-xs font-extrabold text-foreground tabular-nums">
+                  {normalizedRanks.overall.total > 0
+                    ? normalizedRanks.overall.rank.toLocaleString()
+                    : "—"}
+                </p>
+                <p className="text-[10px] font-semibold text-success-foreground tabular-nums">
+                  {normalizedRanks.overall.total > 0
+                    ? `${Number(normalizedRanks.overall.percentile).toFixed(2)}%ile`
+                    : "—"}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border bg-background/70 px-2.5 py-2">
+                <p className="text-[10px] text-muted-foreground">
+                  Norm. {category} rank
+                </p>
+                <p className="font-mono text-xs font-extrabold text-foreground tabular-nums">
+                  {normalizedRanks.category.total > 0
+                    ? normalizedRanks.category.rank.toLocaleString()
+                    : "—"}
+                </p>
+                <p className="text-[10px] font-semibold text-success-foreground tabular-nums">
+                  {normalizedRanks.category.total > 0
+                    ? `${Number(normalizedRanks.category.percentile).toFixed(2)}%ile`
+                    : "—"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-border bg-surface-muted/50 px-3 py-2 text-[11px] text-muted-foreground tabular-nums">
+              {minShiftSamplesForNorm && minShiftSamplesForNorm > 0
+                ? `Needs ${minShiftSamplesForNorm}+ verified candidates in your shift (${shiftSampleCount ?? 0}/${minShiftSamplesForNorm}).`
+                : normScheduleSummary
+                  ? `Auto-updates: ${normScheduleSummary}`
+                  : "Normalised ranks publish automatically when ready."}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Real Expected Cutoff Range Bar (only when DB vacancies exist) */}
+      {cutoffBand ? (
+        <div className="rounded-xl border border-border bg-background/70 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-foreground">
+              Expected {category} cut-off ({cutoffBand.low.toFixed(1)}–
+              {cutoffBand.high.toFixed(1)})
+            </span>
+            {midDiff !== null && (
+              <span
+                className={cn(
+                  "font-semibold tabular-nums",
+                  midDiff >= 0
+                    ? "text-success-foreground"
+                    : "text-warning-foreground",
+                )}
+              >
+                {midDiff >= 0 ? "+" : ""}
+                {midDiff.toFixed(2)} vs {cutoffBand.mid.toFixed(1)} midpoint
+              </span>
+            )}
+          </div>
+          <div className="relative mt-6 h-2 rounded-full bg-surface-hover">
+            <div
+              className="absolute top-0 h-2 rounded-full bg-warning/45"
+              style={{ left: `${bandLeftPct}%`, width: `${bandWidthPct}%` }}
+            />
+            <div
+              className="absolute -top-5 -translate-x-1/2 rounded bg-warning px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-on-solid shadow-2xs tabular-nums"
+              style={{ left: `${markerPct}%` }}
+            >
+              You {activeCutoffScore.toFixed(2)}
+            </div>
+            <span
+              className="absolute -top-1 h-4 w-0.5 bg-foreground"
+              style={{ left: `${markerPct}%` }}
+            />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[9.5px] text-muted-foreground tabular-nums">
+            <span>{cutoffSpanMin}</span>
+            <span>{cutoffBand.low.toFixed(0)}</span>
+            <span>{cutoffBand.mid.toFixed(0)}</span>
+            <span>{cutoffBand.high.toFixed(0)}</span>
+            <span>{cutoffSpanMax}</span>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background/70 px-3.5 py-2.5 text-[11px] text-muted-foreground tabular-nums">
+          <span>
+            {overallAvg !== null
+              ? `Overall raw avg: ${Number(overallAvg).toFixed(2)} marks`
+              : "Overall raw comparison updates automatically"}
+          </span>
+          {normScheduleSummary && (
+            <span className="truncate font-medium text-foreground">
+              {normScheduleSummary}
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
 /**
- * Unstripped Candidate Details card — NEVER masks, redacts, or omits student metadata.
+ * Unstripped Candidate Details strip — NEVER masks, redacts, or omits student metadata.
  */
-export function CandidateDetailsCard({
+export function CandidateMetadataStrip({
   metadata,
   category,
   horizontal,
@@ -65,7 +743,7 @@ export function CandidateDetailsCard({
   language,
   isPreview,
   isQuarantined,
-  parserProfileVersion,
+  onRequestChange,
 }: {
   metadata: ParsedStudentMetadata;
   category: string;
@@ -75,9 +753,9 @@ export function CandidateDetailsCard({
   language: string;
   isPreview: boolean;
   isQuarantined: boolean;
-  parserProfileVersion: number;
+  onRequestChange?: () => void;
 }) {
-  const rows: [string, string][] = [
+  const fields: Array<[string, string]> = [
     ["Candidate Name", metadata.candidateName],
     ["Roll Number", metadata.rollNumber],
     ["Date of Birth", metadata.dob],
@@ -85,37 +763,52 @@ export function CandidateDetailsCard({
       "Category",
       `${category}${horizontal !== "NONE" ? ` (${horizontal})` : ""}`,
     ],
-    ["Exam Date", metadata.examDate],
-    ["Exam Time", metadata.examTime],
+    [
+      "Exam Date & Time",
+      [metadata.examDate, metadata.examTime].filter(Boolean).join(" · "),
+    ],
     ["Venue Name", metadata.venue],
-    ["Subject / Exam Name", metadata.examSubject],
+    ["Subject / Exam", metadata.examSubject],
     ["State / Zone", regionCode === "ALL" ? "All Regions" : regionCode],
-    ["Gender / Language", `${gender} · ${language}`],
+    ["Gender / Lang", `${gender} · ${language}`],
   ];
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <User2 className="h-4 w-4 text-blue-600" />
-          <h2 className="text-xs font-bold text-foreground">
-            Candidate Details
-          </h2>
+    <section className="rounded-2xl border border-border bg-surface px-4 py-3.5 shadow-xs sm:px-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <User2 className="h-3.5 w-3.5 text-accent" />
+          Candidate Details
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {isPreview && <Badge variant="info">Demo Preview</Badge>}
           {isQuarantined && <Badge variant="warning">Quarantined</Badge>}
-          <Badge variant="neutral">Parser v{parserProfileVersion}</Badge>
+          {onRequestChange && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRequestChange}
+              tooltip="Fix a wrong category, gender, state, or paper language"
+              className="h-8 gap-1.5 border-accent-border bg-background px-3 text-xs font-semibold text-accent-text shadow-2xs transition-all hover:border-accent hover:bg-accent-soft"
+            >
+              <PencilLine className="h-3.5 w-3.5" />
+              Request Change
+            </Button>
+          )}
         </div>
       </div>
 
-      <dl className="grid gap-x-6 gap-y-3 p-5 text-xs sm:grid-cols-2">
-        {rows.map(([label, value]) => (
-          <div key={label} className="space-y-0.5">
+      <dl className="grid grid-cols-2 gap-x-5 gap-y-2 text-[11px] sm:grid-cols-3 lg:grid-cols-5">
+        {fields.map(([label, value]) => (
+          <div key={label} className="min-w-0">
             <dt className="text-[10px] font-medium text-muted-foreground">
               {label}
             </dt>
-            <dd className="font-bold text-foreground break-words tabular-nums">
+            <dd
+              className="truncate font-semibold text-foreground tabular-nums"
+              title={value || "—"}
+            >
               {value || "—"}
             </dd>
           </div>
@@ -125,266 +818,151 @@ export function CandidateDetailsCard({
   );
 }
 
-export function ScoreHeroCard({
-  metadata,
-  score,
-  maxMarks,
-  category,
-}: {
-  metadata: ParsedStudentMetadata;
-  score: GenericCalcResponse;
-  maxMarks: string;
-  category: string;
-}) {
-  const numericRaw = Math.max(0, Number(score.rawScore) || 0);
-  const numericMax = Math.max(1, Number(maxMarks) || 100);
-  const pct = Math.max(0, Math.min(100, (numericRaw / numericMax) * 100));
-  const radius = 38;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference - (pct / 100) * circumference;
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-      <div className="flex items-center gap-3 border-b border-border bg-blue-50/60 px-5 py-3.5 dark:bg-blue-950/30">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
-          {initials(metadata.candidateName)}
-        </div>
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-extrabold text-foreground">
-            {metadata.candidateName}
-          </h2>
-          <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
-            Roll No. {metadata.rollNumber}
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-5 p-5">
-        <div className="flex flex-wrap items-center gap-6">
-          {/* Circular SVG Raw-Score Ring */}
-          <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-            <svg
-              className="h-24 w-24 -rotate-90"
-              viewBox="0 0 92 92"
-              aria-hidden="true"
-            >
-              <circle
-                cx="46"
-                cy="46"
-                r={radius}
-                strokeWidth="8"
-                className="fill-none stroke-slate-200 dark:stroke-slate-700"
-              />
-              <circle
-                cx="46"
-                cy="46"
-                r={radius}
-                strokeWidth="8"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                className="fill-none stroke-blue-500 transition-all duration-500"
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[9px] font-bold tracking-wider text-muted-foreground uppercase">
-                Score
-              </span>
-              <span className="font-mono text-base font-extrabold leading-tight text-foreground tabular-nums">
-                {Number(score.rawScore).toFixed(2)}
-              </span>
-              <span className="text-[9px] text-muted-foreground tabular-nums">
-                /{Number(maxMarks).toFixed(0)}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid flex-1 gap-3 text-xs sm:grid-cols-3">
-            <div className="flex items-start gap-2">
-              <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
-              <div>
-                <p className="font-bold text-foreground tabular-nums">
-                  {metadata.examDate}
-                </p>
-                <p className="text-[10px] text-muted-foreground">Exam Date</p>
-              </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
-              <div>
-                <p className="font-bold text-foreground tabular-nums">
-                  {metadata.examTime}
-                </p>
-                <p className="text-[10px] text-muted-foreground">Exam Time</p>
-              </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
-              <div>
-                <p className="font-bold text-foreground">{category}</p>
-                <p className="text-[10px] text-muted-foreground">Category</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 4 KPI Tiles: Right / Wrong / Unattempted / Accuracy */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-center dark:border-emerald-900/60 dark:bg-emerald-950/40">
-            <p className="font-mono text-base font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
-              {score.rightCount}
-            </p>
-            <p className="text-[10px] font-semibold text-emerald-700/80 dark:text-emerald-300/80">
-              ● Right
-            </p>
-          </div>
-          <div className="rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2.5 text-center dark:border-rose-900/60 dark:bg-rose-950/40">
-            <p className="font-mono text-base font-extrabold text-rose-700 tabular-nums dark:text-rose-300">
-              {score.wrongCount}
-            </p>
-            <p className="text-[10px] font-semibold text-rose-700/80 dark:text-rose-300/80">
-              ● Wrong
-            </p>
-          </div>
-          <div className="rounded-lg border border-border bg-surface-muted/70 px-3 py-2.5 text-center">
-            <p className="font-mono text-base font-extrabold text-foreground tabular-nums">
-              {score.unattemptedCount}
-            </p>
-            <p className="text-[10px] font-semibold text-muted-foreground">
-              ● Skipped
-            </p>
-          </div>
-          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2.5 text-center dark:border-blue-900/60 dark:bg-blue-950/40">
-            <p className="font-mono text-base font-extrabold text-blue-700 tabular-nums dark:text-blue-300">
-              {Number(score.accuracyPct).toFixed(1)}%
-            </p>
-            <p className="text-[10px] font-semibold text-blue-700/80 dark:text-blue-300/80">
-              Accuracy
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export function RankBreakdownCard({
-  rawScore,
+export function RankBreakdownBentoRow({
   ranks,
+  normalizedRanks,
   averages,
+  category,
+  shiftKey,
 }: {
-  rawScore: string;
-  ranks: {
-    overall: { rank: number; total: number; percentile: string };
-    shift: { rank: number; total: number; percentile: string };
-    category: { rank: number; total: number; percentile: string };
-    shiftGender: { rank: number; total: number; percentile: string };
-    categoryGender: { rank: number; total: number; percentile: string };
-  };
+  ranks: LiveScorecardRankSet;
+  normalizedRanks?: LiveScorecardRankSet;
   averages: {
     all: { avg: string | null; delta: string | null };
     shift: { avg: string | null; delta: string | null };
     category: { avg: string | null; delta: string | null };
   };
+  category: VerticalCategory;
+  shiftKey: string;
 }) {
-  const rankTiles = [
-    { label: "Overall Rank", ...ranks.overall },
-    { label: "Shift Rank", ...ranks.shift },
-    { label: "Category Rank", ...ranks.category },
-    { label: "Shift Rank (Gender)", ...ranks.shiftGender },
-    { label: "Category Rank (Gender)", ...ranks.categoryGender },
-  ];
-
-  const avgItems = [
-    { label: "All Candidates", ...averages.all },
-    { label: "Your Shift", ...averages.shift },
-    { label: "Your Category", ...averages.category },
+  const cards = [
+    {
+      title: "Overall raw rank",
+      rank: ranks.overall,
+      genderRank: ranks.overallGender,
+      pill:
+        ranks.overall.total > 0
+          ? `Top ${((ranks.overall.rank / ranks.overall.total) * 100).toFixed(2)}%`
+          : "—",
+      pillVariant: "safe" as const,
+      barClass: "bg-success",
+      subLeft:
+        ranks.overall.total > 0
+          ? `Ahead of ${Math.max(0, ranks.overall.total - ranks.overall.rank).toLocaleString()} students`
+          : "No verified cohort yet",
+      delta: averages.all.delta,
+    },
+    {
+      title: "Your shift rank",
+      rank: ranks.shift,
+      genderRank: ranks.shiftGender,
+      pill:
+        ranks.shift.total > 0
+          ? `${Number(ranks.shift.percentile).toFixed(2)}%ile`
+          : "—",
+      pillVariant: "info" as const,
+      barClass: "bg-accent",
+      subLeft: formatShiftPretty(shiftKey),
+      delta: averages.shift.delta,
+    },
+    {
+      title: `${category} category rank`,
+      rank: ranks.category,
+      genderRank: ranks.categoryGender,
+      pill:
+        ranks.category.total > 0
+          ? `Top ${((ranks.category.rank / ranks.category.total) * 100).toFixed(2)}%`
+          : "—",
+      pillVariant: "safe" as const,
+      barClass: "bg-success",
+      subLeft:
+        normalizedRanks && normalizedRanks.category.total > 0
+          ? `Norm. rank: ${normalizedRanks.category.rank.toLocaleString()} / ${normalizedRanks.category.total.toLocaleString()}`
+          : `${category} raw standing`,
+      delta: averages.category.delta,
+    },
   ];
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-surface shadow-xs">
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-muted/60 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-blue-600" />
-          <h2 className="text-xs font-bold text-foreground">
-            Your Rank Among All Candidates
-          </h2>
-        </div>
-        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-      </div>
+    <div className="grid gap-4 md:grid-cols-3">
+      {cards.map((card) => {
+        const pctWidth =
+          card.rank.total > 0
+            ? Math.max(4, Math.min(100, Number(card.rank.percentile) || 0))
+            : 0;
+        const deltaNum = card.delta !== null ? Number(card.delta) : null;
+        return (
+          <section
+            key={card.title}
+            className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-4 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                {card.title}
+              </span>
+              <Badge
+                variant={card.pillVariant}
+                className="text-[10px] tabular-nums"
+              >
+                {card.pill}
+              </Badge>
+            </div>
 
-      <div className="space-y-4 p-5">
-        <div className="grid gap-2.5 sm:grid-cols-3">
-          {rankTiles.map((tile) => (
-            <div
-              key={tile.label}
-              className="rounded-lg border border-border bg-background p-3 text-center"
-            >
-              <p className="text-[10px] font-medium text-muted-foreground">
-                {tile.label}
-              </p>
-              <p className="mt-0.5 font-mono text-base font-extrabold text-foreground tabular-nums">
-                {tile.total > 0 ? tile.rank.toLocaleString() : "—"}
-                <span className="ml-0.5 text-[10px] font-normal text-muted-foreground">
-                  /{tile.total.toLocaleString()}
+            <div>
+              <p className="font-mono text-2xl font-extrabold tracking-tight text-foreground tabular-nums">
+                {card.rank.total > 0 ? card.rank.rank.toLocaleString() : "—"}
+                <span className="ml-1 text-xs font-normal text-muted-foreground">
+                  / {card.rank.total.toLocaleString()}
                 </span>
               </p>
-              <span className="mt-1 inline-flex rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 tabular-nums dark:text-emerald-300">
-                {tile.total > 0
-                  ? `${Number(tile.percentile).toFixed(1)}%ile`
+
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-hover">
+                <motion.div
+                  className={cn("h-full rounded-full", card.barClass)}
+                  initial={{ width: 0 }}
+                  animate={{ width: `${pctWidth}%` }}
+                  transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                />
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                <span className="truncate text-muted-foreground">
+                  {card.subLeft}
+                </span>
+                {deltaNum !== null && (
+                  <span
+                    className={cn(
+                      "shrink-0 font-semibold",
+                      deltaNum >= 0
+                        ? "text-success-foreground"
+                        : "text-danger-foreground",
+                    )}
+                  >
+                    {deltaNum >= 0 ? "+" : ""}
+                    {deltaNum.toFixed(2)} vs avg
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-border/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
+              <span>
+                Gender rank:{" "}
+                <strong className="font-mono text-foreground">
+                  {card.genderRank.total > 0
+                    ? `${card.genderRank.rank.toLocaleString()} / ${card.genderRank.total.toLocaleString()}`
+                    : "—"}
+                </strong>
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {card.genderRank.total > 0
+                  ? `${Number(card.genderRank.percentile).toFixed(2)}%ile`
                   : "—"}
               </span>
             </div>
-          ))}
-        </div>
-
-        <div className="space-y-2 border-t border-border pt-4">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-foreground">
-              You vs Average Candidate
-            </span>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold text-blue-700 tabular-nums dark:bg-blue-950/60 dark:text-blue-300">
-              Your marks {Number(rawScore).toFixed(2)}
-            </span>
-          </div>
-
-          <div className="grid gap-2.5 sm:grid-cols-3">
-            {avgItems.map((item) => {
-              const deltaNum = item.delta !== null ? Number(item.delta) : null;
-              const positive = deltaNum !== null && deltaNum >= 0;
-              return (
-                <div
-                  key={item.label}
-                  className="rounded-lg border border-border bg-surface-muted/40 p-3 text-center"
-                >
-                  <p className="text-[10px] font-medium text-muted-foreground">
-                    {item.label}
-                  </p>
-                  <p className="mt-0.5 font-mono text-sm font-extrabold text-foreground tabular-nums">
-                    {item.avg !== null ? Number(item.avg).toFixed(2) : "—"}
-                  </p>
-                  <p className="text-[9px] text-muted-foreground">
-                    average marks
-                  </p>
-                  {deltaNum !== null && (
-                    <span
-                      className={
-                        positive
-                          ? "mt-1.5 inline-flex rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 tabular-nums dark:text-emerald-300"
-                          : "mt-1.5 inline-flex rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-700 tabular-nums dark:text-rose-300"
-                      }
-                    >
-                      {positive
-                        ? `↑ +${deltaNum.toFixed(2)}`
-                        : `↓ ${deltaNum.toFixed(2)}`}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </section>
+          </section>
+        );
+      })}
+    </div>
   );
 }

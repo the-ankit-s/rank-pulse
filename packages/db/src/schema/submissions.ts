@@ -1,3 +1,4 @@
+import type { SubmissionPartialProgress } from "@repo/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -6,6 +7,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import {
@@ -31,6 +33,8 @@ export const submissions = pgTable(
       .notNull()
       .references(() => examCycles.id, { onDelete: "restrict" }),
     rollNumber: text("roll_number").notNull(),
+    /** Server-secret HMAC-SHA256 of normalized roll number (prevents guessable roll hashes & double counting). */
+    candidateKey: text("candidate_key"),
     passwordHash: text("password_hash"),
     candidateName: text("candidate_name").notNull(),
     dob: timestamp("dob", { withTimezone: true }),
@@ -68,6 +72,13 @@ export const submissions = pgTable(
       .notNull()
       .default("nested_block"),
     isQuarantined: boolean("is_quarantined").notNull().default(false),
+    /** Fallback manual HTML uploads and partial multi-part fetches stay false and excluded from ranks until complete. */
+    isVerified: boolean("is_verified").notNull().default(true),
+    /** True while remaining multi-part sections are still fetching in the background. */
+    isPartial: boolean("is_partial").notNull().default(false),
+    partialProgress: jsonb(
+      "partial_progress",
+    ).$type<SubmissionPartialProgress | null>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -98,5 +109,35 @@ export const submissions = pgTable(
       table.examCycleId,
       table.matchedStrategyType,
     ),
+    index("submissions_cycle_created_id_idx").on(
+      table.examCycleId,
+      table.createdAt,
+      table.id,
+    ),
+    index("submissions_cycle_quarantined_created_id_idx").on(
+      table.examCycleId,
+      table.isQuarantined,
+      table.createdAt,
+      table.id,
+    ),
+    index("submissions_cycle_source_created_idx").on(
+      table.examCycleId,
+      table.sourceType,
+      table.createdAt,
+    ),
+    index("submissions_cycle_language_idx").on(
+      table.examCycleId,
+      table.paperLanguage,
+    ),
+    index("submissions_ranked_idx")
+      .on(table.examCycleId, table.shiftKey)
+      .where(
+        sql`${table.isQuarantined} = false AND ${table.isVerified} = true`,
+      ),
+    uniqueIndex("submissions_cycle_candidate_key_uidx")
+      .on(table.examCycleId, table.candidateKey)
+      .where(
+        sql`${table.isQuarantined} = false AND ${table.isVerified} = true AND ${table.candidateKey} IS NOT NULL`,
+      ),
   ],
 );

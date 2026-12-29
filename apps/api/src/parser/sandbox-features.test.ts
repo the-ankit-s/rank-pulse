@@ -3,15 +3,11 @@ import { parseResponseSheetHtmlWithTrace } from "./engine";
 import { BUILTIN_PARSER_PRESETS, TCS_ION_SSC_PRESET } from "./presets";
 
 describe("Parser Sandbox trace & presets", () => {
-  it("exposes all 7 built-in declarative presets with valid Zod structures", () => {
+  it("exposes the 3 tested built-in declarative presets with valid Zod structures", () => {
     expect(BUILTIN_PARSER_PRESETS.map((p) => p.id)).toEqual([
+      "ssc-eduquity",
       "tcs-ion-ssc",
       "tcs-ion-rrb",
-      "ssc-eduquity",
-      "flat-stream-default",
-      "table-matrix-default",
-      "embedded-json-default",
-      "response-plus-master-key-default",
     ]);
   });
 

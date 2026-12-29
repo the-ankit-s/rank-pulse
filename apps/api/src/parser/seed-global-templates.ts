@@ -1,87 +1,96 @@
 import { createHash } from "node:crypto";
-import { and, eq, getDb, schema } from "../lib/db";
+import { eq, getDb, inArray, schema } from "../lib/db";
 import { BUILTIN_PARSER_PRESETS } from "./presets";
 import { invalidateParserProfileCache } from "./profile-cache";
 
 /**
- * Idempotently seeds all 7 global strategy template rows (`is_global_template = true`)
+ * Idempotently seeds the 3 tested global nested_block template rows (`is_global_template = true`)
  * AND backfills `exam_cycle_parser_variants` rows for every existing exam cycle that
- * already has an `active_parser_profile_id` (zero destructive writes).
+ * already has an `active_parser_profile_id` (zero destructive writes, batched queries).
  */
 async function seedGlobalTemplatesAndBackfillVariants() {
   const db = getDb();
   if (!db) throw new Error("DATABASE_URL is not configured");
 
   await db.transaction(async (tx) => {
-    for (let i = 0; i < BUILTIN_PARSER_PRESETS.length; i++) {
-      const preset = BUILTIN_PARSER_PRESETS[i];
-      if (!preset) continue;
-      const checksum = createHash("sha256")
-        .update(JSON.stringify(preset.profile))
-        .digest("hex");
+    const existingTemplates = await tx
+      .select({ variantKey: schema.parserProfiles.variantKey })
+      .from(schema.parserProfiles)
+      .where(eq(schema.parserProfiles.isGlobalTemplate, true));
+    const existingKeys = new Set(existingTemplates.map((t) => t.variantKey));
 
-      const [existing] = await tx
-        .select()
-        .from(schema.parserProfiles)
-        .where(
-          and(
-            eq(schema.parserProfiles.isGlobalTemplate, true),
-            eq(schema.parserProfiles.variantKey, preset.id),
-          ),
-        )
-        .limit(1);
+    const missingTemplates = BUILTIN_PARSER_PRESETS.map((preset, i) => ({
+      preset,
+      priority: (i + 1) * 10,
+    }))
+      .filter(({ preset }) => !existingKeys.has(preset.id))
+      .map(({ preset, priority }) => ({
+        examCycleId: null,
+        version: 1,
+        strategyType: preset.profile.strategyType,
+        variantKey: preset.id,
+        priority,
+        isGlobalTemplate: true,
+        fingerprint: preset.profile.fingerprint ?? {
+          hostPatterns: [],
+          requiredSelectors: [],
+          forbiddenSelectors: [],
+          textMarkers: [],
+        },
+        profileJson: preset.profile,
+        checksum: createHash("sha256")
+          .update(JSON.stringify(preset.profile))
+          .digest("hex"),
+        fixturePassCount: 0,
+        fixtureTotalCount: 0,
+        notes: `${preset.label} — ${preset.description}`,
+        createdBy: "seed-global-templates",
+      }));
 
-      if (!existing) {
-        await tx.insert(schema.parserProfiles).values({
-          examCycleId: null,
-          version: 1,
-          strategyType: preset.profile.strategyType,
-          variantKey: preset.id,
-          priority: (i + 1) * 10,
-          isGlobalTemplate: true,
-          fingerprint: preset.profile.fingerprint ?? {
-            hostPatterns: [],
-            requiredSelectors: [],
-            forbiddenSelectors: [],
-            textMarkers: [],
-          },
-          profileJson: preset.profile,
-          checksum,
-          fixturePassCount: 0,
-          fixtureTotalCount: 0,
-          notes: `${preset.label} — ${preset.description}`,
-          createdBy: "seed-global-templates",
-        });
-      }
+    if (missingTemplates.length > 0) {
+      await tx.insert(schema.parserProfiles).values(missingTemplates);
     }
 
-    // Backfill exam_cycle_parser_variants for existing cycles with active_parser_profile_id.
+    // Backfill exam_cycle_parser_variants in batched queries.
     const cycles = await tx.select().from(schema.examCycles);
-    for (const cycle of cycles) {
-      if (!cycle.activeParserProfileId) continue;
-      const [profileRow] = await tx
-        .select()
-        .from(schema.parserProfiles)
-        .where(eq(schema.parserProfiles.id, cycle.activeParserProfileId))
-        .limit(1);
-      if (!profileRow) continue;
+    const activeProfileIds = [
+      ...new Set(
+        cycles
+          .map((c) => c.activeParserProfileId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
 
-      const [existingVariant] = await tx
-        .select()
-        .from(schema.examCycleParserVariants)
-        .where(
-          and(
-            eq(schema.examCycleParserVariants.examCycleId, cycle.id),
-            eq(
-              schema.examCycleParserVariants.variantKey,
-              profileRow.variantKey,
-            ),
-          ),
-        )
-        .limit(1);
+    if (activeProfileIds.length > 0) {
+      const [profiles, existingVariants] = await Promise.all([
+        tx
+          .select()
+          .from(schema.parserProfiles)
+          .where(inArray(schema.parserProfiles.id, activeProfileIds)),
+        tx
+          .select({
+            examCycleId: schema.examCycleParserVariants.examCycleId,
+            variantKey: schema.examCycleParserVariants.variantKey,
+          })
+          .from(schema.examCycleParserVariants),
+      ]);
 
-      if (!existingVariant) {
-        await tx.insert(schema.examCycleParserVariants).values({
+      const profileById = new Map(profiles.map((p) => [p.id, p]));
+      const existingVariantKeys = new Set(
+        existingVariants.map((v) => `${v.examCycleId}||${v.variantKey}`),
+      );
+
+      const variantsToInsert: Array<
+        typeof schema.examCycleParserVariants.$inferInsert
+      > = [];
+      for (const cycle of cycles) {
+        if (!cycle.activeParserProfileId) continue;
+        const profileRow = profileById.get(cycle.activeParserProfileId);
+        if (!profileRow) continue;
+        if (existingVariantKeys.has(`${cycle.id}||${profileRow.variantKey}`)) {
+          continue;
+        }
+        variantsToInsert.push({
           examCycleId: cycle.id,
           variantKey: profileRow.variantKey,
           label: `${cycle.name} (${profileRow.strategyType})`,
@@ -89,6 +98,12 @@ async function seedGlobalTemplatesAndBackfillVariants() {
           priority: 100,
           enabled: true,
         });
+      }
+
+      if (variantsToInsert.length > 0) {
+        await tx
+          .insert(schema.examCycleParserVariants)
+          .values(variantsToInsert);
       }
     }
   });

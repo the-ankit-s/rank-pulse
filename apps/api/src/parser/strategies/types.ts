@@ -15,19 +15,9 @@ import { execSafeRegex } from "../safe-regex";
 import { applyFieldTransforms } from "../transforms";
 import { type DomNode, evaluateXPath } from "../xpath";
 
-export interface MasterKeyEntry {
-  questionId: string;
-  officialKey: string;
-  transition: "RIGHT" | "BONUS" | "DROPPED";
-}
-
 export interface StrategyContext {
   sourceUrl?: string;
   variantKey?: string;
-  /** Optional shift-keyed master key map used by `response_plus_master_key`. */
-  masterKeyByShift?: Map<string, Map<string, MasterKeyEntry>>;
-  /** Optional flat master key map keyed by questionId. */
-  masterKeyFlat?: Map<string, MasterKeyEntry>;
 }
 
 export interface ParserStrategyHandler<

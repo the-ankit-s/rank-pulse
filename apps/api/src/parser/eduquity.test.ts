@@ -5,6 +5,7 @@ import {
   extractMultiPartLinks,
   parseMultiPartResponseSheets,
   parseResponseSheetHtml,
+  parseResponseSheetHtmlWithTrace,
 } from "./engine";
 import { SSC_EDUQUITY_PROFILE_V1 } from "./presets/ssc-eduquity";
 
@@ -207,6 +208,18 @@ describe("SSC Eduquity (cbexams.com) declarative parser", () => {
     expect(() =>
       parseResponseSheetHtml(partABlankMeta, SSC_EDUQUITY_PROFILE_V1),
     ).toThrow(/candidateName.*rollNumber.*examDate.*examTime.*venue/);
+
+    // Trace mode returns INCOMPLETE_PART_METADATA with partial extracted questions so Sandbox stays inspectable.
+    const tracedPartA = parseResponseSheetHtmlWithTrace(
+      partABlankMeta,
+      SSC_EDUQUITY_PROFILE_V1,
+    );
+    expect(tracedPartA.parsed).toBeNull();
+    expect(tracedPartA.code).toBe("INCOMPLETE_PART_METADATA");
+    expect(tracedPartA.partialQuestions).toHaveLength(1);
+    expect(tracedPartA.partialQuestions?.[0]?.normalizedSubject).toBe(
+      "Subject-1",
+    );
 
     // ASP.NET WebForms postback buttons expand to same-origin ViewCandResponse*.aspx sibling URLs.
     const aspSiblings = extractMultiPartLinks(

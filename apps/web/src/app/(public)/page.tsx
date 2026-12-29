@@ -1,17 +1,27 @@
 import {
+  DEFAULT_PUBLIC_SITE_CONFIG,
+  type LatestExamListItemDto,
+  type PublicSiteConfigDto,
+} from "@repo/shared";
+import {
+  ArrowRight,
   Calculator,
   CheckCircle2,
-  ChevronRight,
+  GitCompareArrows,
   Send,
-  Sparkles,
-  TrendingUp,
-  Zap,
+  Shield,
+  Wrench,
 } from "lucide-react";
 import Link from "next/link";
+import { HomeExamDirectory } from "@/components/home/home-exam-directory";
+import { summarizeCycles } from "@/components/home/home-helpers";
+import { HomeHero } from "@/components/home/home-hero";
+import { HomeHowItWorks } from "@/components/home/home-how-it-works";
+import { HomeLatestExams } from "@/components/home/home-latest-exams";
+import { HomeRecentScorecard } from "@/components/home/home-recent-scorecard";
 import { VideoGuideCard } from "@/components/video-guide-card";
-import { env } from "@/env";
+import { apiHttp } from "@/lib/http";
 import type { PublicExamCycle } from "@/lib/public-api";
-import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -20,207 +30,234 @@ async function fetchPublicExamCycles(): Promise<{
   apiOnline: boolean;
 }> {
   try {
-    const res = await fetch(
-      `${env.NEXT_PUBLIC_API_URL}/api/public/exam-cycles`,
+    const body = await apiHttp<{ examCycles: PublicExamCycle[] }>(
+      "/api/public/exam-cycles",
       {
         cache: "no-store",
+        timeout: 5_000,
+        credentials: undefined,
       },
     );
-    if (!res.ok) return { cycles: [], apiOnline: false };
-    const body = (await res.json()) as { examCycles: PublicExamCycle[] };
     return { cycles: body.examCycles ?? [], apiOnline: true };
   } catch {
     return { cycles: [], apiOnline: false };
   }
 }
 
-function formatMarkingLabel(rightMarks: string, wrongMarks: string): string {
-  const right = Number(rightMarks);
-  const wrong = Math.abs(Number(wrongMarks));
-  return `+${Number.isFinite(right) ? right : rightMarks} / -${Number.isFinite(wrong) ? wrong : wrongMarks}`;
+async function fetchPublicSiteConfig(): Promise<PublicSiteConfigDto> {
+  try {
+    return await apiHttp<PublicSiteConfigDto>("/api/public/site-config", {
+      cache: "no-store",
+      timeout: 3_000,
+      credentials: undefined,
+    });
+  } catch {
+    return DEFAULT_PUBLIC_SITE_CONFIG;
+  }
+}
+
+const SUPPORTED_PORTALS = [
+  "TCS iON",
+  "Eduquity",
+  "Railway RRB",
+  "State PSC",
+] as const;
+
+const PRIVACY_CHECKS = [
+  "Tampered or duplicate sheets are quarantined before ranks",
+  "Revised official keys rescore affected shifts automatically",
+  "Raw HTML stays encrypted privately — never shared",
+] as const;
+
+async function fetchLatestExamsPreview(): Promise<LatestExamListItemDto[]> {
+  try {
+    const body = await apiHttp<{ items: LatestExamListItemDto[] }>(
+      "/api/public/latest-exams",
+      {
+        query: { limit: "5" },
+        cache: "no-store",
+        timeout: 4_000,
+        credentials: undefined,
+      },
+    );
+    return body.items ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export default async function HomePage() {
-  const { cycles, apiOnline } = await fetchPublicExamCycles();
+  const [{ cycles, apiOnline }, siteConfig, latestExams] = await Promise.all([
+    fetchPublicExamCycles(),
+    fetchPublicSiteConfig(),
+    fetchLatestExamsPreview(),
+  ]);
+
+  const summary = summarizeCycles(cycles);
+  const referenceNowMs = Date.now();
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-      {/* Universal Score Calculator Royal-Blue Hero Banner */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 via-blue-600 to-indigo-700 p-6 text-white shadow-sm sm:p-8">
-        <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-white/10 blur-2xl" />
-        <div className="relative max-w-xl space-y-3">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-blue-100 uppercase">
-            <Calculator className="h-3.5 w-3.5" />
-            Universal Score Calculator
-          </div>
-          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Can&apos;t find your exam below?
-          </h1>
-          <p className="text-sm text-blue-100">
-            Use our Universal Marks Calculator for any TCS iON or Eduquity
-            response sheet with customizable marking scheme.
-          </p>
-          <div className="pt-1">
-            <Link
-              href="/exam/universal"
-              className="inline-flex items-center gap-2 rounded-lg bg-[var(--brand-yellow-soft)] px-4 py-2.5 text-xs font-bold text-slate-900 shadow-sm transition-transform hover:scale-[1.01] hover:bg-[var(--brand-yellow)]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Universal Marks Calculator &amp; Rank Predictor
-            </Link>
-          </div>
-        </div>
-      </section>
+    <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <HomeHero
+        totalCycles={summary.totalCycles}
+        totalEvaluated={summary.totalEvaluated}
+      />
 
-      {/* Live Normalization Status Bar */}
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-xs",
-          apiOnline
-            ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
-            : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200",
-        )}
-      >
-        <CheckCircle2
-          className={cn(
-            "h-4 w-4 shrink-0",
-            apiOnline
-              ? "text-emerald-600 dark:text-emerald-400"
-              : "text-amber-600",
-          )}
-        />
-        <span className="font-bold">
-          {apiOnline
-            ? "Live Database Connected:"
-            : "API Temporarily Unavailable:"}
-        </span>
-        <span>
-          {apiOnline
-            ? `${cycles.length} active exam cycle${cycles.length === 1 ? "" : "s"} loaded directly from PostgreSQL.`
-            : "Start the Hono API server to load active exam cycles."}
-        </span>
-      </div>
+      {cycles.length > 0 && <HomeRecentScorecard cycles={cycles} />}
 
-      {/* 8 / 4 Desktop Grid */}
-      <div className="grid gap-6 lg:grid-cols-12">
+      {/* Balanced 8 / 4 Directory + Sidebar Band */}
+      <div className="grid items-start gap-6 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-8">
-          <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
-            <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-4">
-              <div className="flex items-center gap-2">
-                <Zap className="h-4 w-4 text-amber-500" />
-                <h2 className="text-sm font-bold text-foreground">
-                  Active Exam Marks Calculators &amp; Rank Predictors
-                </h2>
-              </div>
-              <span className="rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums">
-                {cycles.length} Live
-              </span>
-            </div>
-
-            {cycles.length === 0 ? (
-              <div className="px-5 py-10 text-center text-xs text-muted-foreground">
-                <p>No active exam cycles in the database yet.</p>
-                <Link
-                  href="/admin/exam-cycles"
-                  className="mt-2 inline-block font-semibold text-blue-600 hover:underline"
-                >
-                  Create an exam cycle in Admin Console
-                </Link>
-              </div>
-            ) : (
-              <div className="divide-y divide-border">
-                {cycles.map((exam) => (
-                  <Link
-                    key={exam.id}
-                    href={`/exam/${exam.slug}`}
-                    className="group flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-surface-muted/60"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-600" />
-                        <span className="text-xs font-bold text-foreground group-hover:text-blue-600 dark:group-hover:text-blue-400 sm:text-sm">
-                          {exam.name}
-                        </span>
-                        <span
-                          className={cn(
-                            "rounded-full border px-2 py-0.5 text-[10px] font-bold",
-                            exam.examBody.toUpperCase().includes("RRB")
-                              ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
-                              : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-300",
-                          )}
-                        >
-                          {exam.examBody}
-                        </span>
-                        <span className="rounded-full border border-border bg-surface-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                          {exam.status}
-                        </span>
-                      </div>
-                      <p className="pl-3.5 text-[11px] text-muted-foreground tabular-nums">
-                        Marking:{" "}
-                        {formatMarkingLabel(
-                          exam.markingScheme.rightMarks,
-                          exam.markingScheme.wrongMarks,
-                        )}{" "}
-                        &bull; {exam.candidateCount.toLocaleString()} Candidate
-                        {exam.candidateCount === 1 ? "" : "s"} Evaluated
-                      </p>
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600" />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <VideoGuideCard id="video-guide" />
+          <HomeExamDirectory
+            cycles={cycles}
+            apiOnline={apiOnline}
+            referenceNowMs={referenceNowMs}
+          />
+          <HomeLatestExams items={latestExams} />
         </div>
 
         <aside className="space-y-5 lg:col-span-4">
+          {/* Quick Tools */}
           <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
             <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-blue-600" />
+              <Wrench className="h-4 w-4 text-accent" />
+              <h2 className="text-sm font-bold text-foreground">Quick Tools</h2>
+            </div>
+
+            <div className="mt-3.5 space-y-2.5">
+              <Link
+                href="/exam/universal"
+                className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-background/60 px-3.5 py-3 transition-colors hover:border-accent-border hover:bg-accent-soft/35"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent-border bg-accent-soft text-accent-text transition-transform duration-200 group-hover:scale-105">
+                    <Calculator className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-foreground">
+                      Universal Calculator
+                    </p>
+                    <p className="truncate text-[10.5px] text-muted-foreground">
+                      Custom right/wrong marking scheme
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-accent-text" />
+              </Link>
+
+              <Link
+                href="/compare"
+                className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-background/60 px-3.5 py-3 transition-colors hover:border-success-border hover:bg-success-soft/40"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-success-border bg-success-soft text-success-foreground transition-transform duration-200 group-hover:scale-105">
+                    <GitCompareArrows className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-foreground">
+                      Compare with Friends
+                    </p>
+                    <p className="truncate text-[10.5px] text-muted-foreground">
+                      Side-by-side via privacy-safe links
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-success-foreground" />
+              </Link>
+            </div>
+          </section>
+
+          {/* Supported Portals & Privacy (non-duplicative trust card) */}
+          <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-success" />
               <h2 className="text-sm font-bold text-foreground">
-                Platform Features
+                Supported Portals &amp; Trust
               </h2>
             </div>
-            <ul className="mt-4 space-y-3 text-xs text-muted-foreground">
-              {[
-                "Instant parsing of TCS iON & Eduquity response sheets.",
-                "Real-time Overall, Shift & Category Rank calculation.",
-                "Exact fixed-point BigInt scoring & normalization engine.",
-                "Downloadable scorecard summary and shareable URLs.",
-                "Interactive mark distribution histogram with category filter.",
-              ].map((feature) => (
-                <li key={feature} className="flex items-start gap-2">
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  <span>{feature}</span>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {SUPPORTED_PORTALS.map((portal) => (
+                <span
+                  key={portal}
+                  className="rounded-full border border-border bg-background px-2.5 py-0.5 text-[10.5px] font-semibold text-foreground/85"
+                >
+                  {portal}
+                </span>
+              ))}
+            </div>
+
+            <ul className="mt-3.5 space-y-2 border-t border-dashed border-border pt-3 text-[11.5px] leading-relaxed text-muted-foreground">
+              {PRIVACY_CHECKS.map((line) => (
+                <li key={line} className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                  <span>{line}</span>
                 </li>
               ))}
             </ul>
           </section>
 
-          <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
-            <div className="flex items-center gap-2">
-              <Send className="h-4 w-4 text-sky-500" />
-              <h2 className="text-sm font-bold text-foreground">
-                RankMitra Community
-              </h2>
+          {/* Telegram Community */}
+          <section className="relative overflow-hidden rounded-2xl border border-on-solid/12 bg-gradient-to-br from-brand-bar via-navy to-accent p-5 text-on-solid shadow-md">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-10 -right-10 h-32 w-32 rounded-full bg-success/20 blur-2xl"
+            />
+            <div className="relative space-y-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-on-solid/15 ring-1 ring-on-solid/20">
+                  <Send className="h-4 w-4 text-success" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-on-solid">
+                    RankPulse Community
+                  </h2>
+                  <p className="text-[10.5px] text-on-solid/75">
+                    Official Telegram channel
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs leading-relaxed text-on-solid/82">
+                Get shift difficulty rankings, answer key revisions, and
+                expected cutoff updates as soon as they drop.
+              </p>
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold text-on-solid/90">
+                {["Shift PDFs", "Key Revisions", "Expected Cutoffs"].map(
+                  (tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-full border border-on-solid/15 bg-on-solid/10 px-2 py-0.5"
+                    >
+                      {tag}
+                    </span>
+                  ),
+                )}
+              </div>
+              <a
+                href={siteConfig.telegramUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-on-solid px-4 py-2.5 text-xs font-bold text-navy shadow-sm transition-all hover:opacity-95 active:scale-[0.98]"
+              >
+                <Send className="h-3.5 w-3.5 text-accent" />
+                Join {siteConfig.telegramHandle}
+              </a>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-              Join our Telegram channel for answer key analysis, shift
-              difficulty ranks, and expected cutoff updates.
-            </p>
-            <a
-              href="https://t.me/Rankmitra"
-              target="_blank"
-              rel="noreferrer"
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-sky-600"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Join RankMitra on Telegram
-            </a>
           </section>
         </aside>
+      </div>
+
+      {/* Full-Width Balanced Guide Band (eliminates empty bottom-right gutter) */}
+      <div className="grid items-stretch gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <VideoGuideCard
+            id="video-guide"
+            subtitle="Step-by-step guide to copying your TCS iON / Eduquity link or uploading your saved HTML."
+          />
+        </div>
+        <div className="lg:col-span-5">
+          <HomeHowItWorks layout="vertical" />
+        </div>
       </div>
     </main>
   );

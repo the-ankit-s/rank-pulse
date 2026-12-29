@@ -26,7 +26,7 @@ export function AdminPageHeader({
   return (
     <div
       className={cn(
-        "sticky top-14 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/80 bg-slate-50/90 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6 dark:bg-slate-950/90",
+        "sticky top-14 z-20 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/80 bg-background/90 px-4 py-3 backdrop-blur-sm sm:-mx-6 sm:px-6",
         className,
       )}
     >

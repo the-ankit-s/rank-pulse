@@ -6,26 +6,13 @@ import {
   parserProfileConfigSchema,
 } from "@repo/shared";
 import type { TracedParseResult } from "../engine";
-import { embeddedJsonStrategy } from "./embedded-json";
-import { flatStreamStrategy } from "./flat-stream";
 import { nestedBlockStrategy } from "./nested-block";
-import { responsePlusMasterKeyStrategy } from "./response-plus-master-key";
-import { tableMatrixStrategy } from "./table-matrix";
 import type { ParserStrategyHandler, StrategyContext } from "./types";
 
 const STRATEGY_REGISTRY = new Map<
   ParserStrategyType,
-  ParserStrategyHandler<never>
->([
-  ["nested_block", nestedBlockStrategy as ParserStrategyHandler<never>],
-  ["flat_stream", flatStreamStrategy as ParserStrategyHandler<never>],
-  ["table_matrix", tableMatrixStrategy as ParserStrategyHandler<never>],
-  ["embedded_json", embeddedJsonStrategy as ParserStrategyHandler<never>],
-  [
-    "response_plus_master_key",
-    responsePlusMasterKeyStrategy as ParserStrategyHandler<never>,
-  ],
-]);
+  ParserStrategyHandler<ParserProfileConfig>
+>([["nested_block", nestedBlockStrategy]]);
 
 export function getParserStrategy(
   strategyType: ParserStrategyType,
@@ -34,7 +21,7 @@ export function getParserStrategy(
   if (!handler) {
     throw new Error(`Unsupported parser strategy: ${strategyType}`);
   }
-  return handler as ParserStrategyHandler<ParserProfileConfig>;
+  return handler;
 }
 
 export function listRegisteredStrategies(): ParserStrategyType[] {

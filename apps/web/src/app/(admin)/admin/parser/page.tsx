@@ -3,18 +3,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   Copy,
   Download,
   GitCompareArrows,
+  Layers,
   Play,
   RotateCcw,
   Upload,
   XCircle,
 } from "lucide-react";
+import Link from "next/link";
 import { useQueryState } from "nuqs";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import {
@@ -24,11 +28,12 @@ import {
 import { DomInspectorFrame } from "@/components/admin/parser-sandbox/dom-inspector-frame";
 import { JsonDiffDialog } from "@/components/admin/parser-sandbox/json-diff-dialog";
 import { PreviewDiagnostics } from "@/components/admin/parser-sandbox/preview-diagnostics";
-import { RouterDiagnosticsBanner } from "@/components/admin/parser-sandbox/router-diagnostics-banner";
 import { SampleInputBar } from "@/components/admin/parser-sandbox/sample-input-bar";
-import { VariantManagerStrip } from "@/components/admin/parser-sandbox/variant-manager-strip";
+import { StrategyPickerDialog } from "@/components/admin/parser-sandbox/strategy-picker-dialog";
 import { VisualBuilder } from "@/components/admin/parser-sandbox/visual-builder";
 import { VirtualTable } from "@/components/admin/virtual-table";
+import { ErrorBoundary } from "@/components/error-boundary";
+import { ActionTooltip } from "@/components/ui/action-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -46,16 +51,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HelpTooltip } from "@/components/ui/help-tooltip";
+import { QueryErrorState } from "@/components/ui/query-error-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { adminApi, type ParserVersionRow } from "@/lib/admin-api";
+import {
+  type AdminExamCycle,
+  adminApi,
+  type ParserVersionRow,
+} from "@/lib/admin-api";
 import { isSuperAdmin } from "@/lib/admin-rbac";
 import { extractApiError } from "@/lib/http";
+import { createOptimisticCachePatch } from "@/lib/optimistic";
 import {
   type PickerTargetKey,
   useParserSandboxStore,
@@ -70,9 +81,14 @@ function ParserSandboxContent() {
   const [rightTab, setRightTab] = useQueryState("tab", {
     defaultValue: "preview",
   });
+  const [captureParam, setCaptureParam] = useQueryState("capture");
+  const [candidateParam, setCandidateParam] = useQueryState("candidate");
+  const autoLoadedCaptureRef = useRef<string | null>(null);
+  const autoLoadedCandidateRef = useRef<string | null>(null);
   const [diffDialogMode, setDiffDialogMode] = useState<
     "diff" | "publish" | null
   >(null);
+  const [strategyPickerOpen, setStrategyPickerOpen] = useState(false);
   const [publishNotes, setPublishNotes] = useState("");
   const [rollbackTarget, setRollbackTarget] = useState<ParserVersionRow | null>(
     null,
@@ -82,6 +98,7 @@ function ParserSandboxContent() {
   );
 
   const loadedCycleId = useParserSandboxStore((s) => s.loadedCycleId);
+  const loadedProfileId = useParserSandboxStore((s) => s.loadedProfileId);
   const activeProfileBaseline = useParserSandboxStore(
     (s) => s.activeProfileBaseline,
   );
@@ -111,18 +128,47 @@ function ParserSandboxContent() {
     (s) => s.setRegressionResult,
   );
 
-  const { data: presetsData } = useQuery({
+  const {
+    data: presetsData,
+    isError: presetsError,
+    error: presetsErrObj,
+    refetch: refetchPresets,
+    isFetching: presetsFetching,
+  } = useQuery({
     queryKey: ["admin", "parser", "presets"],
     queryFn: adminApi.listParserPresets,
   });
 
-  const { data: versionsData } = useQuery({
+  const {
+    data: globalTemplatesData,
+    isError: templatesError,
+    error: templatesErrObj,
+    refetch: refetchTemplates,
+    isFetching: templatesFetching,
+  } = useQuery({
+    queryKey: ["admin", "parser", "global-templates"],
+    queryFn: adminApi.listGlobalParserTemplates,
+  });
+
+  const {
+    data: versionsData,
+    isError: versionsError,
+    error: versionsErrObj,
+    refetch: refetchVersions,
+    isFetching: versionsFetching,
+  } = useQuery({
     queryKey: ["admin", "parser", "versions", selectedCycleId],
     queryFn: () => adminApi.listParserVersions(selectedCycleId),
     enabled: Boolean(selectedCycleId),
   });
 
-  const { data: capturesData } = useQuery({
+  const {
+    data: capturesData,
+    isError: capturesError,
+    error: capturesErrObj,
+    refetch: refetchCaptures,
+    isFetching: capturesFetching,
+  } = useQuery({
     queryKey: ["admin", "parser", "captures", selectedCycleId],
     queryFn: () => adminApi.listFailedCaptures(selectedCycleId || undefined),
   });
@@ -136,22 +182,47 @@ function ParserSandboxContent() {
     enabled: Boolean(selectedCycleId && activeVersionId),
   });
 
+  const isDirty = useMemo(() => {
+    if (!activeProfileBaseline) return true;
+    return (
+      JSON.stringify(draftProfile) !== JSON.stringify(activeProfileBaseline)
+    );
+  }, [draftProfile, activeProfileBaseline]);
+
   useEffect(() => {
-    if (
-      selectedCycleId &&
-      activeVersionDetail?.profile.profileJson &&
-      loadedCycleId !== selectedCycleId
-    ) {
+    if (!selectedCycleId || !activeVersionDetail?.profile.profileJson) return;
+    const detailId = activeVersionDetail.profile.id;
+    const cycleChanged = loadedCycleId !== selectedCycleId;
+    const externalAssignChange =
+      loadedProfileId !== null && loadedProfileId !== detailId && !isDirty;
+    if (cycleChanged || loadedProfileId === null || externalAssignChange) {
       hydrateFromActive(
         selectedCycleId,
         activeVersionDetail.profile.profileJson,
+        detailId,
       );
     }
-  }, [selectedCycleId, activeVersionDetail, loadedCycleId, hydrateFromActive]);
+  }, [
+    selectedCycleId,
+    activeVersionDetail,
+    loadedCycleId,
+    loadedProfileId,
+    isDirty,
+    hydrateFromActive,
+  ]);
 
   const activeVersion = versionsData?.versions.find(
     (v) => v.id === selectedCycle?.activeParserProfileId,
   );
+  const activeSummary = activeVersion
+    ? {
+        id: activeVersion.id,
+        version: activeVersion.version,
+        variantKey: activeVersion.variantKey ?? "default",
+        strategyType: activeVersion.strategyType ?? "nested_block",
+      }
+    : (selectedCycle?.activeParserSummary ?? null);
+
   const previousVersion = versionsData?.versions.find(
     (v) => v.id !== selectedCycle?.activeParserProfileId,
   );
@@ -159,12 +230,82 @@ function ParserSandboxContent() {
     (versionsData?.versions.reduce((m, v) => Math.max(m, v.version), 0) ?? 0) +
     1;
 
-  const isDirty = useMemo(() => {
-    if (!activeProfileBaseline) return true;
-    return (
-      JSON.stringify(draftProfile) !== JSON.stringify(activeProfileBaseline)
+  const missingCycleHosts = useMemo(() => {
+    if (!selectedCycle) return [];
+    const profileHosts =
+      activeVersionDetail?.profile.profileJson.fetch.allowedHosts ??
+      draftProfile.fetch.allowedHosts ??
+      [];
+    const cycleHostSet = new Set(
+      selectedCycle.allowedHosts.map((h) => h.trim().toLowerCase()),
     );
-  }, [draftProfile, activeProfileBaseline]);
+    return profileHosts.filter(
+      (h) => !cycleHostSet.has(h.trim().toLowerCase()),
+    );
+  }, [selectedCycle, activeVersionDetail, draftProfile.fetch.allowedHosts]);
+
+  const externalVersionChanged =
+    Boolean(activeVersionId) &&
+    loadedCycleId === selectedCycleId &&
+    loadedProfileId !== null &&
+    loadedProfileId !== activeVersionId &&
+    isDirty;
+
+  const syncCycleParserCaches = useCallback(
+    (profileRow: ParserVersionRow) => {
+      queryClient.setQueryData<{ examCycles: AdminExamCycle[] }>(
+        ["admin", "exam-cycles"],
+        (old) => {
+          if (!old) return old;
+          return {
+            examCycles: old.examCycles.map((c) =>
+              c.id === selectedCycleId
+                ? {
+                    ...c,
+                    activeParserProfileId: profileRow.id,
+                    activeParserSummary: {
+                      id: profileRow.id,
+                      version: profileRow.version,
+                      variantKey: profileRow.variantKey ?? "default",
+                      strategyType: profileRow.strategyType ?? "nested_block",
+                    },
+                  }
+                : c,
+            ),
+          };
+        },
+      );
+
+      queryClient.setQueryData<{
+        examCycleId: string;
+        versions: ParserVersionRow[];
+      }>(["admin", "parser", "versions", selectedCycleId], (old) => {
+        if (!old) {
+          return { examCycleId: selectedCycleId, versions: [profileRow] };
+        }
+        const exists = old.versions.some((v) => v.id === profileRow.id);
+        return {
+          ...old,
+          versions: exists
+            ? old.versions
+            : [profileRow, ...old.versions].sort(
+                (a, b) => b.version - a.version,
+              ),
+        };
+      });
+
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "overview", selectedCycleId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "parser", "versions", selectedCycleId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "exam-cycles"],
+      });
+    },
+    [queryClient, selectedCycleId],
+  );
 
   const hasInvalidDraft = Boolean(jsonError) || zodIssues.length > 0;
 
@@ -271,11 +412,9 @@ function ParserSandboxContent() {
       toast.success(`Published parser profile v${res.parserProfile.version}`);
       setDiffDialogMode(null);
       setPublishNotes("");
-      hydrateFromActive(selectedCycleId, draftProfile);
+      hydrateFromActive(selectedCycleId, draftProfile, res.parserProfile.id);
+      syncCycleParserCaches(res.parserProfile);
       refetchCycles();
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "parser", "versions", selectedCycleId],
-      });
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
@@ -283,17 +422,166 @@ function ParserSandboxContent() {
   const rollbackMutation = useMutation({
     mutationFn: (targetVersion: number) =>
       adminApi.rollbackParser(selectedCycleId, targetVersion),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       toast.success(
         `Rolled back active pointer to parser v${res.parserProfile.version}`,
       );
       setRollbackTarget(null);
+      syncCycleParserCaches(res.parserProfile);
+      try {
+        const detail = await adminApi.getParserVersionDetail(
+          selectedCycleId,
+          res.parserProfile.id,
+        );
+        hydrateFromActive(
+          selectedCycleId,
+          detail.profile.profileJson,
+          res.parserProfile.id,
+        );
+      } catch {
+        // Keep current draft if detail reload fails; query refetch will sync cycle metadata.
+      }
       refetchCycles();
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "parser", "versions", selectedCycleId],
-      });
     },
     onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const assignMutation = useMutation({
+    mutationFn: (payload: {
+      source: "template" | "version" | "cycle";
+      sourceId: string;
+      label: string;
+    }) =>
+      adminApi.assignParserProfile({
+        examCycleId: selectedCycleId,
+        source: payload.source,
+        sourceId: payload.sourceId,
+      }),
+    onSuccess: async (res, vars) => {
+      syncCycleParserCaches(res.parserProfile);
+      const label = res.parserProfile.variantKey ?? vars.label;
+      if (res.reused) {
+        toast.success(
+          `Synced live to existing v${res.parserProfile.version} (${label})`,
+        );
+      } else {
+        toast.success(
+          `Assigned v${res.parserProfile.version} (${label}) live for this cycle`,
+        );
+      }
+      if (res.missingAllowedHosts && res.missingAllowedHosts.length > 0) {
+        toast.warning(
+          `Add ${res.missingAllowedHosts.join(", ")} to Allowed Hosts in Exam Cycles for URL fetching`,
+        );
+      }
+      try {
+        const detail = await adminApi.getParserVersionDetail(
+          selectedCycleId,
+          res.parserProfile.id,
+        );
+        hydrateFromActive(
+          selectedCycleId,
+          detail.profile.profileJson,
+          res.parserProfile.id,
+        );
+      } catch {
+        // Keep current draft if detail reload fails.
+      }
+      refetchCycles();
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const createTemplateMutation = useMutation({
+    mutationFn: (payload: {
+      variantKey: string;
+      notes: string | null;
+      priority: number;
+      profile: typeof draftProfile;
+    }) => adminApi.createGlobalParserTemplate(payload),
+    onSuccess: (res) => {
+      queryClient.setQueryData<{
+        templates: NonNullable<typeof globalTemplatesData>["templates"];
+      }>(["admin", "parser", "global-templates"], (old) => ({
+        templates: [...(old?.templates ?? []), res.template].sort(
+          (a, b) => a.priority - b.priority,
+        ),
+      }));
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "parser", "global-templates"],
+      });
+      toast.success(`Created template "${res.template.variantKey}"`);
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const updateTemplateMutation = useMutation({
+    mutationFn: ({
+      templateId,
+      payload,
+    }: {
+      templateId: string;
+      payload: {
+        variantKey: string;
+        notes: string | null;
+        priority: number;
+        profile: typeof draftProfile;
+      };
+    }) => adminApi.updateGlobalParserTemplate(templateId, payload),
+    ...createOptimisticCachePatch<
+      { templates: NonNullable<typeof globalTemplatesData>["templates"] },
+      {
+        templateId: string;
+        payload: { variantKey: string; notes: string | null; priority: number };
+      }
+    >({
+      queryClient,
+      queryKey: ["admin", "parser", "global-templates"],
+      errorPrefix: "Template update failed",
+      patch: (old, { templateId, payload }) => ({
+        templates: old.templates
+          .map((t) =>
+            t.id === templateId
+              ? {
+                  ...t,
+                  variantKey: payload.variantKey,
+                  notes: payload.notes,
+                  priority: payload.priority,
+                }
+              : t,
+          )
+          .sort((a, b) => a.priority - b.priority),
+      }),
+    }),
+    onSuccess: (res) => {
+      queryClient.setQueryData<{
+        templates: NonNullable<typeof globalTemplatesData>["templates"];
+      }>(["admin", "parser", "global-templates"], (old) => ({
+        templates: (old?.templates ?? [])
+          .map((t) => (t.id === res.template.id ? res.template : t))
+          .sort((a, b) => a.priority - b.priority),
+      }));
+      toast.success(`Updated template "${res.template.variantKey}"`);
+    },
+  });
+
+  const deleteTemplateMutation = useMutation({
+    mutationFn: (templateId: string) =>
+      adminApi.deleteGlobalParserTemplate(templateId),
+    ...createOptimisticCachePatch<
+      { templates: NonNullable<typeof globalTemplatesData>["templates"] },
+      string
+    >({
+      queryClient,
+      queryKey: ["admin", "parser", "global-templates"],
+      errorPrefix: "Template delete failed",
+      patch: (old, templateId) => ({
+        templates: old.templates.filter((t) => t.id !== templateId),
+      }),
+    }),
+    onSuccess: (res) => {
+      toast.success(`Deleted template "${res.variantKey}"`);
+    },
   });
 
   const loadCaptureMutation = useMutation({
@@ -312,6 +600,43 @@ function ParserSandboxContent() {
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
+
+  // Auto-load ?capture=<quarantineId> when launched from the Quarantine Review Drawer.
+  const triggerLoadCapture = loadCaptureMutation.mutate;
+  useEffect(() => {
+    if (!captureParam || autoLoadedCaptureRef.current === captureParam) return;
+    autoLoadedCaptureRef.current = captureParam;
+    triggerLoadCapture(captureParam);
+    void setCaptureParam(null);
+  }, [captureParam, triggerLoadCapture, setCaptureParam]);
+
+  const loadCandidateHtmlMutation = useMutation({
+    mutationFn: async (submissionId: string) => {
+      const html = await adminApi.readCandidateHtmlText(submissionId);
+      return { submissionId, html };
+    },
+    onSuccess: ({ submissionId, html }) => {
+      setSampleHtml(
+        html,
+        `Candidate: ${submissionId.slice(0, 8)} (${Math.round(html.length / 1024)} KB)`,
+      );
+      setSampleExpanded(false);
+      void setRightTab("preview");
+      toast.success("Loaded candidate unstripped HTML into Sandbox");
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  // Auto-load ?candidate=<submissionId> when launched from the Candidate Inspection Drawer.
+  const triggerLoadCandidateHtml = loadCandidateHtmlMutation.mutate;
+  useEffect(() => {
+    if (!candidateParam || autoLoadedCandidateRef.current === candidateParam) {
+      return;
+    }
+    autoLoadedCandidateRef.current = candidateParam;
+    triggerLoadCandidateHtml(candidateParam);
+    void setCandidateParam(null);
+  }, [candidateParam, triggerLoadCandidateHtml, setCandidateParam]);
 
   const cloneFromCycleMutation = useMutation({
     mutationFn: async (sourceCycleId: string) => {
@@ -382,633 +707,964 @@ function ParserSandboxContent() {
   );
 
   return (
-    <TooltipProvider delayDuration={150}>
-      <div className="space-y-4">
-        {/* Single Sticky Release Header (duplicate Run button removed) */}
-        <AdminPageHeader
-          title="Visual HTML Parser Sandbox"
-          description="Author declarative CSS/XPath fallback chains visually or in raw JSON, pick elements safely, trace waterfall timings, and gate immutable publishes."
-          badge={
-            <div className="flex items-center gap-1.5">
-              {activeVersion ? (
-                <Badge variant="safe">v{activeVersion.version} Active</Badge>
-              ) : (
-                <Badge variant="warning">Unset</Badge>
-              )}
-              {isDirty && (
-                <Badge variant="warning" className="text-[10px]">
-                  Draft Modified
-                </Badge>
-              )}
-            </div>
-          }
-          secondaryAction={
-            <div className="flex flex-wrap items-center gap-1.5">
-              <DropdownMenu>
+    <div className="space-y-3">
+      {/* Compact Unified Release Header */}
+      <AdminPageHeader
+        title="Parser Sandbox"
+        description="Assign a single parser profile per exam cycle, inspect/edit selectors safely, and gate immutable publishes."
+        badge={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeSummary ? (
+              <Badge variant="safe" className="font-mono text-[10px]">
+                Live: v{activeSummary.version} · {activeSummary.variantKey}
+              </Badge>
+            ) : (
+              <Badge variant="warning">Unset</Badge>
+            )}
+            {isDirty && (
+              <Badge variant="warning" className="text-[10px]">
+                Unsaved draft
+              </Badge>
+            )}
+            <HelpTooltip content="Only declarative JSON CSS/XPath selectors run here — zero arbitrary JavaScript execution. Publishing creates an immutable version pointer." />
+          </div>
+        }
+        secondaryAction={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <DropdownMenu>
+              <ActionTooltip content="Switch the active live parser immediately using a global template or another exam cycle's parser">
                 <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="outline" className="gap-1.5">
-                    Load Preset / Clone
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    disabled={assignMutation.isPending}
+                  >
+                    {assignMutation.isPending
+                      ? "Assigning..."
+                      : "Assign Parser"}
                     <ChevronDown className="h-3.5 w-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="w-72">
-                  <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
-                    Built-in Presets
-                  </DropdownMenuLabel>
-                  {(presetsData?.presets ?? []).map((preset) => (
-                    <DropdownMenuItem
-                      key={preset.id}
-                      onClick={() => {
-                        loadProfile(preset.profile, preset.label);
-                        toast.success(`Loaded preset: ${preset.label}`);
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold">{preset.label}</p>
-                        <p className="truncate text-[10px] text-muted-foreground">
-                          {preset.description}
-                        </p>
-                      </div>
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
-                    Clone from Exam Cycle
-                  </DropdownMenuLabel>
-                  {examCycles
-                    .filter((c) => Boolean(c.activeParserProfileId))
-                    .map((cycle) => (
-                      <DropdownMenuItem
-                        key={cycle.id}
-                        onClick={() => cloneFromCycleMutation.mutate(cycle.id)}
-                      >
-                        <span className="truncate text-xs">{cycle.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDiffDialogMode("diff")}
-              >
-                <GitCompareArrows className="h-3.5 w-3.5" />
-                Diff vs Active
-              </Button>
-
-              {canPublish && previousVersion && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setRollbackTarget(previousVersion)}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Rollback
-                </Button>
-              )}
-            </div>
-          }
-          primaryAction={
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={runPreview}
-                disabled={sandboxMutation.isPending || hasInvalidDraft}
-              >
-                <Play className="h-3.5 w-3.5" />
-                {sandboxMutation.isPending ? "Running..." : "Run Preview"}
-                <kbd className="hidden rounded border border-border bg-surface-muted px-1 py-0.5 font-mono text-[9px] sm:inline">
-                  Ctrl+↵
-                </kbd>
-              </Button>
-
-              {canPublish && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span>
-                      <Button
-                        size="sm"
-                        disabled={!canPublishReady}
-                        onClick={() => setDiffDialogMode("publish")}
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        Publish v{nextVersionNum}
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  {!canPublishReady && (
-                    <TooltipContent>
-                      {hasInvalidDraft
-                        ? "Fix JSON/Zod validation errors before publishing."
-                        : fixtures.length < 5
-                          ? `Add at least 5 regression fixtures (${fixtures.length}/5).`
-                          : "Run all fixtures and achieve 100% pass before publishing."}
-                    </TooltipContent>
+              </ActionTooltip>
+              <DropdownMenuContent className="max-h-96 w-72 overflow-y-auto">
+                {canPublish &&
+                  selectedCycleId &&
+                  (globalTemplatesData?.templates ?? []).length > 0 && (
+                    <>
+                      <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                        Assign Template (Live)
+                      </DropdownMenuLabel>
+                      {(globalTemplatesData?.templates ?? []).map((tpl) => {
+                        const isCurrentLive =
+                          activeSummary?.variantKey === tpl.variantKey;
+                        return (
+                          <DropdownMenuItem
+                            key={tpl.id}
+                            onClick={() =>
+                              assignMutation.mutate({
+                                source: "template",
+                                sourceId: tpl.id,
+                                label: tpl.variantKey,
+                              })
+                            }
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold">
+                                  {tpl.variantKey}
+                                </p>
+                                <p className="truncate text-[10px] text-muted-foreground">
+                                  {tpl.profileJson.fetch.allowedHosts.join(
+                                    ", ",
+                                  ) || "nested_block"}
+                                </p>
+                              </div>
+                              {isCurrentLive && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-success" />
+                              )}
+                            </div>
+                          </DropdownMenuItem>
+                        );
+                      })}
+                      <DropdownMenuSeparator />
+                    </>
                   )}
-                </Tooltip>
-              )}
-            </div>
-          }
-        />
 
-        {/* Variant Manager Strip (multi-variant routing & global template cloning) */}
-        <VariantManagerStrip
-          examCycleId={selectedCycleId}
-          canManage={canPublish}
-          onRefreshCycle={refetchCycles}
-        />
+                {canPublish &&
+                  selectedCycleId &&
+                  examCycles.some(
+                    (c) =>
+                      c.id !== selectedCycleId &&
+                      Boolean(c.activeParserProfileId),
+                  ) && (
+                    <>
+                      <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                        Assign from Cycle (Live)
+                      </DropdownMenuLabel>
+                      {examCycles
+                        .filter(
+                          (c) =>
+                            c.id !== selectedCycleId &&
+                            Boolean(c.activeParserProfileId),
+                        )
+                        .map((cycle) => (
+                          <DropdownMenuItem
+                            key={`assign-${cycle.id}`}
+                            onClick={() =>
+                              assignMutation.mutate({
+                                source: "cycle",
+                                sourceId: cycle.id,
+                                label: cycle.name,
+                              })
+                            }
+                          >
+                            <span className="truncate text-xs">
+                              {cycle.name}
+                            </span>
+                          </DropdownMenuItem>
+                        ))}
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
 
-        {/* Compact Collapsible 4-Tab Sample Input Bar */}
-        <SampleInputBar
-          examCycleId={selectedCycleId}
-          captures={capturesData?.captures ?? []}
-          onAddAsFixture={handleAddAsFixture}
-        />
+                <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                  Load Preset into Draft Only
+                </DropdownMenuLabel>
+                {(presetsData?.presets ?? []).map((preset) => (
+                  <DropdownMenuItem
+                    key={preset.id}
+                    onClick={() => {
+                      loadProfile(preset.profile, preset.label);
+                      toast.success(`Loaded draft preset: ${preset.label}`);
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold">{preset.label}</p>
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {preset.description}
+                      </p>
+                    </div>
+                  </DropdownMenuItem>
+                ))}
 
-        {/* 50/50 Split Workspace */}
-        <div className="grid items-start gap-5 xl:grid-cols-2">
-          {/* Left Pane: Visual Builder <-> Raw JSON */}
-          <div className="min-w-0">
-            <VisualBuilder onPickInSheet={handlePickInSheet} />
+                {examCycles.some((c) => Boolean(c.activeParserProfileId)) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                      Clone Cycle into Draft Only
+                    </DropdownMenuLabel>
+                    {examCycles
+                      .filter((c) => Boolean(c.activeParserProfileId))
+                      .map((cycle) => (
+                        <DropdownMenuItem
+                          key={`draft-${cycle.id}`}
+                          onClick={() =>
+                            cloneFromCycleMutation.mutate(cycle.id)
+                          }
+                        >
+                          <span className="truncate text-xs">{cycle.name}</span>
+                        </DropdownMenuItem>
+                      ))}
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDiffDialogMode("diff")}
+            >
+              <GitCompareArrows className="h-3.5 w-3.5" />
+              Diff
+            </Button>
+
+            {canPublish && previousVersion && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setRollbackTarget(previousVersion)}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Rollback
+              </Button>
+            )}
+          </div>
+        }
+        primaryAction={
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={runPreview}
+              disabled={sandboxMutation.isPending || hasInvalidDraft}
+            >
+              <Play className="h-3.5 w-3.5" />
+              {sandboxMutation.isPending ? "Running..." : "Run Preview"}
+              <kbd className="hidden rounded border border-border bg-surface-muted px-1 py-0.5 font-mono text-[9px] sm:inline">
+                Ctrl+↵
+              </kbd>
+            </Button>
+
+            {canPublish && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>
+                    <Button
+                      size="sm"
+                      disabled={!canPublishReady}
+                      onClick={() => setDiffDialogMode("publish")}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Publish v{nextVersionNum}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                {!canPublishReady && (
+                  <TooltipContent>
+                    {hasInvalidDraft
+                      ? "Fix JSON/Zod validation errors before publishing."
+                      : fixtures.length < 5
+                        ? `Add at least 5 regression fixtures (${fixtures.length}/5).`
+                        : "Run all fixtures and achieve 100% pass before publishing."}
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+          </div>
+        }
+      />
+
+      {/* Live Assigned Parser Status Bar */}
+      {selectedCycle && (
+        <Card className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Layers className="h-3.5 w-3.5 text-accent" />
+            <span className="font-semibold">Live Parser:</span>
+            {activeSummary ? (
+              <Badge variant="safe" className="font-mono text-[10px]">
+                v{activeSummary.version} · {activeSummary.variantKey}
+              </Badge>
+            ) : (
+              <Badge variant="warning" className="text-[10px]">
+                Unset — assign a template
+              </Badge>
+            )}
+            {activeSummary && missingCycleHosts.length === 0 ? (
+              <span className="inline-flex items-center gap-1 text-[11px] text-success-foreground">
+                <CheckCircle2 className="h-3 w-3" />
+                Host allowlist synced
+              </span>
+            ) : missingCycleHosts.length > 0 ? (
+              <Link
+                href="/admin/exam-cycles"
+                className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-foreground hover:bg-warning-soft"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                Add {missingCycleHosts.join(", ")} to Exam Cycle Allowed Hosts
+              </Link>
+            ) : null}
           </div>
 
-          {/* Right Pane: Router Auto-Detect + Inspect | Preview | Skeleton | Fixtures | Versions | Captures */}
-          <div className="min-w-0 space-y-4">
-            <RouterDiagnosticsBanner examCycleId={selectedCycleId} />
-            <Tabs
-              value={
-                [
-                  "inspect",
-                  "preview",
-                  "skeleton",
-                  "fixtures",
-                  "versions",
-                  "captures",
-                ].includes(rightTab)
-                  ? rightTab
-                  : "preview"
-              }
-              onValueChange={(v) => {
-                void setRightTab(v);
-                if (v === "skeleton" && sampleHtml.trim() && !skeletonResult) {
-                  skeletonMutation.mutate();
+          <div className="flex items-center gap-2">
+            {externalVersionChanged && activeVersionDetail && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 text-[11px]"
+                onClick={() =>
+                  hydrateFromActive(
+                    selectedCycleId,
+                    activeVersionDetail.profile.profileJson,
+                    activeVersionDetail.profile.id,
+                  )
                 }
-              }}
-              className="space-y-4"
+              >
+                Sync Draft with v{activeSummary?.version}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 text-[11px]"
+              onClick={() => setStrategyPickerOpen(true)}
             >
-              <TabsList className="grid w-full grid-cols-3 sm:grid-cols-6">
-                <TabsTrigger value="inspect" className="text-xs">
-                  Inspect
-                </TabsTrigger>
-                <TabsTrigger value="preview" className="text-xs">
-                  Preview
-                </TabsTrigger>
-                <TabsTrigger value="skeleton" className="text-xs">
-                  Skeleton
-                </TabsTrigger>
-                <TabsTrigger value="fixtures" className="text-xs">
-                  Fixtures ({fixtures.length})
-                </TabsTrigger>
-                <TabsTrigger value="versions" className="text-xs">
-                  Versions ({versionsData?.versions.length ?? 0})
-                </TabsTrigger>
-                <TabsTrigger value="captures" className="text-xs">
-                  Captures ({capturesData?.captures.length ?? 0})
-                </TabsTrigger>
-              </TabsList>
+              Switch Template
+            </Button>
+          </div>
+        </Card>
+      )}
 
-              <TabsContent value="inspect">
+      {/* Guided 4-Step Workflow Strip */}
+      <Card className="flex flex-wrap items-center gap-2 px-3 py-2 text-[11px]">
+        {(
+          [
+            {
+              num: 1,
+              label: sampleHtml.trim()
+                ? "Sample Loaded"
+                : "Load Sample (1 or 4 Parts)",
+              done: Boolean(sampleHtml.trim()),
+              onClick: () => setSampleExpanded(true),
+            },
+            {
+              num: 2,
+              label: activeSummary
+                ? `Template: ${activeSummary.variantKey}`
+                : "Choose Board Template",
+              done: Boolean(activeSummary),
+              onClick: () => setStrategyPickerOpen(true),
+            },
+            {
+              num: 3,
+              label: "Pick & Tune Selectors",
+              done: Boolean(sandboxResult?.ok),
+              onClick: () => void setRightTab("inspect"),
+            },
+            {
+              num: 4,
+              label: `Test & Publish (${fixtures.length}/5 fixtures)`,
+              done: Boolean(
+                regressionResult?.allPassed && fixtures.length >= 5,
+              ),
+              onClick: () =>
+                void setRightTab(fixtures.length >= 5 ? "fixtures" : "preview"),
+            },
+          ] as const
+        ).map((step, i) => (
+          <button
+            key={step.num}
+            type="button"
+            onClick={step.onClick}
+            className="flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 transition-colors hover:border-accent/60 hover:bg-surface-muted/60"
+          >
+            <span
+              className={
+                step.done
+                  ? "flex h-4 w-4 items-center justify-center rounded-full bg-success text-[9px] font-bold text-on-solid"
+                  : "flex h-4 w-4 items-center justify-center rounded-full bg-accent-soft text-[9px] font-bold text-accent"
+              }
+            >
+              {step.done ? "✓" : i + 1}
+            </span>
+            <span className="font-medium text-foreground">{step.label}</span>
+          </button>
+        ))}
+      </Card>
+
+      {/* Slim Single-Line Collapsible Sample Bar */}
+      <SampleInputBar
+        examCycleId={selectedCycleId}
+        captures={capturesData?.captures ?? []}
+        onAddAsFixture={handleAddAsFixture}
+      />
+
+      {(presetsError || templatesError || versionsError || capturesError) && (
+        <QueryErrorState
+          variant="inline"
+          error={
+            versionsError
+              ? versionsErrObj
+              : templatesError
+                ? templatesErrObj
+                : capturesError
+                  ? capturesErrObj
+                  : presetsErrObj
+          }
+          isRetrying={
+            presetsFetching ||
+            templatesFetching ||
+            versionsFetching ||
+            capturesFetching
+          }
+          onRetry={() => {
+            if (presetsError) void refetchPresets();
+            if (templatesError) void refetchTemplates();
+            if (versionsError) void refetchVersions();
+            if (capturesError) void refetchCaptures();
+          }}
+        />
+      )}
+
+      {/* Balanced Split Workspace (no dead whitespace) */}
+      <div className="grid items-start gap-4 lg:grid-cols-12">
+        {/* Left Pane: Visual Builder <-> Raw JSON */}
+        <div className="min-h-0 min-w-0 lg:col-span-5">
+          <VisualBuilder
+            onPickInSheet={handlePickInSheet}
+            onOpenStrategyPicker={() => setStrategyPickerOpen(true)}
+          />
+        </div>
+
+        {/* Right Pane: Preview | Inspect | Skeleton | Fixtures | Versions | Captures */}
+        <div className="flex min-h-0 min-w-0 flex-col lg:col-span-7">
+          <Tabs
+            value={
+              [
+                "inspect",
+                "preview",
+                "skeleton",
+                "fixtures",
+                "versions",
+                "captures",
+              ].includes(rightTab)
+                ? rightTab
+                : "preview"
+            }
+            onValueChange={(v) => {
+              void setRightTab(v);
+              if (v === "skeleton" && sampleHtml.trim() && !skeletonResult) {
+                skeletonMutation.mutate();
+              }
+            }}
+            className="flex min-h-0 flex-1 flex-col space-y-3"
+          >
+            <TabsList className="grid w-full shrink-0 grid-cols-3 sm:grid-cols-6">
+              <TabsTrigger value="preview" className="text-xs">
+                Preview
+              </TabsTrigger>
+              <TabsTrigger value="inspect" className="text-xs">
+                Inspect
+              </TabsTrigger>
+              <TabsTrigger value="skeleton" className="text-xs">
+                Skeleton
+              </TabsTrigger>
+              <TabsTrigger value="fixtures" className="text-xs">
+                Fixtures ({fixtures.length})
+              </TabsTrigger>
+              <TabsTrigger value="versions" className="text-xs">
+                Versions ({versionsData?.versions.length ?? 0})
+              </TabsTrigger>
+              <TabsTrigger value="captures" className="text-xs">
+                Captures ({capturesData?.captures.length ?? 0})
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent
+              value="inspect"
+              className="min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              <ErrorBoundary
+                scopeLabel="DOM Inspector"
+                compact
+                resetKeys={[selectedCycleId]}
+              >
                 <DomInspectorFrame />
-              </TabsContent>
+              </ErrorBoundary>
+            </TabsContent>
 
-              <TabsContent value="preview">
+            <TabsContent
+              value="preview"
+              className="min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              <ErrorBoundary
+                scopeLabel="Preview Diagnostics"
+                compact
+                resetKeys={[selectedCycleId]}
+              >
                 <PreviewDiagnostics
                   result={sandboxResult}
                   expectedSectionCounts={draftProfile.expectedSectionCounts}
                 />
-              </TabsContent>
+              </ErrorBoundary>
+            </TabsContent>
 
-              <TabsContent value="skeleton">
-                {skeletonResult ? (
-                  <Card className="space-y-2 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-sm font-semibold">
-                        Text-Free DOM Skeleton
-                      </h2>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="neutral" className="tabular-nums">
-                          {skeletonResult.lineCount} lines
-                        </Badge>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-[11px]"
-                          onClick={async () => {
-                            await navigator.clipboard.writeText(
-                              skeletonResult.skeleton,
-                            );
-                            toast.success("Copied DOM skeleton");
-                          }}
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy
-                        </Button>
-                      </div>
-                    </div>
-                    <pre className="max-h-[32rem] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed">
-                      {skeletonResult.skeleton}
-                    </pre>
-                  </Card>
-                ) : (
-                  <Card className="p-10 text-center text-xs text-muted-foreground">
-                    Load a sample sheet and click the{" "}
-                    <span className="font-semibold text-foreground">
-                      Skeleton
-                    </span>{" "}
-                    tab (or refresh) to generate a text-free structural outline.
-                  </Card>
-                )}
-              </TabsContent>
-
-              <TabsContent value="fixtures" className="space-y-4">
-                <Card className="space-y-3 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-sm font-semibold">
-                        Regression Suite ({fixtures.length}/10)
-                      </h2>
-                      <p className="text-[11px] text-muted-foreground">
-                        Publish gate requires 5–10 HTML fixtures passing 100%.
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={
-                        fixtures.length < 5 || regressionMutation.isPending
-                      }
-                      onClick={() => regressionMutation.mutate()}
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      {regressionMutation.isPending
-                        ? "Running..."
-                        : "Run All Fixtures"}
-                    </Button>
-                  </div>
-
-                  {regressionResult && (
-                    <div className="flex items-center justify-between rounded-lg border border-border bg-surface-muted/40 px-3 py-2 text-xs">
-                      <span className="font-semibold">
-                        Batch Result: {regressionResult.passCount}/
-                        {regressionResult.totalCount} Passed
-                      </span>
-                      <Badge
-                        variant={regressionResult.allPassed ? "safe" : "reach"}
-                      >
-                        {regressionResult.allPassed ? "GATE OPEN" : "BLOCKED"}
+            <TabsContent
+              value="skeleton"
+              className="min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              {skeletonResult ? (
+                <Card className="space-y-2 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">
+                      Text-Free DOM Skeleton
+                    </h2>
+                    <div className="flex items-center gap-2">
+                      <Badge variant="neutral" className="tabular-nums">
+                        {skeletonResult.lineCount} lines
                       </Badge>
-                    </div>
-                  )}
-
-                  <VirtualTable
-                    rows={fixtures}
-                    getRowKey={(f) => f.id}
-                    ariaLabel="Parser regression fixtures"
-                    heightClassName="h-64"
-                    emptyMessage="No fixtures loaded yet. Click 'Add as Fixture' in the Sample Sheet bar."
-                    onRowClick={(f) => setSelectedFixtureId(f.id)}
-                    columns={[
-                      {
-                        key: "id",
-                        header: "Fixture ID",
-                        width: "90px",
-                        render: (f) => (
-                          <span className="font-mono font-medium">{f.id}</span>
-                        ),
-                      },
-                      {
-                        key: "roll",
-                        header: "Expected Roll",
-                        width: "120px",
-                        render: (f) => (
-                          <span className="font-mono text-[11px]">
-                            {f.expectedRollNumber ?? "—"}
-                          </span>
-                        ),
-                      },
-                      {
-                        key: "qcount",
-                        header: "Exp. Qs",
-                        width: "70px",
-                        render: (f) => (
-                          <span className="tabular-nums">
-                            {f.expectedQuestionCount}
-                          </span>
-                        ),
-                      },
-                      {
-                        key: "result",
-                        header: "Last Result",
-                        width: "1fr",
-                        render: (f) => {
-                          const row = regressionResult?.results.find(
-                            (r) => r.id === f.id,
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(
+                            skeletonResult.skeleton,
                           );
-                          if (!row) {
-                            return (
-                              <span className="text-muted-foreground">
-                                Not run
-                              </span>
-                            );
-                          }
-                          return row.passed ? (
-                            <Badge variant="safe">
-                              <CheckCircle2 className="h-3 w-3" /> PASS
-                            </Badge>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-rose-600">
-                              <XCircle className="h-3.5 w-3.5 shrink-0" />{" "}
-                              {row.error}
-                            </span>
-                          );
-                        },
-                      },
-                      {
-                        key: "remove",
-                        header: "",
-                        width: "74px",
-                        align: "right",
-                        render: (f) => (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => removeFixture(f.id)}
-                          >
-                            Remove
-                          </Button>
-                        ),
-                      },
-                    ]}
-                  />
-
-                  {selectedFixture && selectedFixtureResult && (
-                    <div className="rounded-lg border border-border bg-background p-3 text-xs">
-                      <p className="font-semibold">
-                        Fixture Diff: {selectedFixture.id}
-                      </p>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                        <div>
-                          <p className="text-[10px] text-muted-foreground uppercase">
-                            Questions
-                          </p>
-                          <p className="font-mono tabular-nums">
-                            exp {selectedFixture.expectedQuestionCount} → got{" "}
-                            {selectedFixtureResult.questionCount}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-muted-foreground uppercase">
-                            Roll Number
-                          </p>
-                          <p className="font-mono">
-                            exp {selectedFixture.expectedRollNumber ?? "—"} →
-                            got {selectedFixtureResult.rollNumber ?? "—"}
-                          </p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] text-muted-foreground uppercase">
-                            Candidate Name
-                          </p>
-                          <p className="font-mono">
-                            exp {selectedFixture.expectedCandidateName ?? "—"} →
-                            got {selectedFixtureResult.candidateName ?? "—"}
-                          </p>
-                        </div>
-                      </div>
+                          toast.success("Copied DOM skeleton");
+                        }}
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </Button>
                     </div>
-                  )}
+                  </div>
+                  <pre className="max-h-[32rem] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed">
+                    {skeletonResult.skeleton}
+                  </pre>
                 </Card>
-              </TabsContent>
+              ) : (
+                <Card className="p-10 text-center text-xs text-muted-foreground">
+                  Load a sample sheet and click the{" "}
+                  <span className="font-semibold text-foreground">
+                    Skeleton
+                  </span>{" "}
+                  tab (or refresh) to generate a text-free structural outline.
+                </Card>
+              )}
+            </TabsContent>
 
-              <TabsContent value="versions">
+            <TabsContent
+              value="fixtures"
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1"
+            >
+              <Card className="space-y-3 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">
+                      Regression Suite ({fixtures.length}/10)
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      Publish gate requires 5–10 HTML fixtures passing 100%.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={
+                      fixtures.length < 5 || regressionMutation.isPending
+                    }
+                    onClick={() => regressionMutation.mutate()}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {regressionMutation.isPending
+                      ? "Running..."
+                      : "Run All Fixtures"}
+                  </Button>
+                </div>
+
+                {regressionResult && (
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-surface-muted/40 px-3 py-2 text-xs">
+                    <span className="font-semibold">
+                      Batch Result: {regressionResult.passCount}/
+                      {regressionResult.totalCount} Passed
+                    </span>
+                    <Badge
+                      variant={regressionResult.allPassed ? "safe" : "reach"}
+                    >
+                      {regressionResult.allPassed ? "GATE OPEN" : "BLOCKED"}
+                    </Badge>
+                  </div>
+                )}
+
                 <VirtualTable
-                  rows={versionsData?.versions ?? []}
-                  getRowKey={(v) => v.id}
-                  ariaLabel="Parser profile versions"
-                  heightClassName="h-80"
-                  emptyMessage="No parser versions published for this cycle yet."
+                  rows={fixtures}
+                  getRowKey={(f) => f.id}
+                  ariaLabel="Parser regression fixtures"
+                  heightClassName="h-64"
+                  emptyMessage="No fixtures loaded yet. Click 'Add as Fixture' in the Sample Sheet bar."
+                  onRowClick={(f) => setSelectedFixtureId(f.id)}
                   columns={[
                     {
-                      key: "version",
-                      header: "Version",
+                      key: "id",
+                      header: "Fixture ID",
+                      width: "90px",
+                      render: (f) => (
+                        <span className="font-mono font-medium">{f.id}</span>
+                      ),
+                    },
+                    {
+                      key: "roll",
+                      header: "Expected Roll",
                       width: "120px",
-                      render: (v) => (
-                        <span className="font-mono font-semibold">
-                          v{v.version}
-                          {selectedCycle?.activeParserProfileId === v.id && (
-                            <Badge variant="safe" className="ml-2">
-                              Active
-                            </Badge>
-                          )}
+                      render: (f) => (
+                        <span className="font-mono text-[11px]">
+                          {f.expectedRollNumber ?? "—"}
                         </span>
                       ),
                     },
                     {
-                      key: "fixtures",
-                      header: "Fixtures",
-                      width: "75px",
-                      render: (v) => (
+                      key: "qcount",
+                      header: "Exp. Qs",
+                      width: "70px",
+                      render: (f) => (
                         <span className="tabular-nums">
-                          {v.fixturePassCount}/{v.fixtureTotalCount}
+                          {f.expectedQuestionCount}
                         </span>
                       ),
                     },
                     {
-                      key: "notes",
-                      header: "Notes",
+                      key: "result",
+                      header: "Last Result",
                       width: "1fr",
-                      render: (v) => v.notes ?? "—",
+                      render: (f) => {
+                        const row = regressionResult?.results.find(
+                          (r) => r.id === f.id,
+                        );
+                        if (!row) {
+                          return (
+                            <span className="text-muted-foreground">
+                              Not run
+                            </span>
+                          );
+                        }
+                        return row.passed ? (
+                          <Badge variant="safe">
+                            <CheckCircle2 className="h-3 w-3" /> PASS
+                          </Badge>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-danger">
+                            <XCircle className="h-3.5 w-3.5 shrink-0" />{" "}
+                            {row.error}
+                          </span>
+                        );
+                      },
                     },
                     {
-                      key: "createdAt",
-                      header: "Created",
-                      width: "125px",
-                      render: (v) => (
-                        <span className="tabular-nums">
-                          {format(new Date(v.createdAt), "dd MMM, HH:mm")}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: "actions",
+                      key: "remove",
                       header: "",
-                      width: "180px",
+                      width: "74px",
                       align: "right",
-                      render: (v) => (
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() =>
-                              loadVersionIntoDraftMutation.mutate(v.id)
-                            }
-                          >
-                            Load
-                          </Button>
-                          {canPublish &&
-                            selectedCycle?.activeParserProfileId !== v.id && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setRollbackTarget(v)}
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                Rollback
-                              </Button>
-                            )}
-                        </div>
+                      render: (f) => (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => removeFixture(f.id)}
+                        >
+                          Remove
+                        </Button>
                       ),
                     },
                   ]}
                 />
-              </TabsContent>
 
-              <TabsContent value="captures">
-                <VirtualTable
-                  rows={capturesData?.captures ?? []}
-                  getRowKey={(c) => c.id}
-                  ariaLabel="Failed HTML captures"
-                  heightClassName="h-80"
-                  emptyMessage="No failed HTML captures recorded."
-                  columns={[
-                    {
-                      key: "roll",
-                      header: "Roll No.",
-                      width: "120px",
-                      render: (c) => (
-                        <span className="font-mono">{c.rollNumber ?? "—"}</span>
-                      ),
-                    },
-                    {
-                      key: "status",
-                      header: "Status",
-                      width: "90px",
-                      render: (c) => (
-                        <Badge variant="warning">{c.status}</Badge>
-                      ),
-                    },
-                    {
-                      key: "created",
-                      header: "Captured",
-                      width: "125px",
-                      render: (c) => (
-                        <span className="tabular-nums">
-                          {format(new Date(c.createdAt), "dd MMM, HH:mm")}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: "actions",
-                      header: "",
-                      width: "215px",
-                      align: "right",
-                      render: (c) => (
-                        <div className="flex justify-end gap-1">
-                          {c.rawHtmlStorageKey && (
+                {selectedFixture && selectedFixtureResult && (
+                  <div className="rounded-lg border border-border bg-background p-3 text-xs">
+                    <p className="font-semibold">
+                      Fixture Diff: {selectedFixture.id}
+                    </p>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase">
+                          Questions
+                        </p>
+                        <p className="font-mono tabular-nums">
+                          exp {selectedFixture.expectedQuestionCount} → got{" "}
+                          {selectedFixtureResult.questionCount}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase">
+                          Roll Number
+                        </p>
+                        <p className="font-mono">
+                          exp {selectedFixture.expectedRollNumber ?? "—"} → got{" "}
+                          {selectedFixtureResult.rollNumber ?? "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground uppercase">
+                          Candidate Name
+                        </p>
+                        <p className="font-mono">
+                          exp {selectedFixture.expectedCandidateName ?? "—"} →
+                          got {selectedFixtureResult.candidateName ?? "—"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Card>
+            </TabsContent>
+
+            <TabsContent
+              value="versions"
+              className="min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              <VirtualTable
+                rows={versionsData?.versions ?? []}
+                getRowKey={(v) => v.id}
+                ariaLabel="Parser profile versions"
+                heightClassName="h-[26rem]"
+                emptyMessage="No parser versions published for this cycle yet."
+                columns={[
+                  {
+                    key: "version",
+                    header: "Version & Strategy",
+                    width: "210px",
+                    render: (v) => (
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-semibold">
+                            v{v.version}
+                          </span>
+                          {selectedCycle?.activeParserProfileId === v.id && (
+                            <Badge variant="safe" className="text-[9px]">
+                              Assigned (Live)
+                            </Badge>
+                          )}
+                        </div>
+                        {(v.variantKey || v.strategyType) && (
+                          <p className="truncate font-mono text-[10px] text-muted-foreground">
+                            {v.variantKey ?? "default"}
+                            {v.strategyType ? ` · ${v.strategyType}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "fixtures",
+                    header: "Fixtures",
+                    width: "70px",
+                    render: (v) => (
+                      <span className="tabular-nums">
+                        {v.fixturePassCount}/{v.fixtureTotalCount}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "notes",
+                    header: "Notes",
+                    width: "1fr",
+                    render: (v) => v.notes ?? "—",
+                  },
+                  {
+                    key: "createdAt",
+                    header: "Created",
+                    width: "115px",
+                    render: (v) => (
+                      <span className="tabular-nums">
+                        {format(new Date(v.createdAt), "dd MMM, HH:mm")}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "actions",
+                    header: "",
+                    width: "225px",
+                    align: "right",
+                    render: (v) => (
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            loadVersionIntoDraftMutation.mutate(v.id)
+                          }
+                        >
+                          Load
+                        </Button>
+                        {canPublish &&
+                          selectedCycle?.activeParserProfileId !== v.id && (
                             <>
                               <Button
                                 size="sm"
                                 variant="default"
-                                disabled={loadCaptureMutation.isPending}
-                                onClick={() => loadCaptureMutation.mutate(c.id)}
+                                disabled={assignMutation.isPending}
+                                onClick={() =>
+                                  assignMutation.mutate({
+                                    source: "version",
+                                    sourceId: v.id,
+                                    label: v.variantKey ?? `v${v.version}`,
+                                  })
+                                }
                               >
-                                Load in Sandbox
+                                Set Active
                               </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                aria-label="Download unstripped capture HTML"
-                                onClick={async () => {
-                                  try {
-                                    await adminApi.downloadFailedCaptureHtml(
-                                      c.id,
-                                    );
-                                    toast.success(
-                                      "Downloaded unstripped capture (.html)",
-                                    );
-                                  } catch (err) {
-                                    toast.error(extractApiError(err).message);
-                                  }
-                                }}
+                                aria-label={`Rollback to v${v.version}`}
+                                onClick={() => setRollbackTarget(v)}
                               >
-                                <Download className="h-3.5 w-3.5" />
+                                <RotateCcw className="h-3 w-3" />
                               </Button>
                             </>
                           )}
-                        </div>
-                      ),
-                    },
-                  ]}
-                />
-              </TabsContent>
-            </Tabs>
-          </div>
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            </TabsContent>
+
+            <TabsContent
+              value="captures"
+              className="min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              <VirtualTable
+                rows={capturesData?.captures ?? []}
+                getRowKey={(c) => c.id}
+                ariaLabel="Failed HTML captures"
+                heightClassName="h-80"
+                emptyMessage="No failed HTML captures recorded."
+                columns={[
+                  {
+                    key: "roll",
+                    header: "Roll No.",
+                    width: "120px",
+                    render: (c) => (
+                      <span className="font-mono">{c.rollNumber ?? "—"}</span>
+                    ),
+                  },
+                  {
+                    key: "status",
+                    header: "Status",
+                    width: "90px",
+                    render: (c) => <Badge variant="warning">{c.status}</Badge>,
+                  },
+                  {
+                    key: "created",
+                    header: "Captured",
+                    width: "125px",
+                    render: (c) => (
+                      <span className="tabular-nums">
+                        {format(new Date(c.createdAt), "dd MMM, HH:mm")}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "actions",
+                    header: "",
+                    width: "215px",
+                    align: "right",
+                    render: (c) => (
+                      <div className="flex justify-end gap-1">
+                        {c.rawHtmlStorageKey && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="default"
+                              disabled={loadCaptureMutation.isPending}
+                              onClick={() => loadCaptureMutation.mutate(c.id)}
+                            >
+                              Load in Sandbox
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label="Download unstripped capture HTML"
+                              onClick={async () => {
+                                try {
+                                  await adminApi.downloadFailedCaptureHtml(
+                                    c.id,
+                                  );
+                                  toast.success(
+                                    "Downloaded unstripped capture (.html)",
+                                  );
+                                } catch (err) {
+                                  toast.error(extractApiError(err).message);
+                                }
+                              }}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            </TabsContent>
+          </Tabs>
         </div>
-
-        {/* Diff vs Active / Publish Confirmation Modal */}
-        <JsonDiffDialog
-          open={diffDialogMode !== null}
-          onOpenChange={(open) => !open && setDiffDialogMode(null)}
-          title={
-            diffDialogMode === "publish"
-              ? `Confirm Publish — Parser Profile v${nextVersionNum}`
-              : "Diff vs Active Parser Profile"
-          }
-          description={
-            diffDialogMode === "publish"
-              ? "Review the exact JSON diff against the currently active profile before publishing atomically."
-              : "Side-by-side comparison of the active pointer vs. your current draft."
-          }
-          activeLabel={activeVersion ? `v${activeVersion.version}` : "None"}
-          activeProfile={activeProfileBaseline}
-          draftProfile={draftProfile}
-          mode={diffDialogMode === "publish" ? "publish" : "diff"}
-          publishNotes={publishNotes}
-          onPublishNotesChange={setPublishNotes}
-          onConfirmPublish={() => publishMutation.mutate()}
-          publishing={publishMutation.isPending}
-        />
-
-        {/* Rollback Confirmation Dialog */}
-        <Dialog
-          open={Boolean(rollbackTarget)}
-          onOpenChange={(open) => !open && setRollbackTarget(null)}
-        >
-          <DialogContent>
-            <DialogTitle>Rollback Parser Profile</DialogTitle>
-            <DialogDescription>
-              Atomically point this exam cycle back to immutable parser version
-              v{rollbackTarget?.version} and invalidate cached profiles.
-            </DialogDescription>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setRollbackTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                disabled={rollbackMutation.isPending}
-                onClick={() =>
-                  rollbackTarget &&
-                  rollbackMutation.mutate(rollbackTarget.version)
-                }
-              >
-                Confirm Rollback
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
       </div>
-    </TooltipProvider>
+
+      {/* Tested Board Template Picker (Create / Edit / Delete / Assign) */}
+      <StrategyPickerDialog
+        open={strategyPickerOpen}
+        onOpenChange={setStrategyPickerOpen}
+        activeVariantKey={activeSummary?.variantKey ?? null}
+        canAssignLive={canPublish && Boolean(selectedCycleId)}
+        canManageTemplates={canPublish}
+        assigning={assignMutation.isPending}
+        mutatingTemplate={
+          createTemplateMutation.isPending ||
+          updateTemplateMutation.isPending ||
+          deleteTemplateMutation.isPending
+        }
+        draftProfile={draftProfile}
+        globalTemplates={globalTemplatesData?.templates ?? []}
+        presets={presetsData?.presets ?? []}
+        onAssignTemplateLive={(templateId, label) => {
+          assignMutation.mutate({
+            source: "template",
+            sourceId: templateId,
+            label,
+          });
+        }}
+        onLoadTemplateProfile={(profile, label) => {
+          loadProfile(profile, label);
+          toast.success(`Loaded "${label}" into draft editor`);
+        }}
+        onCreateTemplate={(payload, onDone) => {
+          createTemplateMutation.mutate(payload, { onSuccess: onDone });
+        }}
+        onUpdateTemplate={(templateId, payload, onDone) => {
+          updateTemplateMutation.mutate(
+            { templateId, payload },
+            { onSuccess: onDone },
+          );
+        }}
+        onDeleteTemplate={(templateId, onDone) => {
+          deleteTemplateMutation.mutate(templateId, { onSuccess: onDone });
+        }}
+      />
+
+      {/* Diff vs Active / Publish Confirmation Modal */}
+      <JsonDiffDialog
+        open={diffDialogMode !== null}
+        onOpenChange={(open) => !open && setDiffDialogMode(null)}
+        title={
+          diffDialogMode === "publish"
+            ? `Confirm Publish — Parser Profile v${nextVersionNum}`
+            : "Diff vs Active Parser Profile"
+        }
+        description={
+          diffDialogMode === "publish"
+            ? "Review the exact JSON diff against the currently active profile before publishing atomically."
+            : "Side-by-side comparison of the active pointer vs. your current draft."
+        }
+        activeLabel={activeVersion ? `v${activeVersion.version}` : "None"}
+        activeProfile={activeProfileBaseline}
+        draftProfile={draftProfile}
+        mode={diffDialogMode === "publish" ? "publish" : "diff"}
+        publishNotes={publishNotes}
+        onPublishNotesChange={setPublishNotes}
+        onConfirmPublish={() => publishMutation.mutate()}
+        publishing={publishMutation.isPending}
+      />
+
+      {/* Rollback Confirmation Dialog */}
+      <Dialog
+        open={Boolean(rollbackTarget)}
+        onOpenChange={(open) => !open && setRollbackTarget(null)}
+      >
+        <DialogContent>
+          <DialogTitle>Rollback Parser Profile</DialogTitle>
+          <DialogDescription>
+            Atomically point this exam cycle back to immutable parser version v
+            {rollbackTarget?.version} and invalidate cached profiles.
+          </DialogDescription>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRollbackTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={rollbackMutation.isPending}
+              onClick={() =>
+                rollbackTarget &&
+                rollbackMutation.mutate(rollbackTarget.version)
+              }
+            >
+              Confirm Rollback
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 

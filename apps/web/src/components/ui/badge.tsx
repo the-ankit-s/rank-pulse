@@ -9,12 +9,14 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantClasses: Record<BadgeVariant, string> = {
-  neutral: "bg-surface-muted text-foreground",
-  safe: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  borderline: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  reach: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-  warning: "bg-orange-500/15 text-orange-700 dark:text-orange-300",
-  info: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  neutral: "bg-surface-muted text-foreground border border-border/60",
+  safe: "bg-success-soft text-success-foreground border border-success-border/70",
+  borderline:
+    "bg-warning-soft text-warning-foreground border border-warning-border/70",
+  reach: "bg-danger-soft text-danger-foreground border border-danger-border/70",
+  warning:
+    "bg-warning-soft text-warning-foreground border border-warning-border/70",
+  info: "bg-info-soft text-info-foreground border border-info-border/70",
 };
 
 export function Badge({

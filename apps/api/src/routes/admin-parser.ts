@@ -1,7 +1,9 @@
 import {
   cloneGlobalTemplateSchema,
+  createGlobalTemplateSchema,
   type ParserFixtureCase,
   type ParserProfileConfig,
+  parserAssignSchema,
   parserPublishSchema,
   parserRegressionRequestSchema,
   parserRollbackSchema,
@@ -9,6 +11,7 @@ import {
   parserSandboxRequestSchema,
   parserSkeletonRequestSchema,
   parserTestFetchRequestSchema,
+  updateGlobalTemplateSchema,
   variantReorderSchema,
   variantRollbackSchema,
   variantUpdateSchema,
@@ -17,10 +20,11 @@ import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import { env } from "../env";
-import { fetchResponseSheetSafely, MAX_HTML_BYTES } from "../ingestion/fetcher";
+import { fetchResponseSheetSafely } from "../ingestion/fetcher";
 import { SsrfBlockedError } from "../ingestion/ssrf";
 import { readUnstrippedCapture, sha256Hex } from "../lib/capture-storage";
-import { and, desc, eq, getDb, schema } from "../lib/db";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/db";
+import { getRuntimeSettings } from "../lib/runtime-settings";
 import {
   type AuthVariables,
   getAuthUser,
@@ -163,6 +167,7 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
       async (c, { json }) => {
         const start = performance.now();
         try {
+          const { maxHtmlBytes } = await getRuntimeSettings();
           const result = await fetchResponseSheetSafely({
             url: json.url,
             allowedHosts: json.fetch.allowedHosts,
@@ -170,7 +175,7 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
             headers: json.fetch.allowedHeaders,
             encoding: json.fetch.encoding,
             retryCount: json.fetch.retryCount,
-            maxBytes: MAX_HTML_BYTES,
+            maxBytes: maxHtmlBytes,
             devLoopbackHosts:
               env.NODE_ENV !== "production"
                 ? env.DEV_ALLOWED_LOOPBACK_HOSTS
@@ -228,6 +233,8 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
           id: schema.parserProfiles.id,
           examCycleId: schema.parserProfiles.examCycleId,
           version: schema.parserProfiles.version,
+          strategyType: schema.parserProfiles.strategyType,
+          variantKey: schema.parserProfiles.variantKey,
           checksum: schema.parserProfiles.checksum,
           fixturePassCount: schema.parserProfiles.fixturePassCount,
           fixtureTotalCount: schema.parserProfiles.fixtureTotalCount,
@@ -257,6 +264,14 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
               failedFields: traced.failedFields ?? [],
               trace: traced.trace,
               durationMs: traced.durationMs,
+              ...(traced.partialQuestions
+                ? {
+                    questionCount: traced.partialQuestions.length,
+                    sampleQuestions: traced.partialQuestions,
+                    metadata: traced.partialMetadata,
+                    watermarkRollHint: traced.watermarkRollHint ?? null,
+                  }
+                : {}),
             },
             422,
           );
@@ -356,6 +371,296 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
         .where(eq(schema.parserProfiles.isGlobalTemplate, true))
         .orderBy(schema.parserProfiles.priority);
       return c.json({ templates });
+    },
+  )
+  .post(
+    "/global-templates",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: createGlobalTemplateSchema })(async (c, { json }) => {
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+      const checksum = sha256Hex(JSON.stringify(json.profile));
+
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({ id: schema.parserProfiles.id })
+          .from(schema.parserProfiles)
+          .where(
+            and(
+              eq(schema.parserProfiles.isGlobalTemplate, true),
+              eq(schema.parserProfiles.variantKey, json.variantKey),
+            ),
+          )
+          .limit(1);
+        if (existing) {
+          return {
+            conflict: `Template key "${json.variantKey}" already exists`,
+          };
+        }
+
+        const [inserted] = await tx
+          .insert(schema.parserProfiles)
+          .values({
+            examCycleId: null,
+            version: 1,
+            strategyType: json.profile.strategyType,
+            variantKey: json.variantKey,
+            priority: json.priority,
+            isGlobalTemplate: true,
+            fingerprint: json.profile.fingerprint ?? {
+              hostPatterns: [],
+              requiredSelectors: [],
+              forbiddenSelectors: [],
+              textMarkers: [],
+            },
+            profileJson: json.profile,
+            checksum,
+            fixturePassCount: 0,
+            fixtureTotalCount: 0,
+            notes: json.notes ?? null,
+            createdBy: actor.id,
+          })
+          .returning();
+        if (!inserted) {
+          return { error: "Failed to create template" };
+        }
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_TEMPLATE_CREATE",
+          targetType: "parser_template",
+          targetId: inserted.id,
+          beforeJson: null,
+          afterJson: {
+            id: inserted.id,
+            variantKey: inserted.variantKey,
+            strategyType: inserted.strategyType,
+            priority: inserted.priority,
+            checksum,
+          },
+          requestId,
+        });
+
+        return { template: inserted };
+      });
+
+      if ("conflict" in result) {
+        return c.json({ error: result.conflict }, 409);
+      }
+      if ("error" in result) {
+        return c.json({ error: result.error }, 500);
+      }
+      return c.json({ template: result.template }, 201);
+    }),
+  )
+  .patch(
+    "/global-templates/:templateId",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: updateGlobalTemplateSchema })(async (c, { json }) => {
+      const templateId = c.req.param("templateId") ?? "";
+      if (!uuidParamSchema.safeParse(templateId).success) {
+        return c.json({ error: "Invalid templateId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(schema.parserProfiles)
+          .where(
+            and(
+              eq(schema.parserProfiles.id, templateId),
+              eq(schema.parserProfiles.isGlobalTemplate, true),
+            ),
+          )
+          .limit(1);
+        if (!existing) return { notFound: true as const };
+
+        if (json.variantKey && json.variantKey !== existing.variantKey) {
+          const [dup] = await tx
+            .select({ id: schema.parserProfiles.id })
+            .from(schema.parserProfiles)
+            .where(
+              and(
+                eq(schema.parserProfiles.isGlobalTemplate, true),
+                eq(schema.parserProfiles.variantKey, json.variantKey),
+              ),
+            )
+            .limit(1);
+          if (dup) {
+            return {
+              conflict: `Template key "${json.variantKey}" already exists`,
+            };
+          }
+        }
+
+        const nextProfile = json.profile ?? existing.profileJson;
+        const nextChecksum = json.profile
+          ? sha256Hex(JSON.stringify(json.profile))
+          : existing.checksum;
+        const nextFingerprint = json.profile
+          ? (json.profile.fingerprint ?? {
+              hostPatterns: [],
+              requiredSelectors: [],
+              forbiddenSelectors: [],
+              textMarkers: [],
+            })
+          : existing.fingerprint;
+
+        const [updated] = await tx
+          .update(schema.parserProfiles)
+          .set({
+            ...(json.variantKey !== undefined
+              ? { variantKey: json.variantKey }
+              : {}),
+            ...(json.notes !== undefined ? { notes: json.notes } : {}),
+            ...(json.priority !== undefined ? { priority: json.priority } : {}),
+            ...(json.profile
+              ? {
+                  strategyType: json.profile.strategyType,
+                  profileJson: nextProfile,
+                  checksum: nextChecksum,
+                  fingerprint: nextFingerprint,
+                }
+              : {}),
+          })
+          .where(eq(schema.parserProfiles.id, templateId))
+          .returning();
+        if (!updated) return { notFound: true as const };
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_TEMPLATE_UPDATE",
+          targetType: "parser_template",
+          targetId: templateId,
+          beforeJson: {
+            variantKey: existing.variantKey,
+            notes: existing.notes,
+            priority: existing.priority,
+            checksum: existing.checksum,
+          },
+          afterJson: {
+            variantKey: updated.variantKey,
+            notes: updated.notes,
+            priority: updated.priority,
+            checksum: updated.checksum,
+          },
+          requestId,
+        });
+
+        return { template: updated };
+      });
+
+      if ("notFound" in result) {
+        return c.json({ error: "Global parser template not found" }, 404);
+      }
+      if ("conflict" in result) {
+        return c.json({ error: result.conflict }, 409);
+      }
+      return c.json({ template: result.template });
+    }),
+  )
+  .delete(
+    "/global-templates/:templateId",
+    requireRole("SUPER_ADMIN"),
+    async (c) => {
+      const templateId = c.req.param("templateId") ?? "";
+      if (!uuidParamSchema.safeParse(templateId).success) {
+        return c.json({ error: "Invalid templateId UUID" }, 400);
+      }
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(schema.parserProfiles)
+          .where(
+            and(
+              eq(schema.parserProfiles.id, templateId),
+              eq(schema.parserProfiles.isGlobalTemplate, true),
+            ),
+          )
+          .limit(1);
+        if (!existing) return { notFound: true as const };
+
+        const [refCycle] = await tx
+          .select({ id: schema.examCycles.id })
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.activeParserProfileId, templateId))
+          .limit(1);
+        const [refSub] = await tx
+          .select({ id: schema.submissions.id })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.matchedParserProfileId, templateId))
+          .limit(1);
+        const [refVar] = await tx
+          .select({ id: schema.examCycleParserVariants.id })
+          .from(schema.examCycleParserVariants)
+          .where(
+            eq(
+              schema.examCycleParserVariants.activeParserProfileId,
+              templateId,
+            ),
+          )
+          .limit(1);
+
+        if (refCycle || refSub || refVar) {
+          return {
+            inUse:
+              "Template is directly referenced by an exam cycle or submission and cannot be deleted",
+          };
+        }
+
+        await tx
+          .delete(schema.parserProfiles)
+          .where(eq(schema.parserProfiles.id, templateId));
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_TEMPLATE_DELETE",
+          targetType: "parser_template",
+          targetId: templateId,
+          beforeJson: {
+            variantKey: existing.variantKey,
+            strategyType: existing.strategyType,
+            notes: existing.notes,
+            checksum: existing.checksum,
+          },
+          afterJson: null,
+          requestId,
+        });
+
+        return { deleted: true as const, variantKey: existing.variantKey };
+      });
+
+      if ("notFound" in result) {
+        return c.json({ error: "Global parser template not found" }, 404);
+      }
+      if ("inUse" in result) {
+        return c.json({ error: result.inUse }, 409);
+      }
+      return c.json({
+        deleted: true,
+        templateId,
+        variantKey: result.variantKey,
+      });
     },
   )
   .post(
@@ -601,16 +906,23 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
       const requestId = c.res.headers.get("x-request-id") ?? null;
 
       await db.transaction(async (tx) => {
-        for (let i = 0; i < json.orderedVariantIds.length; i++) {
-          const vid = json.orderedVariantIds[i];
-          if (!vid) continue;
+        const validIds = json.orderedVariantIds.filter((vid): vid is string =>
+          Boolean(vid),
+        );
+        if (validIds.length > 0) {
+          const whenClauses = validIds.map(
+            (vid, idx) => sql`WHEN ${vid}::uuid THEN ${(idx + 1) * 10}`,
+          );
           await tx
             .update(schema.examCycleParserVariants)
-            .set({ priority: (i + 1) * 10, updatedAt: new Date() })
+            .set({
+              priority: sql`CASE ${schema.examCycleParserVariants.id} ${sql.join(whenClauses, sql` `)} ELSE ${schema.examCycleParserVariants.priority} END`,
+              updatedAt: new Date(),
+            })
             .where(
               and(
-                eq(schema.examCycleParserVariants.id, vid),
                 eq(schema.examCycleParserVariants.examCycleId, examCycleId),
+                inArray(schema.examCycleParserVariants.id, validIds),
               ),
             );
         }
@@ -830,32 +1142,6 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
         if (!inserted) return null;
 
         await tx
-          .insert(schema.examCycleParserVariants)
-          .values({
-            examCycleId: json.examCycleId,
-            variantKey: json.variantKey,
-            label:
-              json.label ?? `${json.variantKey} (${json.profile.strategyType})`,
-            activeParserProfileId: inserted.id,
-            priority: json.priority ?? 100,
-            enabled: true,
-          })
-          .onConflictDoUpdate({
-            target: [
-              schema.examCycleParserVariants.examCycleId,
-              schema.examCycleParserVariants.variantKey,
-            ],
-            set: {
-              activeParserProfileId: inserted.id,
-              ...(json.priority !== undefined
-                ? { priority: json.priority }
-                : {}),
-              ...(json.label ? { label: json.label } : {}),
-              updatedAt: new Date(),
-            },
-          });
-
-        await tx
           .update(schema.examCycles)
           .set({
             activeParserProfileId: inserted.id,
@@ -897,6 +1183,221 @@ export const adminParserRouter = new Hono<{ Variables: AuthVariables }>()
         },
         201,
       );
+    }),
+  )
+  .post(
+    "/assign",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: parserAssignSchema })(async (c, { json }) => {
+      if (json.source === "cycle" && json.sourceId === json.examCycleId) {
+        return c.json(
+          { error: "Source and target exam cycle must be different" },
+          400,
+        );
+      }
+
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const assigned = await db.transaction(async (tx) => {
+        const [cycle] = await tx
+          .select()
+          .from(schema.examCycles)
+          .where(eq(schema.examCycles.id, json.examCycleId))
+          .limit(1);
+        if (!cycle) return { error: "Exam cycle not found" as const };
+
+        let targetRow: typeof schema.parserProfiles.$inferSelect | undefined;
+        let reused = false;
+
+        if (json.source === "version") {
+          const [existing] = await tx
+            .select()
+            .from(schema.parserProfiles)
+            .where(
+              and(
+                eq(schema.parserProfiles.id, json.sourceId),
+                eq(schema.parserProfiles.examCycleId, json.examCycleId),
+                eq(schema.parserProfiles.isGlobalTemplate, false),
+              ),
+            )
+            .limit(1);
+          if (!existing) {
+            return {
+              error: "Parser version not found for this exam cycle" as const,
+            };
+          }
+          targetRow = existing;
+        } else {
+          let sourceProfile:
+            | typeof schema.parserProfiles.$inferSelect
+            | undefined;
+          let noteLabel = "";
+
+          if (json.source === "template") {
+            const [tpl] = await tx
+              .select()
+              .from(schema.parserProfiles)
+              .where(
+                and(
+                  eq(schema.parserProfiles.id, json.sourceId),
+                  eq(schema.parserProfiles.isGlobalTemplate, true),
+                ),
+              )
+              .limit(1);
+            sourceProfile = tpl;
+            if (tpl) {
+              noteLabel = `Assigned from global template "${tpl.variantKey}"`;
+            }
+          } else {
+            const [srcCycle] = await tx
+              .select()
+              .from(schema.examCycles)
+              .where(eq(schema.examCycles.id, json.sourceId))
+              .limit(1);
+            if (srcCycle?.activeParserProfileId) {
+              const [srcProfile] = await tx
+                .select()
+                .from(schema.parserProfiles)
+                .where(
+                  eq(schema.parserProfiles.id, srcCycle.activeParserProfileId),
+                )
+                .limit(1);
+              sourceProfile = srcProfile;
+              if (srcProfile) {
+                noteLabel = `Assigned from cycle "${srcCycle.name}" (v${srcProfile.version})`;
+              }
+            }
+          }
+
+          if (!sourceProfile) {
+            return {
+              error:
+                json.source === "template"
+                  ? ("Global parser template not found" as const)
+                  : ("Source cycle active parser profile not found" as const),
+            };
+          }
+
+          const [existingMatch] = await tx
+            .select()
+            .from(schema.parserProfiles)
+            .where(
+              and(
+                eq(schema.parserProfiles.examCycleId, json.examCycleId),
+                eq(schema.parserProfiles.isGlobalTemplate, false),
+                eq(schema.parserProfiles.checksum, sourceProfile.checksum),
+                eq(schema.parserProfiles.variantKey, sourceProfile.variantKey),
+              ),
+            )
+            .orderBy(desc(schema.parserProfiles.version))
+            .limit(1);
+
+          if (existingMatch) {
+            targetRow = existingMatch;
+            reused = true;
+          } else {
+            const [latest] = await tx
+              .select({ version: schema.parserProfiles.version })
+              .from(schema.parserProfiles)
+              .where(eq(schema.parserProfiles.examCycleId, json.examCycleId))
+              .orderBy(desc(schema.parserProfiles.version))
+              .limit(1);
+
+            const nextVersion = (latest?.version ?? 0) + 1;
+            const [inserted] = await tx
+              .insert(schema.parserProfiles)
+              .values({
+                examCycleId: json.examCycleId,
+                version: nextVersion,
+                strategyType: sourceProfile.strategyType,
+                variantKey: sourceProfile.variantKey,
+                priority: sourceProfile.priority,
+                isGlobalTemplate: false,
+                fingerprint: sourceProfile.fingerprint,
+                profileJson: sourceProfile.profileJson,
+                checksum: sourceProfile.checksum,
+                fixturePassCount: sourceProfile.fixturePassCount,
+                fixtureTotalCount: sourceProfile.fixtureTotalCount,
+                notes: json.notes?.trim() || noteLabel || null,
+                createdBy: actor.id,
+              })
+              .returning();
+            if (!inserted) {
+              return { error: "Failed to insert parser profile" as const };
+            }
+            targetRow = inserted;
+          }
+        }
+
+        const cycleHostSet = new Set(
+          cycle.allowedHosts.map((h) => h.trim().toLowerCase()),
+        );
+        const profileHosts = Array.isArray(
+          (targetRow.profileJson as { fetch?: { allowedHosts?: unknown } })
+            ?.fetch?.allowedHosts,
+        )
+          ? (
+              targetRow.profileJson as {
+                fetch: { allowedHosts: string[] };
+              }
+            ).fetch.allowedHosts
+          : [];
+        const missingAllowedHosts = profileHosts.filter(
+          (h) => !cycleHostSet.has(h.trim().toLowerCase()),
+        );
+
+        await tx
+          .update(schema.examCycles)
+          .set({
+            activeParserProfileId: targetRow.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.examCycles.id, json.examCycleId));
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "PARSER_PROFILE_ASSIGN",
+          targetType: "exam_cycle",
+          targetId: json.examCycleId,
+          beforeJson: {
+            activeParserProfileId: cycle.activeParserProfileId,
+          },
+          afterJson: {
+            activeParserProfileId: targetRow.id,
+            version: targetRow.version,
+            strategyType: targetRow.strategyType,
+            variantKey: targetRow.variantKey,
+            source: json.source,
+            sourceId: json.sourceId,
+            reused,
+          },
+          requestId,
+        });
+
+        return {
+          parserProfile: targetRow,
+          reused,
+          missingAllowedHosts,
+        };
+      });
+
+      if ("error" in assigned) {
+        return c.json({ error: assigned.error }, 404);
+      }
+
+      await invalidateParserProfileCache(json.examCycleId);
+      return c.json({
+        parserProfile: assigned.parserProfile,
+        reused: assigned.reused,
+        missingAllowedHosts: assigned.missingAllowedHosts,
+      });
     }),
   )
   .post(

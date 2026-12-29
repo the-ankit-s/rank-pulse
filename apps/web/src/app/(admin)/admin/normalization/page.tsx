@@ -3,85 +3,161 @@
 import {
   type GoldenRunResult,
   type GoldenTestCase,
-  NORMALIZATION_FUNCTIONS,
-  NORMALIZATION_VARIABLES,
   type NormalizationFormulaConfig,
+  type NormalizationFormulaSlot,
+  normalizationFormulaConfigSchema,
   type ShadowDryRunResult,
 } from "@repo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   CheckCircle2,
+  ChevronDown,
+  Copy,
+  Download,
+  GitCompareArrows,
+  History,
   Play,
-  Plus,
+  Rocket,
   RotateCcw,
-  Trash2,
-  XCircle,
+  SlidersHorizontal,
+  Sparkles,
+  Undo2,
+  Upload,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import {
   RequireAdminSection,
   useAdminContext,
 } from "@/components/admin/admin-shell";
+import { DryRunDiffPanel } from "@/components/admin/normalization-studio/dry-run-diff-panel";
+import {
+  createStarterConfig,
+  FormulaBuilder,
+} from "@/components/admin/normalization-studio/formula-builder";
+import { FormulaDiffDialog } from "@/components/admin/normalization-studio/formula-diff-dialog";
+import {
+  DEFAULT_GOLDEN_VARS,
+  GoldenTestsPanel,
+} from "@/components/admin/normalization-studio/golden-tests-panel";
+import {
+  getPresetCopy,
+  SLOT_DISPLAY,
+  STRATEGY_DISPLAY,
+} from "@/components/admin/normalization-studio/normalization-labels";
+import { NormalizationScheduleCard } from "@/components/admin/normalization-studio/normalization-schedule-card";
+import { SimpleNormalizationFlow } from "@/components/admin/normalization-studio/simple-normalization-flow";
+import { SwitchBackDialog } from "@/components/admin/normalization-studio/switch-back-dialog";
+import { VersionHistoryDrawer } from "@/components/admin/normalization-studio/version-history-drawer";
 import { VirtualTable } from "@/components/admin/virtual-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { QueryErrorState } from "@/components/ui/query-error-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { adminApi, type NormalizationVersionRow } from "@/lib/admin-api";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  type AdminExamCycle,
+  adminApi,
+  type GlobalFormulaTemplateRow,
+  type NormalizationVersionRow,
+} from "@/lib/admin-api";
 import { isSuperAdmin } from "@/lib/admin-rbac";
+import { downloadTextFile } from "@/lib/download";
 import { extractApiError } from "@/lib/http";
+import { cn, interactivePressClass } from "@/lib/utils";
 
-const DEFAULT_VARS = {
-  M_ij: "142.50000",
-  M_ti: "160.00000",
-  M_tg: "165.00000",
-  M_g: "120.00000",
-  M_q: "115.00000",
-  M_iq: "110.00000",
-  sd_shift: "18.00000",
-  sd_global: "20.00000",
-  pct_shift: "85.00000",
-  base_shift_mean: "120.00000",
-  max_marks: "200.00000",
-};
+const SLOTS: NormalizationFormulaSlot[] = [
+  "PRIMARY",
+  "SECONDARY_1",
+  "SECONDARY_2",
+];
 
-const DEFAULT_DRY_RUN_CANDIDATES = JSON.stringify(
+const DEFAULT_SYNTHETIC_JSON = JSON.stringify(
   [
     {
       id: "cand-1",
       shiftKey: "S1",
       shiftSampleCount: 120,
-      variables: { ...DEFAULT_VARS, M_ij: "150.00000" },
+      variables: { ...DEFAULT_GOLDEN_VARS, M_ij: "150.00000" },
     },
     {
       id: "cand-2",
       shiftKey: "S2",
       shiftSampleCount: 95,
-      variables: { ...DEFAULT_VARS, M_ij: "136.00000", M_iq: "105.00000" },
+      variables: {
+        ...DEFAULT_GOLDEN_VARS,
+        M_ij: "132.00000",
+        M_q: "100.00000",
+      },
     },
   ],
   null,
   2,
 );
+
+const DEFAULT_GOLDEN_CASES: GoldenTestCase[] = [
+  {
+    id: "SSC-EQ-1",
+    description:
+      "Worked example: S1 100.00000 (P=2/3) aligns with S2 120.00000 -> avg 110.00000",
+    shiftSampleCount: 100,
+    variables: { ...DEFAULT_GOLDEN_VARS, M_ij: "100.00000" },
+    shiftDistributions: [
+      { shiftKey: "S1", scores: ["80.00000", "100.00000", "120.00000"] },
+      { shiftKey: "S2", scores: ["100.00000", "120.00000", "140.00000"] },
+    ],
+    targetShiftKey: "S1",
+    targetRawScore: "100.00000",
+    expectedScore: "110.00000",
+    expectedPercentile: "0.6666667",
+  },
+];
+
+function extractConfigFromVersion(
+  ver: NormalizationVersionRow | undefined,
+): NormalizationFormulaConfig | null {
+  if (!ver) return null;
+  if (ver.config) return structuredClone(ver.config);
+  return {
+    strategyType: "algebraic_ast",
+    displayLabel: ver.displayLabel ?? ver.presetName ?? undefined,
+    presetName:
+      (ver.presetName as NormalizationFormulaConfig["presetName"]) ?? undefined,
+    expression: ver.expression,
+    topCohortPct: "0.10000",
+    baseShiftRule: "all_shifts_mean",
+    scope: "overall",
+    prorateDroppedQuestions: false,
+    roundingMode: "ROUND_HALF_UP",
+    decimalPlaces: 5,
+    scoreFloor: ver.scoreFloor,
+    scoreCeiling: ver.scoreCeiling,
+    minSampleCount: ver.minSampleCount,
+    zeroDivisionFallback: "raw_passthrough",
+    confidenceIntervalLevel: "95",
+    confidenceZ: "1.96000",
+  };
+}
 
 function NormalizationStudioContent() {
   const { user, selectedCycleId, selectedCycle, refetchCycles } =
@@ -89,730 +165,1185 @@ function NormalizationStudioContent() {
   const canPublish = isSuperAdmin(user.role);
   const queryClient = useQueryClient();
 
-  const [presetKey, setPresetKey] = useState("New");
-  const [expression, setExpression] = useState("M_ij + 0.00000");
-  const [scoreFloor, setScoreFloor] = useState("0.00000");
-  const [scoreCeiling, setScoreCeiling] = useState("200.00000");
-  const [minSampleCount, setMinSampleCount] = useState(30);
-  const [notes, setNotes] = useState("");
-  const [goldenCases, setGoldenCases] = useState<GoldenTestCase[]>([
-    {
-      id: "G1",
-      description: "Baseline exact score",
-      shiftSampleCount: 100,
-      variables: { ...DEFAULT_VARS },
-      expectedScore: "142.50000",
-    },
-  ]);
+  const [mode, setMode] = useState<"simple" | "expert">("simple");
+  const [formulaSlot, setFormulaSlot] =
+    useState<NormalizationFormulaSlot>("PRIMARY");
+  const [rightTab, setRightTab] = useState("preview");
+  const [draftConfig, setDraftConfig] = useState<NormalizationFormulaConfig>(
+    () => createStarterConfig("equipercentile"),
+  );
+  const [goldenCases, setGoldenCases] =
+    useState<GoldenTestCase[]>(DEFAULT_GOLDEN_CASES);
   const [goldenResult, setGoldenResult] = useState<GoldenRunResult | null>(
     null,
   );
-  const [dryRunJson, setDryRunJson] = useState(DEFAULT_DRY_RUN_CANDIDATES);
+  const [dryRunSource, setDryRunSource] = useState<"live" | "synthetic">(
+    "live",
+  );
+  const [syntheticJson, setSyntheticJson] = useState(DEFAULT_SYNTHETIC_JSON);
   const [dryRunResult, setDryRunResult] = useState<ShadowDryRunResult | null>(
     null,
   );
+  const [diffMode, setDiffMode] = useState<"diff" | "publish" | null>(null);
+  const [compareOverride, setCompareOverride] =
+    useState<NormalizationVersionRow | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [publishNotes, setPublishNotes] = useState("");
   const [rollbackTarget, setRollbackTarget] =
     useState<NormalizationVersionRow | null>(null);
+  const [autoVerify, setAutoVerify] = useState(false);
 
-  const { data: presetsData } = useQuery({
-    queryKey: ["analytics", "presets"],
-    queryFn: adminApi.getPresets,
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const hydratedKeyRef = useRef<string>("");
+
+  const {
+    data: templatesData,
+    isError: templatesError,
+    error: templatesErrObj,
+    refetch: refetchTemplates,
+    isFetching: templatesFetching,
+  } = useQuery({
+    queryKey: ["admin", "normalization", "global-templates"],
+    queryFn: adminApi.listGlobalFormulaTemplates,
   });
 
-  const { data: versionsData } = useQuery({
+  const {
+    data: versionsData,
+    isError: versionsError,
+    error: versionsErrObj,
+    refetch: refetchVersions,
+    isFetching: versionsFetching,
+  } = useQuery({
     queryKey: ["admin", "normalization", "versions", selectedCycleId],
     queryFn: () => adminApi.listNormalizationVersions(selectedCycleId),
     enabled: Boolean(selectedCycleId),
   });
 
-  const buildDraftConfig = (): NormalizationFormulaConfig => ({
-    presetName: presetKey as NormalizationFormulaConfig["presetName"],
-    expression,
-    scoreFloor: scoreFloor.trim() || null,
-    scoreCeiling: scoreCeiling.trim() || null,
-    minSampleCount,
-    confidenceZ: "1.96000",
-    notes: notes || undefined,
-  });
+  const slotVersions = useMemo(
+    () =>
+      (versionsData?.versions ?? []).filter(
+        (v) => v.formulaSlot === formulaSlot,
+      ),
+    [versionsData?.versions, formulaSlot],
+  );
+  const activeSlotFormulaId =
+    versionsData?.activeSlots?.[formulaSlot] ??
+    (formulaSlot === "PRIMARY"
+      ? (selectedCycle?.activeNormalizationFormulaId ?? null)
+      : null);
 
-  const clonePreset = (name: string) => {
-    setPresetKey(name);
-    const preset = presetsData?.presets[name];
-    if (!preset) return;
-    setExpression(preset.expression);
-    setScoreFloor(preset.scoreFloor ?? "");
-    setScoreCeiling(preset.scoreCeiling ?? "");
-    setMinSampleCount(preset.minSampleCount);
+  const activeVersion = slotVersions.find((v) => v.id === activeSlotFormulaId);
+  const previousVersion = slotVersions.find(
+    (v) => v.id !== activeSlotFormulaId,
+  );
+  const nextVersionNum =
+    (versionsData?.versions.reduce((m, v) => Math.max(m, v.version), 0) ?? 0) +
+    1;
+
+  const activeConfig = useMemo(
+    () => extractConfigFromVersion(activeVersion),
+    [activeVersion],
+  );
+
+  // Hydrate draft directly from active saved version when switching cycle or slot
+  // so we never show a false "Unsaved Changes" pill on initial page load.
+  useEffect(() => {
+    if (!selectedCycleId || !versionsData) return;
+    const hydrationKey = `${selectedCycleId}::${formulaSlot}::${activeSlotFormulaId ?? "unset"}`;
+    if (hydratedKeyRef.current === hydrationKey) return;
+    hydratedKeyRef.current = hydrationKey;
+
+    if (activeConfig) {
+      setDraftConfig(structuredClone(activeConfig));
+      const matchedTpl = templatesData?.templates.find(
+        (t) =>
+          t.config.strategyType === activeConfig.strategyType &&
+          t.goldenCases.length > 0,
+      );
+      if (matchedTpl) {
+        setGoldenCases(structuredClone(matchedTpl.goldenCases));
+      }
+    }
     setGoldenResult(null);
     setDryRunResult(null);
-    toast.success(`Cloned "${name}" preset`);
+  }, [
+    activeConfig,
+    activeSlotFormulaId,
+    formulaSlot,
+    selectedCycleId,
+    templatesData?.templates,
+    versionsData,
+  ]);
+
+  const updateDraft = useCallback((next: NormalizationFormulaConfig) => {
+    setDraftConfig(next);
+    setGoldenResult(null);
+    setDryRunResult(null);
+  }, []);
+
+  const applyTemplate = (tpl: GlobalFormulaTemplateRow) => {
+    setDraftConfig(structuredClone(tpl.config));
+    setGoldenCases(structuredClone(tpl.goldenCases));
+    setGoldenResult(null);
+    setDryRunResult(null);
+    const copy = getPresetCopy(tpl.slugKey, tpl.displayLabel, tpl.description);
+    toast.success(`Loaded "${copy.title}"`);
   };
 
+  const loadOfficialExample = () => {
+    const match = templatesData?.templates.find(
+      (t) =>
+        t.config.strategyType === draftConfig.strategyType &&
+        t.goldenCases.length > 0,
+    );
+    if (match) {
+      setGoldenCases(structuredClone(match.goldenCases));
+      setGoldenResult(null);
+      toast.success(`Loaded worked example for ${match.displayLabel}`);
+      return;
+    }
+    const fallback = templatesData?.templates[0];
+    if (fallback) {
+      setGoldenCases(structuredClone(fallback.goldenCases));
+      setGoldenResult(null);
+      toast.info(`Loaded example from ${fallback.displayLabel}`);
+    }
+  };
+
+  const handleCopyFromPrimary = () => {
+    const primaryId =
+      versionsData?.activeSlots?.PRIMARY ??
+      selectedCycle?.activeNormalizationFormulaId ??
+      null;
+    const primaryVer = versionsData?.versions.find((v) => v.id === primaryId);
+    const primaryCfg = extractConfigFromVersion(primaryVer);
+    if (!primaryCfg) {
+      toast.error("No Active Method (PRIMARY) published yet to copy from.");
+      return;
+    }
+    updateDraft(structuredClone(primaryCfg));
+    toast.success(
+      `Copied Active Method (v${primaryVer?.version}) into ${SLOT_DISPLAY[formulaSlot].name}`,
+    );
+  };
+
+  const syncAfterFormulaMutation = useCallback(
+    (formula: NormalizationVersionRow) => {
+      hydratedKeyRef.current = `${selectedCycleId}::${formula.formulaSlot}::${formula.id}`;
+      queryClient.setQueryData<{
+        examCycleId: string;
+        activeSlots: Record<NormalizationFormulaSlot, string | null>;
+        versions: NormalizationVersionRow[];
+      }>(["admin", "normalization", "versions", selectedCycleId], (old) => {
+        if (!old) return old;
+        const exists = old.versions.some((v) => v.id === formula.id);
+        return {
+          ...old,
+          activeSlots: {
+            ...old.activeSlots,
+            [formula.formulaSlot]: formula.id,
+          },
+          versions: exists
+            ? old.versions
+            : [formula, ...old.versions].sort((a, b) => b.version - a.version),
+        };
+      });
+
+      if (formula.formulaSlot === "PRIMARY") {
+        queryClient.setQueryData<{ examCycles: AdminExamCycle[] }>(
+          ["admin", "exam-cycles"],
+          (old) => {
+            if (!old) return old;
+            return {
+              examCycles: old.examCycles.map((c) =>
+                c.id === selectedCycleId
+                  ? { ...c, activeNormalizationFormulaId: formula.id }
+                  : c,
+              ),
+            };
+          },
+        );
+      }
+
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "normalization", "versions", selectedCycleId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "overview", selectedCycleId],
+      });
+      refetchCycles();
+    },
+    [queryClient, refetchCycles, selectedCycleId],
+  );
+
+  const runValidate = useCallback(
+    async (
+      cfg: NormalizationFormulaConfig,
+      cases: GoldenTestCase[],
+    ): Promise<GoldenRunResult> => {
+      try {
+        return await adminApi.validateNormalization(cfg, cases);
+      } catch (err) {
+        const apiErr = err as { data?: GoldenRunResult };
+        if (apiErr?.data && typeof apiErr.data === "object") {
+          return apiErr.data;
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
   const validateMutation = useMutation({
-    mutationFn: () =>
-      adminApi.validateNormalization(buildDraftConfig(), goldenCases),
+    mutationFn: () => runValidate(draftConfig, goldenCases),
     onSuccess: (res) => {
       setGoldenResult(res);
+      if (mode === "expert") setRightTab("tests");
+      if (res.passed) {
+        toast.success(
+          `Math Verified: ${res.totalCases}/${res.totalCases} matched (tol ${res.tolerance})`,
+        );
+      } else {
+        toast.error(
+          `Math Failed: ${res.failedCases}/${res.totalCases} test example(s) mismatched`,
+        );
+      }
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const runDryRunCall = useCallback(async (): Promise<ShadowDryRunResult> => {
+    if (dryRunSource === "synthetic") {
+      const candidates = JSON.parse(syntheticJson) as {
+        id: string;
+        shiftKey: string;
+        shiftSampleCount: number;
+        variables: GoldenTestCase["variables"];
+      }[];
+      return adminApi.dryRunNormalization({
+        source: "synthetic",
+        formulaSlot,
+        draftConfig,
+        activeConfig: activeConfig ?? undefined,
+        candidates,
+      });
+    }
+    return adminApi.dryRunNormalization({
+      source: "live",
+      examCycleId: selectedCycleId,
+      formulaSlot,
+      draftConfig,
+      activeConfig: activeConfig ?? undefined,
+    });
+  }, [
+    activeConfig,
+    draftConfig,
+    dryRunSource,
+    formulaSlot,
+    selectedCycleId,
+    syntheticJson,
+  ]);
+
+  const dryRunMutation = useMutation({
+    mutationFn: runDryRunCall,
+    onSuccess: (res) => {
+      setDryRunResult(res);
+      if (mode === "expert") setRightTab("preview");
       toast.success(
-        `Golden suite passed: ${res.totalCases}/${res.totalCases} (tol ${res.tolerance})`,
+        `Preview Ready: ${res.totalCandidates} clean sheet(s) simulated`,
       );
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
 
-  const dryRunMutation = useMutation({
-    mutationFn: () => {
-      const candidates = JSON.parse(dryRunJson) as {
-        id: string;
-        shiftKey: string;
-        shiftSampleCount: number;
-        variables: Record<string, string>;
-      }[];
-      const activeVersion = versionsData?.versions.find(
-        (v) => v.id === selectedCycle?.activeNormalizationFormulaId,
-      );
-      const activeConfig: NormalizationFormulaConfig = activeVersion
-        ? {
-            expression: activeVersion.expression,
-            scoreFloor: activeVersion.scoreFloor,
-            scoreCeiling: activeVersion.scoreCeiling,
-            minSampleCount: activeVersion.minSampleCount,
-            confidenceZ: "1.96000",
-          }
-        : buildDraftConfig();
-
-      return adminApi.dryRunNormalization({
-        draftConfig: buildDraftConfig(),
-        activeConfig,
-        candidates,
-      });
+  // Combined 1-click pipeline: 2. Verify Math -> 3. Preview Impact
+  const verifyAndPreviewMutation = useMutation({
+    mutationFn: async () => {
+      const gold = await runValidate(draftConfig, goldenCases);
+      if (!gold.passed) {
+        return { gold, dry: null };
+      }
+      const dry = selectedCycleId ? await runDryRunCall() : null;
+      return { gold, dry };
     },
-    onSuccess: (res) => {
-      setDryRunResult(res);
-      toast.success(
-        `Shadow dry-run complete (${res.totalCandidates} candidates)`,
-      );
+    onSuccess: ({ gold, dry }) => {
+      setGoldenResult(gold);
+      if (!gold.passed) {
+        if (mode === "expert") setRightTab("tests");
+        toast.error(
+          `Math Failed (${gold.failedCases}/${gold.totalCases}). Fix before going live.`,
+        );
+        return;
+      }
+      if (dry) {
+        setDryRunResult(dry);
+        if (mode === "expert") setRightTab("preview");
+        toast.success(
+          `Math Verified & Preview Ready (${dry.totalCandidates} sheet(s))`,
+        );
+      } else {
+        toast.success("Math Verified! Select an exam cycle to preview impact.");
+      }
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
 
   const publishMutation = useMutation({
-    mutationFn: () =>
-      adminApi.publishNormalization({
+    mutationFn: () => {
+      if (!dryRunResult?.snapshotDigest) {
+        throw new Error("Run Verify & Preview Impact before going live.");
+      }
+      return adminApi.publishNormalization({
         examCycleId: selectedCycleId,
-        config: buildDraftConfig(),
+        formulaSlot,
+        config: { ...draftConfig, notes: publishNotes.trim() || undefined },
         goldenCases,
-        shadowDryRunPassed: Boolean(dryRunResult),
-      }),
-    onSuccess: (res) => {
-      toast.success(`Published normalization formula v${res.formula.version}`);
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "normalization", "versions", selectedCycleId],
+        shadowDryRunPassed: true,
+        dryRunSnapshotDigest: dryRunResult.snapshotDigest,
       });
-      refetchCycles();
+    },
+    onSuccess: (res) => {
+      syncAfterFormulaMutation(res.formula);
+      setDiffMode(null);
+      setPublishNotes("");
+      toast.success(
+        `${SLOT_DISPLAY[res.formula.formulaSlot].name} is now live at v${res.formula.version}`,
+      );
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
 
   const rollbackMutation = useMutation({
-    mutationFn: (targetVersion: number) =>
-      adminApi.rollbackNormalization(selectedCycleId, targetVersion),
+    mutationFn: (target: NormalizationVersionRow) =>
+      adminApi.rollbackNormalization(
+        selectedCycleId,
+        target.version,
+        target.formulaSlot,
+      ),
     onSuccess: (res) => {
-      toast.success(`Rolled back formula to v${res.formula.version}`);
+      syncAfterFormulaMutation(res.formula);
       setRollbackTarget(null);
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "normalization", "versions", selectedCycleId],
-      });
-      refetchCycles();
+      toast.success(
+        `Switched ${SLOT_DISPLAY[res.formula.formulaSlot].name} back to v${res.formula.version}`,
+      );
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
 
-  const appendToken = (token: string) =>
-    setExpression(
-      (prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}${token}`,
-    );
+  // Optional debounced Auto-Verify in Expert Mode
+  useEffect(() => {
+    if (!autoVerify || mode !== "expert") return;
+    if (!normalizationFormulaConfigSchema.safeParse(draftConfig).success) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (!verifyAndPreviewMutation.isPending && !validateMutation.isPending) {
+        void runValidate(draftConfig, goldenCases)
+          .then((res) => setGoldenResult(res))
+          .catch(() => undefined);
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoVerify,
+    draftConfig,
+    goldenCases,
+    mode,
+    runValidate,
+    validateMutation.isPending,
+    verifyAndPreviewMutation.isPending,
+  ]);
 
-  const activeVersion = versionsData?.versions.find(
-    (v) => v.id === selectedCycle?.activeNormalizationFormulaId,
-  );
-  const previousVersion = versionsData?.versions.find(
-    (v) => v.id !== selectedCycle?.activeNormalizationFormulaId,
-  );
+  const unmetGates: string[] = [];
+  if (!selectedCycleId) unmetGates.push("Select an exam cycle");
+  if (!goldenResult?.passed) unmetGates.push("Verify Math (< 0.00001)");
+  if (!dryRunResult?.snapshotDigest) unmetGates.push("Preview Impact");
+  const canConfirmPublish = canPublish && unmetGates.length === 0;
+  const activeSlotMeta = SLOT_DISPLAY[formulaSlot];
+
+  const isDirty = useMemo(() => {
+    if (!activeConfig) return false;
+    return JSON.stringify(draftConfig) !== JSON.stringify(activeConfig);
+  }, [activeConfig, draftConfig]);
+
+  // Global keyboard shortcuts: Ctrl+Enter (Verify & Preview), Ctrl+/ (Simple <-> Expert), Ctrl+S (Go Live diff)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (!verifyAndPreviewMutation.isPending) {
+          verifyAndPreviewMutation.mutate();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        setMode((m) => (m === "simple" ? "expert" : "simple"));
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "s" &&
+        canConfirmPublish
+      ) {
+        e.preventDefault();
+        setDiffMode("publish");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canConfirmPublish, verifyAndPreviewMutation]);
+
+  const handleResetToActive = () => {
+    if (!activeConfig) return;
+    setDraftConfig(structuredClone(activeConfig));
+    setGoldenResult(null);
+    setDryRunResult(null);
+    toast.info(`Reverted draft to live ${activeSlotMeta.name}`);
+  };
+
+  const handleImportJson = () => {
+    try {
+      const parsed: unknown = JSON.parse(importJsonText);
+      const checked = normalizationFormulaConfigSchema.safeParse(parsed);
+      if (!checked.success) {
+        setImportError(
+          checked.error.issues
+            .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+            .join(" · "),
+        );
+        return;
+      }
+      updateDraft(checked.data);
+      setImportOpen(false);
+      setImportJsonText("");
+      setImportError(null);
+      toast.success("Imported formula JSON into draft");
+    } catch {
+      setImportError("Invalid JSON syntax.");
+    }
+  };
+
+  const pipelineSteps = [
+    {
+      num: 1,
+      title: "1. Setup",
+      done: Boolean(draftConfig.strategyType),
+      detail:
+        draftConfig.displayLabel ??
+        STRATEGY_DISPLAY[draftConfig.strategyType].name,
+      onClick: () => undefined,
+    },
+    {
+      num: 2,
+      title: "2. Verify Math",
+      done: Boolean(goldenResult?.passed),
+      detail: goldenResult
+        ? goldenResult.passed
+          ? `Math Verified (${goldenResult.totalCases}/${goldenResult.totalCases})`
+          : `Math Failed (${goldenResult.failedCases} issue)`
+        : "Check worked examples",
+      onClick: () => setRightTab("tests"),
+    },
+    {
+      num: 3,
+      title: "3. Preview Impact",
+      done: Boolean(dryRunResult?.snapshotDigest),
+      detail: dryRunResult
+        ? `Preview Ready (${dryRunResult.totalCandidates} sheets)`
+        : "Read-only live simulation",
+      onClick: () => setRightTab("preview"),
+    },
+  ];
+
+  const isChecking =
+    verifyAndPreviewMutation.isPending ||
+    validateMutation.isPending ||
+    dryRunMutation.isPending;
+
+  const activeSlotsMap: Record<NormalizationFormulaSlot, string | null> = {
+    PRIMARY:
+      versionsData?.activeSlots?.PRIMARY ??
+      selectedCycle?.activeNormalizationFormulaId ??
+      null,
+    SECONDARY_1: versionsData?.activeSlots?.SECONDARY_1 ?? null,
+    SECONDARY_2: versionsData?.activeSlots?.SECONDARY_2 ?? null,
+  };
 
   return (
     <div className="space-y-4">
       <AdminPageHeader
-        title="Normalization Formula Studio"
-        description="Clone built-in presets, edit the whitelisted AST, verify 5-decimal golden cases (< 0.00001 tolerance), and inspect shadow dry-run diffs."
+        title="Score Normalization"
+        description="4-step process: Setup → Verify Math → Preview Impact → Go Live. Switch back anytime."
         badge={
-          activeVersion ? (
-            <Badge variant="safe">
-              v{activeVersion.version}
-              {activeVersion.presetName ? ` · ${activeVersion.presetName}` : ""}{" "}
-              Active
-            </Badge>
-          ) : (
-            <Badge variant="warning">Unset</Badge>
-          )
-        }
-        secondaryAction={
-          canPublish && previousVersion ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeVersion ? (
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-2.5 py-0.5 text-[11px] font-medium text-success-foreground hover:opacity-90",
+                  interactivePressClass,
+                )}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                Live: {activeVersion.displayLabel ?? activeSlotMeta.name} (v
+                {activeVersion.version})
+              </button>
+            ) : (
+              <Badge variant="warning">
+                Not Set Up ({activeSlotMeta.name})
+              </Badge>
+            )}
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setRollbackTarget(previousVersion)}
+              className="h-6 gap-1 rounded-full px-2.5 text-[11px]"
+              tooltip="Open slide-over version history to compare or switch back"
+              onClick={() => setHistoryOpen(true)}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Rollback to v{previousVersion.version}
+              <History className="h-3 w-3" />
+              History ({slotVersions.length})
             </Button>
-          ) : undefined
+            {isDirty && (
+              <Badge variant="warning" className="text-[10px]">
+                Unsaved Changes
+              </Badge>
+            )}
+          </div>
+        }
+        secondaryAction={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Mode Switcher: Simple (Default) | Expert */}
+            <fieldset
+              aria-label="Normalization editor mode"
+              className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setMode("simple")}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors",
+                  mode === "simple"
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Sparkles className="h-3 w-3" />
+                Simple
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("expert")}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors",
+                  mode === "expert"
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                Expert
+              </button>
+            </fieldset>
+
+            {isDirty && activeConfig && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="gap-1"
+                onClick={handleResetToActive}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Revert
+              </Button>
+            )}
+
+            {mode === "expert" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDiffMode("diff")}
+                >
+                  <GitCompareArrows className="h-3.5 w-3.5" />
+                  Compare vs Live
+                </Button>
+                {canPublish && previousVersion && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRollbackTarget(previousVersion)}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Switch Back
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         }
         primaryAction={
-          <Button
-            size="sm"
-            onClick={() => validateMutation.mutate()}
-            disabled={validateMutation.isPending}
-          >
-            <Play className="h-3.5 w-3.5" />
-            Run Golden Suite
-          </Button>
+          mode === "expert" ? (
+            <div className="flex items-center gap-1.5">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => verifyAndPreviewMutation.mutate()}
+                    disabled={isChecking}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {isChecking ? "Checking..." : "Verify & Preview"}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Runs 2. Verify Math + 3. Preview Impact (Ctrl+Enter)
+                </TooltipContent>
+              </Tooltip>
+
+              {canPublish && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span>
+                      <Button
+                        size="sm"
+                        disabled={!canConfirmPublish}
+                        onClick={() => setDiffMode("publish")}
+                      >
+                        <Rocket className="h-3.5 w-3.5" />
+                        Go Live (v{nextVersionNum})
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  {unmetGates.length > 0 && (
+                    <TooltipContent>
+                      Next step: {unmetGates.join(" → ")}
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+              )}
+            </div>
+          ) : undefined
         }
       />
 
-      {/* Responsive 2-column split workspace */}
-      <div className="grid gap-5 xl:grid-cols-12">
-        {/* Left Pane: Preset Cloner & Whitelisted AST Editor */}
-        <div className="space-y-4 xl:col-span-5">
-          <Card className="space-y-4 p-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="norm-preset-select" className="text-xs">
-                  Clone Preset
-                </Label>
-                <Select value={presetKey} onValueChange={clonePreset}>
-                  <SelectTrigger
-                    id="norm-preset-select"
-                    className="h-8 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.keys(presetsData?.presets ?? { New: null }).map(
-                      (name) => (
-                        <SelectItem key={name} value={name}>
-                          {name}
-                        </SelectItem>
-                      ),
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="norm-min" className="text-xs">
-                  Min Sample Count
-                </Label>
-                <Input
-                  id="norm-min"
-                  type="number"
-                  className="h-8 text-xs tabular-nums"
-                  value={minSampleCount}
-                  onChange={(e) =>
-                    setMinSampleCount(Number(e.target.value) || 30)
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="norm-floor" className="text-xs">
-                  Score Floor
-                </Label>
-                <Input
-                  id="norm-floor"
-                  className="h-8 font-mono text-xs"
-                  value={scoreFloor}
-                  onChange={(e) => setScoreFloor(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="norm-ceil" className="text-xs">
-                  Score Ceiling
-                </Label>
-                <Input
-                  id="norm-ceil"
-                  className="h-8 font-mono text-xs"
-                  value={scoreCeiling}
-                  onChange={(e) => setScoreCeiling(e.target.value)}
-                />
-              </div>
-            </div>
+      {(templatesError || versionsError) && (
+        <QueryErrorState
+          variant="inline"
+          error={versionsError ? versionsErrObj : templatesErrObj}
+          isRetrying={versionsFetching || templatesFetching}
+          onRetry={() => {
+            if (templatesError) void refetchTemplates();
+            if (versionsError) void refetchVersions();
+          }}
+        />
+      )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="norm-expr" className="text-xs font-semibold">
-                Whitelisted Math AST Expression
-              </Label>
-              <Textarea
-                id="norm-expr"
-                className="min-h-32 font-mono text-xs"
-                value={expression}
-                onChange={(e) => {
-                  setExpression(e.target.value);
-                  setGoldenResult(null);
-                  setDryRunResult(null);
-                }}
-              />
-              <div className="flex flex-wrap gap-1 pt-1">
-                {NORMALIZATION_VARIABLES.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => appendToken(v)}
-                    className="rounded border border-border bg-background px-2 py-0.5 font-mono text-[11px] hover:bg-surface-muted"
-                  >
-                    {v}
-                  </button>
-                ))}
-                {NORMALIZATION_FUNCTIONS.map((fn) => (
-                  <button
-                    key={fn}
-                    type="button"
-                    onClick={() => appendToken(`${fn}(`)}
-                    className="rounded border border-accent/30 bg-accent/10 px-2 py-0.5 font-mono text-[11px] hover:bg-accent/20"
-                  >
-                    {fn}()
-                  </button>
-                ))}
-              </div>
-            </div>
-          </Card>
+      <NormalizationScheduleCard
+        examCycleId={selectedCycleId}
+        canEdit={canPublish}
+        onRebuilt={() => {
+          void refetchCycles();
+          void queryClient.invalidateQueries({
+            queryKey: ["admin", "normalization-versions"],
+          });
+        }}
+      />
 
-          <Card className="space-y-3 p-4">
-            <Label htmlFor="dry-run-json" className="text-xs font-semibold">
-              Sample Candidates JSON (for Shadow Dry-Run)
-            </Label>
-            <Textarea
-              id="dry-run-json"
-              className="min-h-44 font-mono text-xs"
-              value={dryRunJson}
-              onChange={(e) => setDryRunJson(e.target.value)}
-            />
-            <div className="flex flex-wrap items-center gap-2">
+      {/* SIMPLE MODE — Calm Guided 4-Stage Experience */}
+      {mode === "simple" ? (
+        <SimpleNormalizationFlow
+          examBody={selectedCycle?.examBody}
+          templates={templatesData?.templates ?? []}
+          draftConfig={draftConfig}
+          onSelectTemplate={applyTemplate}
+          onUpdateConfig={updateDraft}
+          goldenResult={goldenResult}
+          dryRunResult={dryRunResult}
+          checking={isChecking}
+          onVerifyAndPreview={() => verifyAndPreviewMutation.mutate()}
+          activeVersion={activeVersion}
+          previousVersion={previousVersion}
+          versionCount={slotVersions.length}
+          isDirty={isDirty}
+          nextVersionNum={nextVersionNum}
+          canPublish={canPublish}
+          publishNotes={publishNotes}
+          onPublishNotesChange={setPublishNotes}
+          onOpenGoLive={() => {
+            setCompareOverride(null);
+            setDiffMode("publish");
+          }}
+          onSwitchBack={(target) => {
+            setHistoryOpen(false);
+            setRollbackTarget(target);
+          }}
+          onOpenHistory={() => setHistoryOpen(true)}
+          onOpenExpert={() => setMode("expert")}
+        />
+      ) : (
+        /* EXPERT MODE — Full Technical Workbench with Accelerators */
+        <div className="space-y-4">
+          {/* 4-Stage Process Pipeline */}
+          <div className="grid gap-2.5 md:grid-cols-3">
+            {pipelineSteps.map((step) => (
+              <button
+                key={step.num}
+                type="button"
+                onClick={step.onClick}
+                className={cn(
+                  "flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left",
+                  interactivePressClass,
+                  step.done
+                    ? "border-success-border bg-success-soft/60"
+                    : "border-border bg-surface hover:border-accent/50",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums",
+                    step.done
+                      ? "bg-success text-on-solid"
+                      : "bg-surface-muted text-muted-foreground",
+                  )}
+                >
+                  {step.done ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : (
+                    step.num
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-foreground">
+                    {step.title}
+                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {step.detail}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Slot Tabs + Unified Technical Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Tabs
+              value={formulaSlot}
+              onValueChange={(v) => {
+                setFormulaSlot(v as NormalizationFormulaSlot);
+                setDryRunResult(null);
+              }}
+            >
+              <TabsList>
+                {SLOTS.map((slot) => {
+                  const meta = SLOT_DISPLAY[slot];
+                  const id =
+                    versionsData?.activeSlots?.[slot] ??
+                    (slot === "PRIMARY"
+                      ? (selectedCycle?.activeNormalizationFormulaId ?? null)
+                      : null);
+                  const ver = versionsData?.versions.find((v) => v.id === id);
+                  return (
+                    <Tooltip key={slot}>
+                      <TooltipTrigger asChild>
+                        <TabsTrigger value={slot} className="gap-1.5 text-xs">
+                          <span>{meta.name}</span>
+                          {ver ? (
+                            <Badge
+                              variant="safe"
+                              className="px-1.5 py-0 font-mono text-[9px]"
+                            >
+                              v{ver.version}
+                            </Badge>
+                          ) : (
+                            <span className="text-[10px] text-muted-foreground">
+                              unset
+                            </span>
+                          )}
+                        </TabsTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <span className="font-mono text-[10px]">
+                          Slot key: {meta.techKey}
+                        </span>
+                      </TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" className="gap-1">
+                    Exam Presets
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="w-80">
+                  <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                    Official Board Exam Presets
+                  </DropdownMenuLabel>
+                  {(templatesData?.templates ?? []).map((tpl) => {
+                    const copy = getPresetCopy(
+                      tpl.slugKey,
+                      tpl.displayLabel,
+                      tpl.description,
+                    );
+                    return (
+                      <DropdownMenuItem
+                        key={tpl.slugKey}
+                        onClick={() => applyTemplate(tpl)}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold">
+                              {copy.title}
+                            </span>
+                            <Badge variant="neutral" className="text-[9px]">
+                              {tpl.board}
+                            </Badge>
+                          </div>
+                          <p className="truncate font-mono text-[10px] text-muted-foreground">
+                            {tpl.config.strategyType}
+                          </p>
+                        </div>
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {formulaSlot !== "PRIMARY" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleCopyFromPrimary}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy Active
+                </Button>
+              )}
+
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => dryRunMutation.mutate()}
-                disabled={dryRunMutation.isPending}
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(JSON.stringify(draftConfig, null, 2))
+                    .then(() => toast.success("Copied config JSON"));
+                }}
               >
-                <Play className="h-3.5 w-3.5" />
-                Run Shadow Dry-Run
+                <Copy className="h-3.5 w-3.5" />
+                JSON
               </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setImportJsonText(JSON.stringify(draftConfig, null, 2));
+                  setImportError(null);
+                  setImportOpen(true);
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Import
+              </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  downloadTextFile(
+                    `normalization-${formulaSlot.toLowerCase()}.json`,
+                    JSON.stringify(draftConfig, null, 2),
+                    "application/json;charset=utf-8",
+                  )
+                }
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export
+              </Button>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-medium">
+                <input
+                  type="checkbox"
+                  checked={autoVerify}
+                  onChange={(e) => setAutoVerify(e.target.checked)}
+                  className="accent-accent"
+                />
+                Auto-Verify
+              </label>
             </div>
-            {canPublish && selectedCycleId && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-                <Input
-                  id="norm-release-notes"
-                  name="notes"
-                  aria-label="Formula release notes"
-                  className="h-8 flex-1 text-xs"
-                  placeholder="Release notes (optional)"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  disabled={
-                    !goldenResult?.passed ||
-                    !dryRunResult ||
-                    publishMutation.isPending
-                  }
-                  onClick={() => publishMutation.mutate()}
-                >
-                  {publishMutation.isPending
-                    ? "Publishing..."
-                    : "Publish Formula"}
-                </Button>
-              </div>
-            )}
-          </Card>
-        </div>
+          </div>
 
-        {/* Right Pane: Golden Tests, Shadow Dry-Run Results & Versions */}
-        <div className="min-w-0 xl:col-span-7">
-          <Tabs defaultValue="golden" className="space-y-4">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="golden" className="text-xs">
-                Golden Tests ({goldenCases.length})
-              </TabsTrigger>
-              <TabsTrigger value="dry-run" className="text-xs">
-                Dry-Run Diff
-              </TabsTrigger>
-              <TabsTrigger value="versions" className="text-xs">
-                Versions ({versionsData?.versions.length ?? 0})
-              </TabsTrigger>
-            </TabsList>
+          {/* Split Workspace */}
+          <div className="grid items-start gap-4 xl:grid-cols-12">
+            <div className="min-w-0 xl:col-span-5">
+              <FormulaBuilder config={draftConfig} onChange={updateDraft} />
+            </div>
 
-            <TabsContent value="golden" className="space-y-4">
-              <Card className="space-y-3 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold">
-                    5-Decimal Golden-Dataset Tests (Tolerance 0.00001)
-                  </h2>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setGoldenCases((prev) => [
-                          ...prev,
-                          {
-                            id: `G${prev.length + 1}`,
-                            description: "Custom golden case",
-                            shiftSampleCount: 100,
-                            variables: { ...DEFAULT_VARS },
-                            expectedScore: "142.50000",
-                          },
-                        ])
-                      }
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Case
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => validateMutation.mutate()}
-                      disabled={validateMutation.isPending}
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      Run
-                    </Button>
-                  </div>
-                </div>
+            <div className="min-w-0 xl:col-span-7">
+              <Tabs
+                value={rightTab}
+                onValueChange={setRightTab}
+                className="space-y-3"
+              >
+                <TabsList className="grid w-full grid-cols-3">
+                  <TabsTrigger value="tests" className="text-xs">
+                    Accuracy Tests ({goldenCases.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="preview" className="text-xs">
+                    Impact Preview
+                  </TabsTrigger>
+                  <TabsTrigger value="versions" className="text-xs">
+                    Versions &amp; Rollback ({slotVersions.length})
+                  </TabsTrigger>
+                </TabsList>
 
-                <VirtualTable
-                  rows={goldenCases}
-                  getRowKey={(g) => g.id}
-                  ariaLabel="Golden dataset test cases"
-                  heightClassName="h-80"
-                  columns={[
-                    {
-                      key: "id",
-                      header: "ID",
-                      width: "64px",
-                      render: (g) => <span className="font-mono">{g.id}</span>,
-                    },
-                    {
-                      key: "mij",
-                      header: "M_ij",
-                      width: "110px",
-                      render: (g, idx) => (
-                        <Input
-                          id={`golden-mij-${g.id}`}
-                          name={`golden-mij-${g.id}`}
-                          aria-label={`Raw score M_ij for ${g.id}`}
-                          className="h-7 font-mono text-xs"
-                          value={g.variables.M_ij}
-                          onChange={(e) => {
-                            const value = e.target.value;
-                            setGoldenCases((prev) =>
-                              prev.map((row, i) =>
-                                i === idx
-                                  ? {
-                                      ...row,
-                                      variables: {
-                                        ...row.variables,
-                                        M_ij: value,
-                                      },
-                                    }
-                                  : row,
-                              ),
-                            );
-                          }}
-                        />
-                      ),
-                    },
-                    {
-                      key: "expected",
-                      header: "Expected",
-                      width: "115px",
-                      render: (g, idx) => (
-                        <Input
-                          id={`golden-expected-${g.id}`}
-                          name={`golden-expected-${g.id}`}
-                          aria-label={`Expected normalized score for ${g.id}`}
-                          className="h-7 font-mono text-xs"
-                          value={g.expectedScore}
-                          onChange={(e) => {
-                            const value = e.target.value;
-                            setGoldenCases((prev) =>
-                              prev.map((row, i) =>
-                                i === idx
-                                  ? { ...row, expectedScore: value }
-                                  : row,
-                              ),
-                            );
-                          }}
-                        />
-                      ),
-                    },
-                    {
-                      key: "actual",
-                      header: "Actual / Diff",
-                      width: "1fr",
-                      render: (g) => {
-                        const row = goldenResult?.results.find(
-                          (r) => r.id === g.id,
-                        );
-                        if (!row)
-                          return (
-                            <span className="text-muted-foreground">
-                              Pending
-                            </span>
-                          );
-                        return (
-                          <span className="inline-flex items-center gap-1.5 font-mono">
-                            {row.passed ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                            ) : (
-                              <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                            )}
-                            {row.actualScore} (Δ {row.absDiff})
-                          </span>
-                        );
-                      },
-                    },
-                    {
-                      key: "del",
-                      header: "",
-                      width: "52px",
-                      align: "right",
-                      render: (g) => (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={goldenCases.length <= 1}
-                          onClick={() =>
-                            setGoldenCases((prev) =>
-                              prev.filter((r) => r.id !== g.id),
-                            )
-                          }
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      ),
-                    },
-                  ]}
-                />
-              </Card>
-            </TabsContent>
+                <TabsContent value="tests">
+                  <GoldenTestsPanel
+                    config={draftConfig}
+                    goldenCases={goldenCases}
+                    goldenResult={goldenResult}
+                    onChangeCases={(next) => {
+                      setGoldenCases(next);
+                      setGoldenResult(null);
+                    }}
+                    onLoadOfficialExample={loadOfficialExample}
+                  />
+                </TabsContent>
 
-            <TabsContent value="dry-run" className="space-y-4">
-              {!dryRunResult && (
-                <Card className="p-10 text-center text-xs text-muted-foreground">
-                  Click{" "}
-                  <span className="font-semibold text-foreground">
-                    Run Shadow Dry-Run
-                  </span>{" "}
-                  in the left pane to preview top-10/top-100 rank churn, max
-                  rank delta, and shift-level deltas before publishing.
-                </Card>
-              )}
+                <TabsContent value="preview">
+                  <DryRunDiffPanel
+                    source={dryRunSource}
+                    onSourceChange={(s) => {
+                      setDryRunSource(s);
+                      setDryRunResult(null);
+                    }}
+                    examCycleName={selectedCycle?.name ?? ""}
+                    syntheticJson={syntheticJson}
+                    onSyntheticJsonChange={(v) => {
+                      setSyntheticJson(v);
+                      setDryRunResult(null);
+                    }}
+                    dryRunResult={dryRunResult}
+                    running={dryRunMutation.isPending}
+                    onRunDryRun={() => dryRunMutation.mutate()}
+                  />
+                </TabsContent>
 
-              {dryRunResult && (
-                <div className="space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-4">
-                    <Card className="p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Top 10 Churn
-                      </div>
-                      <div className="mt-1 font-mono text-base font-semibold">
-                        {dryRunResult.top10RankChurn}
-                      </div>
-                    </Card>
-                    <Card className="p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Top 100 Churn
-                      </div>
-                      <div className="mt-1 font-mono text-base font-semibold">
-                        {dryRunResult.top100RankChurn}
-                      </div>
-                    </Card>
-                    <Card className="p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Max Rank Delta
-                      </div>
-                      <div className="mt-1 font-mono text-base font-semibold">
-                        {dryRunResult.maxRankDelta}
-                      </div>
-                    </Card>
-                    <Card className="p-3">
-                      <div className="text-[11px] text-muted-foreground">
-                        Percentile Flips
-                      </div>
-                      <div className="mt-1 font-mono text-base font-semibold">
-                        {dryRunResult.percentileFlips}
-                      </div>
-                    </Card>
-                  </div>
-
+                <TabsContent value="versions">
                   <VirtualTable
-                    rows={dryRunResult.shiftDiffs}
-                    getRowKey={(s) => s.shiftKey}
-                    ariaLabel="Shadow dry-run shift diffs"
-                    heightClassName="h-52"
+                    rows={slotVersions}
+                    getRowKey={(v) => v.id}
+                    ariaLabel={`${activeSlotMeta.name} saved versions`}
+                    heightClassName="h-[24rem]"
+                    emptyMessage={`No versions saved in ${activeSlotMeta.name} yet.`}
                     columns={[
                       {
-                        key: "shift",
-                        header: "Shift",
+                        key: "version",
+                        header: "Version",
+                        width: "150px",
+                        render: (v) => (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-semibold">
+                              v{v.version}
+                            </span>
+                            {activeSlotFormulaId === v.id && (
+                              <Badge variant="safe" className="text-[9px]">
+                                Live
+                              </Badge>
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: "strategy",
+                        header: "Method",
+                        width: "1fr",
+                        render: (v) => (
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">
+                              {v.displayLabel ??
+                                v.presetName ??
+                                STRATEGY_DISPLAY[v.strategyType].name}
+                            </p>
+                            <p className="truncate font-mono text-[10px] text-muted-foreground">
+                              {v.strategyType}
+                            </p>
+                          </div>
+                        ),
+                      },
+                      {
+                        key: "created",
+                        header: "Saved",
                         width: "120px",
-                        render: (s) => s.shiftKey,
-                      },
-                      {
-                        key: "count",
-                        header: "Count",
-                        width: "80px",
-                        render: (s) => s.candidateCount,
-                      },
-                      {
-                        key: "mean",
-                        header: "Mean Δ",
-                        width: "110px",
-                        render: (s) => (
-                          <span className="font-mono">{s.meanDelta}</span>
-                        ),
-                      },
-                      {
-                        key: "min",
-                        header: "Min Δ",
-                        width: "110px",
-                        render: (s) => (
-                          <span className="font-mono">
-                            {s.minNormalizedDelta}
+                        render: (v) => (
+                          <span className="tabular-nums">
+                            {format(new Date(v.createdAt), "dd MMM, HH:mm")}
                           </span>
                         ),
                       },
                       {
-                        key: "max",
-                        header: "Max Δ",
-                        width: "110px",
-                        render: (s) => (
-                          <span className="font-mono">
-                            {s.maxNormalizedDelta}
-                          </span>
-                        ),
-                      },
-                      {
-                        key: "sample",
-                        header: "Sample",
-                        width: "100px",
-                        render: (s) => (
-                          <Badge variant={s.lowSample ? "warning" : "safe"}>
-                            {s.lowSample ? "LOW_SAMPLE" : "OK"}
-                          </Badge>
+                        key: "actions",
+                        header: "",
+                        width: "165px",
+                        align: "right",
+                        render: (v) => (
+                          <div className="flex justify-end gap-1">
+                            {v.config && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  if (v.config) updateDraft(v.config);
+                                  toast.success(
+                                    `Loaded v${v.version} into draft`,
+                                  );
+                                }}
+                              >
+                                Load
+                              </Button>
+                            )}
+                            {canPublish && activeSlotFormulaId !== v.id && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setRollbackTarget(v)}
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Switch Back
+                              </Button>
+                            )}
+                          </div>
                         ),
                       },
                     ]}
                   />
-                </div>
-              )}
-            </TabsContent>
+                </TabsContent>
+              </Tabs>
+            </div>
+          </div>
 
-            <TabsContent value="versions">
-              <VirtualTable
-                rows={versionsData?.versions ?? []}
-                getRowKey={(v) => v.id}
-                ariaLabel="Normalization formula versions"
-                heightClassName="h-72"
-                emptyMessage="No normalization formulas published for this cycle yet."
-                columns={[
-                  {
-                    key: "version",
-                    header: "Version",
-                    width: "120px",
-                    render: (v) => (
-                      <span className="font-mono font-semibold">
-                        v{v.version}
-                        {selectedCycle?.activeNormalizationFormulaId ===
-                          v.id && (
-                          <Badge variant="safe" className="ml-2">
-                            Active
-                          </Badge>
-                        )}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: "preset",
-                    header: "Preset",
-                    width: "110px",
-                    render: (v) => v.presetName ?? "Custom",
-                  },
-                  {
-                    key: "expr",
-                    header: "Expression",
-                    width: "1fr",
-                    render: (v) => (
-                      <span className="font-mono text-[11px]">
-                        {v.expression}
-                      </span>
-                    ),
-                  },
-                  {
-                    key: "created",
-                    header: "Created",
-                    width: "140px",
-                    render: (v) =>
-                      format(new Date(v.createdAt), "dd MMM yyyy, HH:mm"),
-                  },
-                  {
-                    key: "rollback",
-                    header: "",
-                    width: "110px",
-                    align: "right",
-                    render: (v) =>
-                      canPublish &&
-                      selectedCycle?.activeNormalizationFormulaId !== v.id ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setRollbackTarget(v)}
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Rollback
-                        </Button>
-                      ) : null,
-                  },
-                ]}
-              />
-            </TabsContent>
-          </Tabs>
+          <p className="text-center text-[11px] text-muted-foreground">
+            Shortcuts:{" "}
+            <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[10px]">
+              Ctrl+Enter
+            </kbd>{" "}
+            Verify &amp; Preview ·{" "}
+            <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[10px]">
+              Ctrl+S
+            </kbd>{" "}
+            Go Live Diff ·{" "}
+            <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[10px]">
+              Ctrl+/
+            </kbd>{" "}
+            Simple ↔ Expert
+          </p>
         </div>
-      </div>
+      )}
 
-      <Dialog
-        open={Boolean(rollbackTarget)}
-        onOpenChange={(open) => !open && setRollbackTarget(null)}
-      >
-        <DialogContent>
-          <DialogTitle>Rollback Normalization Formula</DialogTitle>
+      <FormulaDiffDialog
+        open={diffMode !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDiffMode(null);
+            setCompareOverride(null);
+          }
+        }}
+        mode={diffMode === "publish" ? "publish" : "diff"}
+        slotLabel={activeSlotMeta.name}
+        activeLabel={activeVersion ? `v${activeVersion.version}` : "None"}
+        targetLabel={
+          compareOverride
+            ? `v${compareOverride.version} · ${compareOverride.displayLabel ?? STRATEGY_DISPLAY[compareOverride.strategyType].name}`
+            : undefined
+        }
+        activeConfig={activeConfig}
+        draftConfig={
+          (compareOverride
+            ? extractConfigFromVersion(compareOverride)
+            : null) ?? draftConfig
+        }
+        publishNotes={publishNotes}
+        onPublishNotesChange={setPublishNotes}
+        onConfirmPublish={() => publishMutation.mutate()}
+        publishing={publishMutation.isPending}
+      />
+
+      <VersionHistoryDrawer
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        formulaSlot={formulaSlot}
+        allVersions={versionsData?.versions ?? []}
+        activeSlots={activeSlotsMap}
+        canPublish={canPublish}
+        onCompare={(target) => {
+          setHistoryOpen(false);
+          setCompareOverride(target);
+          setDiffMode("diff");
+        }}
+        onLoadDraft={(target) => {
+          if (target.config) updateDraft(target.config);
+          setHistoryOpen(false);
+          toast.success(`Loaded v${target.version} into draft`);
+        }}
+        onSwitchBack={(target) => {
+          setHistoryOpen(false);
+          setRollbackTarget(target);
+        }}
+      />
+
+      {/* Import Formula JSON Modal */}
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogTitle>Import Formula Config JSON</DialogTitle>
           <DialogDescription>
-            Atomically point this exam cycle back to formula v
-            {rollbackTarget?.version} and invalidate analytics caches.
+            Validated live against <code>normalizationFormulaConfigSchema</code>{" "}
+            before loading into your draft.
           </DialogDescription>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setRollbackTarget(null)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={rollbackMutation.isPending}
-              onClick={() =>
-                rollbackTarget &&
-                rollbackMutation.mutate(rollbackTarget.version)
-              }
-            >
-              Confirm Rollback
-            </Button>
+          <div className="mt-3 space-y-2.5">
+            <Textarea
+              className="min-h-60 font-mono text-[11px]"
+              value={importJsonText}
+              onChange={(e) => {
+                setImportJsonText(e.target.value);
+                setImportError(null);
+              }}
+            />
+            {importError && (
+              <p className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 font-mono text-[11px] text-danger-foreground">
+                {importError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setImportOpen(false)}>
+                Cancel
+              </Button>
+              <Button onClick={handleImportJson}>Load into Draft</Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Plain-English Switch Back / Rollback Confirmation Modal */}
+      {rollbackTarget && (
+        <SwitchBackDialog
+          open={Boolean(rollbackTarget)}
+          onOpenChange={(open) => !open && setRollbackTarget(null)}
+          slotLabel={SLOT_DISPLAY[rollbackTarget.formulaSlot].name}
+          activeVersion={activeVersion}
+          targetVersion={rollbackTarget}
+          activeConfig={activeConfig}
+          targetConfig={extractConfigFromVersion(rollbackTarget) ?? draftConfig}
+          switching={rollbackMutation.isPending}
+          onConfirm={() => rollbackMutation.mutate(rollbackTarget)}
+        />
+      )}
     </div>
   );
 }

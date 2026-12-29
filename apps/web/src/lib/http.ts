@@ -1,10 +1,36 @@
 import { FetchError, ofetch } from "ofetch";
 import { env } from "@/env";
 
+/**
+ * Resolves the API base URL safely for LAN / multi-device access:
+ * when `NEXT_PUBLIC_API_URL` points to localhost/127.0.0.1 and the browser is opened
+ * via a LAN IP (e.g. http://192.168.31.235:3000), swaps the host to match the browser.
+ */
+export function resolveApiBaseUrl(): string {
+  const configured = env.NEXT_PUBLIC_API_URL;
+  if (typeof window === "undefined") return configured;
+  try {
+    const apiUrl = new URL(configured);
+    const browserHost = window.location.hostname;
+    const isLocalConfig =
+      apiUrl.hostname === "localhost" || apiUrl.hostname === "127.0.0.1";
+    const isRemoteBrowser =
+      browserHost && browserHost !== "localhost" && browserHost !== "127.0.0.1";
+    if (isLocalConfig && isRemoteBrowser) {
+      apiUrl.hostname = browserHost;
+      return apiUrl.origin;
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return configured;
+}
+
 export const apiHttp = ofetch.create({
-  baseURL: env.NEXT_PUBLIC_API_URL,
+  baseURL: resolveApiBaseUrl(),
   credentials: "include",
   retry: 0,
+  timeout: 15_000,
 });
 
 export interface ApiErrorInfo {

@@ -5,6 +5,8 @@ import type { AdminRole } from "@repo/shared";
 import { APP_NAME } from "@repo/shared";
 import {
   AlertTriangle,
+  Bell,
+  Briefcase,
   Calculator,
   CalendarCog,
   ChevronDown,
@@ -14,14 +16,15 @@ import {
   ExternalLink,
   FileKey2,
   LayoutDashboard,
+  ListOrdered,
   LogOut,
   Menu,
   MessageSquareWarning,
   ScrollText,
   Search,
   Send,
+  Settings2,
   ShieldAlert,
-  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
@@ -42,7 +45,10 @@ import {
   QuickJumpDialog,
   type QuickJumpNavItem,
 } from "@/components/admin/quick-jump-dialog";
+import { BrandMark } from "@/components/brand-mark";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { ActionTooltip } from "@/components/ui/action-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -67,6 +73,11 @@ import {
   useAdminOverview,
 } from "@/lib/admin-api";
 import {
+  ADMIN_POLL_INTERVALS,
+  ADMIN_PREF_KEYS,
+  usePersistedNumber,
+} from "@/lib/admin-prefs";
+import {
   type AdminSection,
   canAccessSection,
   parseAdminRole,
@@ -87,6 +98,9 @@ interface AdminContextValue {
   selectedCycle: AdminExamCycle | null;
   overview: AdminOverviewResponse | null;
   overviewLoading: boolean;
+  overviewFetching: boolean;
+  overviewPollMs: number;
+  setOverviewPollMs: (ms: number) => void;
   setSelectedCycleId: (id: string) => void;
   refetchCycles: () => void;
   refetchOverview: () => void;
@@ -114,7 +128,7 @@ export function RequireAdminSection({
   if (!canAccessSection(user.role, section)) {
     return (
       <div className="rounded-xl border border-border bg-surface p-8 text-center">
-        <ShieldAlert className="mx-auto h-8 w-8 text-rose-500" />
+        <ShieldAlert className="mx-auto h-8 w-8 text-danger" />
         <h2 className="mt-3 text-base font-semibold">Access Restricted</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your role ({ROLE_LABELS[user.role]}) does not have permission to view
@@ -129,9 +143,15 @@ export function RequireAdminSection({
 interface NavItemDef {
   href: string;
   label: string;
+  hint: string;
   section: AdminSection;
   icon: typeof LayoutDashboard;
-  badgeKey?: "objections" | "quarantine";
+  badgeKey?:
+    | "queue"
+    | "objections"
+    | "quarantine"
+    | "candidates"
+    | "exam-cycles";
 }
 
 interface NavGroupDef {
@@ -146,6 +166,7 @@ const NAV_GROUPS: NavGroupDef[] = [
       {
         href: "/admin",
         label: "Command Center",
+        hint: "Live health, incidents, velocity, launch readiness, and quick actions",
         section: "overview",
         icon: LayoutDashboard,
       },
@@ -155,8 +176,17 @@ const NAV_GROUPS: NavGroupDef[] = [
     title: "Live Moderation",
     items: [
       {
+        href: "/admin/queue",
+        label: "Submission Queue",
+        hint: "Monitor fetch jobs, circuit breakers, retry rounds, and dead-letter queue",
+        section: "queue",
+        icon: ListOrdered,
+        badgeKey: "queue",
+      },
+      {
         href: "/admin/objections",
         label: "Objections",
+        hint: "Review crowdsourced wrong-question flags and pin moderator notes",
         section: "objections",
         icon: MessageSquareWarning,
         badgeKey: "objections",
@@ -164,6 +194,7 @@ const NAV_GROUPS: NavGroupDef[] = [
       {
         href: "/admin/quarantine",
         label: "Quarantine",
+        hint: "Inspect failed HTML captures, duplicate rolls, and suspicious submissions",
         section: "quarantine",
         icon: AlertTriangle,
         badgeKey: "quarantine",
@@ -171,8 +202,10 @@ const NAV_GROUPS: NavGroupDef[] = [
       {
         href: "/admin/candidates",
         label: "Candidate Support",
+        hint: "Browse submissions, edit tags, handle profile requests, and re-score",
         section: "candidates",
         icon: Users,
+        badgeKey: "candidates",
       },
     ],
   },
@@ -182,30 +215,43 @@ const NAV_GROUPS: NavGroupDef[] = [
       {
         href: "/admin/exam-cycles",
         label: "Exam Cycles",
+        hint: "Create/configure cycles, marking rules, tie-breakers, and allowed hosts",
         section: "exam-cycles",
         icon: CalendarCog,
+        badgeKey: "exam-cycles",
+      },
+      {
+        href: "/admin/latest-exams",
+        label: "Latest Exams",
+        hint: "Auto-sync released job notices, updates, retention TTL, and RankPulse links",
+        section: "latest-exams",
+        icon: Briefcase,
       },
       {
         href: "/admin/parser",
         label: "Parser Sandbox",
+        hint: "Test, assign, and publish declarative JSON response-sheet parsers",
         section: "parser",
         icon: Code2,
       },
       {
         href: "/admin/normalization",
         label: "Normalization",
+        hint: "Configure, golden-test, dry-run, and publish versioned formulas",
         section: "normalization",
         icon: Calculator,
       },
       {
         href: "/admin/final-key",
         label: "Final Key Diff",
+        hint: "Manage auto-sync quorum alerts, key revisions, and batch re-scoring",
         section: "final-key",
         icon: FileKey2,
       },
       {
         href: "/admin/data",
         label: "Attendance & Cutoffs",
+        hint: "Manage expected attendance, vacancies, and cutoff simulator bands",
         section: "data",
         icon: Database,
       },
@@ -217,12 +263,28 @@ const NAV_GROUPS: NavGroupDef[] = [
       {
         href: "/admin/broadcasts",
         label: "Broadcasts",
+        hint: "Draft and publish Telegram/portal updates for students",
         section: "broadcasts",
         icon: Send,
       },
       {
+        href: "/admin/telegram",
+        label: "Telegram & Alerts",
+        hint: "Configure bot credentials, phone alert rules, and test notifications",
+        section: "broadcasts",
+        icon: Bell,
+      },
+      {
+        href: "/admin/settings",
+        label: "Settings",
+        hint: "Edit live concurrency, timeout, schedule, and rate-limit settings",
+        section: "settings",
+        icon: Settings2,
+      },
+      {
         href: "/admin/audit",
         label: "Audit Logs",
+        hint: "Search, diff, and export immutable admin action records",
         section: "audit",
         icon: ScrollText,
       },
@@ -258,33 +320,50 @@ function SidebarNavContent({
   overview: AdminOverviewResponse | null;
   onNavigate?: () => void;
 }) {
-  const badgeCount = (key?: "objections" | "quarantine") => {
+  const badgeCount = (
+    key?: "queue" | "objections" | "quarantine" | "candidates" | "exam-cycles",
+  ) => {
     if (!overview || !key) return 0;
+    if (key === "queue") {
+      return (
+        overview.counts.queueActiveCount +
+        overview.counts.queueFailedCount +
+        (overview.counts.dlqOpenCount ?? 0)
+      );
+    }
+    if (key === "candidates") {
+      return overview.counts.profileChangePendingCount ?? 0;
+    }
+    if (key === "exam-cycles") {
+      return (
+        overview.counts.discoveryNewCount ??
+        overview.counts.discoveryPendingCount ??
+        0
+      );
+    }
     return key === "objections"
       ? overview.counts.objectionsOpenCount
       : overview.counts.quarantinePendingCount;
   };
+  const isQueueAlert = Boolean(
+    overview &&
+      (overview.counts.queueFailedCount > 0 ||
+        (overview.counts.dlqOpenCount ?? 0) > 0 ||
+        overview.counts.openBreakersCount > 0),
+  );
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
-        <Link
-          href={`/admin${cycleSuffix}`}
-          onClick={onNavigate}
-          className="flex items-center gap-2.5"
-        >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1E3A8A] text-white shadow-xs dark:bg-blue-600">
-            <ShieldCheck className="h-4 w-4" />
-          </span>
-          <div className="leading-tight">
-            <p className="text-xs font-bold tracking-tight text-foreground">
-              {APP_NAME}
-            </p>
-            <p className="text-[10px] font-medium text-muted-foreground">
-              Admin Console
-            </p>
-          </div>
-        </Link>
+        <ActionTooltip content={`${APP_NAME} Admin Console`} side="right">
+          <Link
+            href={`/admin${cycleSuffix}`}
+            onClick={onNavigate}
+            className="flex items-center gap-2.5"
+          >
+            <BrandMark variant="default" size="sm" subtitle="Admin Console" />
+          </Link>
+        </ActionTooltip>
       </div>
 
       <nav
@@ -296,59 +375,72 @@ function SidebarNavContent({
             <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
               {group.title}
             </p>
-            {group.items.map(({ href, label, icon: Icon, badgeKey }) => {
+            {group.items.map(({ href, label, hint, icon: Icon, badgeKey }) => {
               const active =
                 href === "/admin"
                   ? pathname === "/admin"
                   : pathname.startsWith(href);
               const count = badgeCount(badgeKey);
               return (
-                <Link
-                  key={href}
-                  href={`${href}${cycleSuffix}`}
-                  onClick={onNavigate}
-                  className={cn(
-                    "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
-                    active
-                      ? "bg-[#2563EB] text-white shadow-xs dark:bg-blue-600"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{label}</span>
-                  </span>
-                  {count > 0 && (
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
-                        active
-                          ? "bg-white/20 text-white"
-                          : badgeKey === "quarantine"
-                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
-                            : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-                      )}
-                    >
-                      {count}
+                <ActionTooltip key={href} content={hint} side="right">
+                  <Link
+                    href={`${href}${cycleSuffix}`}
+                    onClick={onNavigate}
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors",
+                      active
+                        ? "bg-accent text-accent-foreground shadow-xs"
+                        : "text-muted-foreground hover:bg-surface-muted hover:text-foreground",
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{label}</span>
                     </span>
-                  )}
-                </Link>
+                    {count > 0 && (
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                          active
+                            ? "bg-on-solid/20 text-accent-foreground"
+                            : badgeKey === "quarantine" ||
+                                (badgeKey === "queue" && isQueueAlert)
+                              ? "bg-danger-soft text-danger-foreground"
+                              : badgeKey === "queue" ||
+                                  badgeKey === "exam-cycles"
+                                ? "bg-accent-soft text-accent-text"
+                                : "bg-warning-soft text-warning-foreground",
+                        )}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </Link>
+                </ActionTooltip>
               );
             })}
           </div>
         ))}
       </nav>
 
-      <div className="shrink-0 border-t border-border px-4 py-3 text-[11px] text-muted-foreground">
-        <Link
-          href="/"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 font-medium hover:text-foreground"
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-4 py-3 text-[11px] text-muted-foreground">
+        <ActionTooltip
+          content="Open the public student scorecard portal in a new tab"
+          side="right"
         >
-          <ExternalLink className="h-3.5 w-3.5" />
-          Open Public Portal
-        </Link>
+          <Link
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 font-medium hover:text-foreground"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Open Public Portal
+          </Link>
+        </ActionTooltip>
+        <div className="sm:hidden">
+          <ThemeToggle />
+        </div>
       </div>
     </div>
   );
@@ -386,11 +478,22 @@ function AdminShellInner({ children }: { children: ReactNode }) {
   const selectedCycle =
     examCycles.find((c) => c.id === selectedCycleId) ?? null;
 
+  const [overviewPollMs, setOverviewPollMs] = usePersistedNumber<number>(
+    ADMIN_PREF_KEYS.overviewPollMs,
+    15_000,
+    ADMIN_POLL_INTERVALS,
+  );
+
   const {
     data: overviewData,
     isLoading: overviewLoading,
+    isFetching: overviewFetching,
     refetch: refetchOverview,
-  } = useAdminOverview(selectedCycleId, !isLoginRoute && isAuthenticatedAdmin);
+  } = useAdminOverview(
+    selectedCycleId,
+    !isLoginRoute && isAuthenticatedAdmin,
+    pathname === "/admin" ? overviewPollMs : 30_000,
+  );
 
   useEffect(() => {
     if (isLoginRoute || isPending) return;
@@ -400,16 +503,12 @@ function AdminShellInner({ children }: { children: ReactNode }) {
   }, [isLoginRoute, isPending, router, sessionData?.user]);
 
   if (isLoginRoute) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
-        {children}
-      </div>
-    );
+    return <div className="min-h-screen bg-background">{children}</div>;
   }
 
   if (isPending) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-sm text-muted-foreground dark:bg-slate-950">
+      <div className="flex min-h-screen items-center justify-center bg-background px-4 text-sm text-muted-foreground">
         Verifying admin session...
       </div>
     );
@@ -417,7 +516,7 @@ function AdminShellInner({ children }: { children: ReactNode }) {
 
   if (!sessionData?.user) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-sm text-muted-foreground dark:bg-slate-950">
+      <div className="flex min-h-screen items-center justify-center bg-background px-4 text-sm text-muted-foreground">
         Redirecting to admin sign-in...
       </div>
     );
@@ -425,9 +524,9 @@ function AdminShellInner({ children }: { children: ReactNode }) {
 
   if (!role) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 dark:bg-slate-950">
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
         <div className="max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-sm">
-          <ShieldAlert className="mx-auto h-10 w-10 text-rose-500" />
+          <ShieldAlert className="mx-auto h-10 w-10 text-danger" />
           <h1 className="mt-3 text-lg font-semibold">Admin Role Required</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Signed in as{" "}
@@ -484,6 +583,9 @@ function AdminShellInner({ children }: { children: ReactNode }) {
     selectedCycle,
     overview: overviewData ?? null,
     overviewLoading,
+    overviewFetching,
+    overviewPollMs,
+    setOverviewPollMs,
     setSelectedCycleId: (id) => {
       void setCycleParam(id);
     },
@@ -498,9 +600,9 @@ function AdminShellInner({ children }: { children: ReactNode }) {
 
   return (
     <AdminContext.Provider value={ctxValue}>
-      <div className="flex min-h-screen bg-slate-50 text-foreground dark:bg-slate-950">
+      <div className="flex min-h-screen bg-background text-foreground">
         {/* Desktop fixed sidebar */}
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-white lg:block dark:bg-slate-900">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-surface lg:block">
           <SidebarNavContent
             visibleGroups={visibleGroups}
             pathname={pathname}
@@ -515,10 +617,10 @@ function AdminShellInner({ children }: { children: ReactNode }) {
           onOpenChange={setMobileNavOpen}
         >
           <DialogPrimitive.Portal>
-            <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs lg:hidden" />
+            <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-xs lg:hidden" />
             <DialogPrimitive.Content
               aria-describedby={undefined}
-              className="fixed inset-y-0 left-0 z-50 w-64 border-r border-border bg-white shadow-2xl outline-none lg:hidden dark:bg-slate-900"
+              className="fixed inset-y-0 left-0 z-50 w-64 border-r border-border bg-surface shadow-2xl outline-none lg:hidden"
             >
               <DialogPrimitive.Title className="sr-only">
                 Admin navigation menu
@@ -542,7 +644,7 @@ function AdminShellInner({ children }: { children: ReactNode }) {
 
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:bg-slate-900/95">
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-sm sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               <Button
                 type="button"
@@ -550,6 +652,8 @@ function AdminShellInner({ children }: { children: ReactNode }) {
                 size="sm"
                 className="h-8 w-8 p-0 lg:hidden"
                 aria-label="Open navigation menu"
+                tooltip="Open admin menu"
+                tooltipSide="bottom"
                 onClick={() => setMobileNavOpen(true)}
               >
                 <Menu className="h-4 w-4" />
@@ -572,33 +676,40 @@ function AdminShellInner({ children }: { children: ReactNode }) {
               </nav>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Select
-                value={selectedCycleId}
-                onValueChange={(value) => void setCycleParam(value)}
-                disabled={examCycles.length === 0}
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <ActionTooltip
+                content="Switch the active exam cycle across all admin pages"
+                side="bottom"
               >
-                <SelectTrigger
-                  id="admin-cycle-select"
-                  aria-label="Active exam cycle"
-                  className="h-8 w-[150px] text-xs sm:w-[210px]"
-                >
-                  <SelectValue
-                    placeholder={
-                      examCycles.length === 0
-                        ? "No cycles yet"
-                        : "Select exam cycle"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {examCycles.map((cycle) => (
-                    <SelectItem key={cycle.id} value={cycle.id}>
-                      {cycle.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <div>
+                  <Select
+                    value={selectedCycleId}
+                    onValueChange={(value) => void setCycleParam(value)}
+                    disabled={examCycles.length === 0}
+                  >
+                    <SelectTrigger
+                      id="admin-cycle-select"
+                      aria-label="Active exam cycle"
+                      className="h-8 w-[120px] min-w-0 text-xs sm:w-[210px]"
+                    >
+                      <SelectValue
+                        placeholder={
+                          examCycles.length === 0
+                            ? "No cycles yet"
+                            : "Select exam cycle"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {examCycles.map((cycle) => (
+                        <SelectItem key={cycle.id} value={cycle.id}>
+                          {cycle.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </ActionTooltip>
 
               <Button
                 type="button"
@@ -607,6 +718,8 @@ function AdminShellInner({ children }: { children: ReactNode }) {
                 onClick={() => setQuickJumpOpen(true)}
                 className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs text-muted-foreground"
                 aria-label="Quick jump and roll-number search"
+                tooltip="Search pages, exam cycles, or roll numbers"
+                shortcut="Ctrl+K"
               >
                 <Search className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden md:inline">Quick Jump</span>
@@ -615,33 +728,42 @@ function AdminShellInner({ children }: { children: ReactNode }) {
                 </kbd>
               </Button>
 
-              <Button
-                asChild
-                variant="ghost"
-                size="sm"
-                className="hidden h-8 gap-1.5 px-2 text-xs text-muted-foreground xl:inline-flex"
+              <ActionTooltip
+                content="Open student-facing portal in a new tab"
+                side="bottom"
               >
-                <Link href="/" target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Public Site
-                </Link>
-              </Button>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="sm"
+                  className="hidden h-8 gap-1.5 px-2 text-xs text-muted-foreground xl:inline-flex"
+                >
+                  <Link href="/" target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Public Site
+                  </Link>
+                </Button>
+              </ActionTooltip>
 
-              <ThemeToggle />
+              <div className="hidden sm:block">
+                <ThemeToggle />
+              </div>
 
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Account menu"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2 text-xs font-medium transition-colors hover:bg-surface-muted"
-                  >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1E3A8A] text-[10px] font-bold text-white dark:bg-blue-600">
-                      {initials}
-                    </span>
-                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                  </button>
-                </DropdownMenuTrigger>
+                <ActionTooltip content="Account menu & sign out" side="bottom">
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Account menu"
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-2 text-xs font-medium transition-colors hover:bg-surface-muted active:scale-[0.97]"
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-navy text-[10px] font-bold text-accent-foreground">
+                        {initials}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                    </button>
+                  </DropdownMenuTrigger>
+                </ActionTooltip>
                 <DropdownMenuContent className="w-60">
                   <DropdownMenuLabel className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -665,7 +787,7 @@ function AdminShellInner({ children }: { children: ReactNode }) {
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    className="text-rose-600 data-[highlighted]:bg-rose-50 data-[highlighted]:text-rose-700 dark:text-rose-400 dark:data-[highlighted]:bg-rose-950/60"
+                    className="text-danger-foreground data-[highlighted]:bg-danger-soft data-[highlighted]:text-danger-foreground"
                     onClick={async () => {
                       await signOut();
                       toast.success("Signed out");
@@ -681,7 +803,14 @@ function AdminShellInner({ children }: { children: ReactNode }) {
           </header>
 
           <main className="min-w-0 flex-1 px-4 pb-10 sm:px-6">
-            <div className="mx-auto w-full max-w-[1440px]">{children}</div>
+            <div className="mx-auto w-full max-w-[1440px]">
+              <ErrorBoundary
+                scopeLabel={breadcrumb}
+                resetKeys={[selectedCycleId, pathname]}
+              >
+                {children}
+              </ErrorBoundary>
+            </div>
           </main>
         </div>
 
@@ -702,7 +831,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 text-sm text-muted-foreground dark:bg-slate-950">
+        <div className="flex min-h-screen items-center justify-center bg-background px-4 text-sm text-muted-foreground">
           Loading admin console...
         </div>
       }

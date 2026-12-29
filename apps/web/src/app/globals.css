@@ -1,61 +1,195 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dimmed, .dimmed *));
 
 :root {
-  --background: #f8fafc;
+  color-scheme: light;
+  --background: #f5f7fb;
   --foreground: #0f172a;
   --surface: #ffffff;
-  --surface-muted: #f1f5f9;
-  --border: #e2e8f0;
+  --surface-elevated: #ffffff;
+  --surface-muted: #eef2f7;
+  --surface-hover: #e2e8f0;
+  --border: #dde3ec;
   --muted-foreground: #64748b;
+  /* RankPulse cohesive palette: Deep Indigo + Electric Cobalt + Crisp Emerald */
+  --brand-bar: #1e1b4b;
+  --brand-bar-end: #312e81;
+  --footer-bg: #171936;
+  --navy: #1e295d;
   --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
   --accent-foreground: #ffffff;
-  --brand-yellow: #facc15;
-  --brand-yellow-soft: #fde047;
-  --navy: #1e3a8a;
-  --footer-purple: #7c3aed;
-  --success: #16a34a;
+  --accent-text: #1d4ed8;
+  --ring: #2563eb;
+  --brand-yellow: #312e81;
+  --brand-yellow-soft: #10b981;
+  --footer-purple: #171936;
+  --success: #10b981;
+  --success-soft: #ecfdf5;
+  --success-border: #a7f3d0;
+  --success-foreground: #065f46;
   --danger: #e11d48;
+  --danger-soft: #fff1f2;
+  --danger-border: #fecdd3;
+  --danger-foreground: #9f1239;
   --warning: #d97706;
+  --warning-soft: #fffbeb;
+  --warning-border: #fde68a;
+  --warning-foreground: #92400e;
+  --info: #0284c7;
+  --info-soft: #f0f9ff;
+  --info-border: #bae6fd;
+  --info-foreground: #075985;
+  --overlay: rgba(15, 23, 42, 0.48);
+  --on-solid: #ffffff;
+  --on-brand: #ffffff;
+  --duration-press: 100ms;
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dark {
-  --background: #0b1120;
-  --foreground: #f8fafc;
-  --surface: #111827;
-  --surface-muted: #1e293b;
-  --border: #1e293b;
-  --muted-foreground: #94a3b8;
-  --accent: #3b82f6;
-  --accent-foreground: #ffffff;
-  --brand-yellow: #eab308;
-  --brand-yellow-soft: #facc15;
-  --navy: #1e3a8a;
-  --footer-purple: #5b21b6;
-  --success: #22c55e;
-  --danger: #fb7185;
-  --warning: #f59e0b;
+.dimmed {
+  color-scheme: dark;
+  --background: #141824;
+  --foreground: #d3dceb;
+  --surface: #1b2030;
+  --surface-elevated: #22283b;
+  --surface-muted: #242b3f;
+  --surface-hover: #2f3852;
+  --border: #2f3850;
+  --muted-foreground: #8f9bb3;
+  --brand-bar: #161838;
+  --brand-bar-end: #25285a;
+  --footer-bg: #101326;
+  --navy: #242f63;
+  --accent: #5b9bff;
+  --accent-soft: rgba(91, 155, 255, 0.14);
+  --accent-border: rgba(91, 155, 255, 0.38);
+  --accent-foreground: #f0f6fc;
+  --accent-text: #8ab8ff;
+  --ring: #5b9bff;
+  --brand-yellow: #25285a;
+  --brand-yellow-soft: #34d399;
+  --footer-purple: #101326;
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-border: rgba(52, 211, 153, 0.38);
+  --success-foreground: #6ee7b7;
+  --danger: #f06560;
+  --danger-soft: rgba(240, 101, 96, 0.14);
+  --danger-border: rgba(240, 101, 96, 0.38);
+  --danger-foreground: #ff9c98;
+  --warning: #e0a832;
+  --warning-soft: rgba(224, 168, 50, 0.15);
+  --warning-border: rgba(224, 168, 50, 0.4);
+  --warning-foreground: #f5d07a;
+  --info: #539bf5;
+  --info-soft: rgba(83, 155, 245, 0.14);
+  --info-border: rgba(83, 155, 245, 0.38);
+  --info-foreground: #96cbff;
+  --overlay: rgba(0, 0, 0, 0.65);
+  --on-solid: #f0f6fc;
+  --on-brand: #f0f6fc;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
   --color-surface-muted: var(--surface-muted);
+  --color-surface-hover: var(--surface-hover);
   --color-border: var(--border);
   --color-muted-foreground: var(--muted-foreground);
+  --color-brand-bar: var(--brand-bar);
+  --color-brand-bar-end: var(--brand-bar-end);
+  --color-footer-bg: var(--footer-bg);
   --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
   --color-accent-foreground: var(--accent-foreground);
+  --color-accent-text: var(--accent-text);
+  --color-ring: var(--ring);
   --color-brand-yellow: var(--brand-yellow);
   --color-brand-yellow-soft: var(--brand-yellow-soft);
   --color-navy: var(--navy);
   --color-footer-purple: var(--footer-purple);
   --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-border: var(--success-border);
+  --color-success-foreground: var(--success-foreground);
   --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+  --color-danger-foreground: var(--danger-foreground);
   --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+  --color-info-foreground: var(--info-foreground);
+  --color-overlay: var(--overlay);
+  --color-on-solid: var(--on-solid);
+  --color-on-brand: var(--on-brand);
 }
 
 html {
   scroll-behavior: smooth;
+}
+
+/* Crisp circular View Transition reveal for Light <-> Dimmed theme switching */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Subtle tactile click-pulse ring on interactive buttons */
+@keyframes rm-btn-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ring) 38%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+.rm-btn-pulse[data-pressed="true"] {
+  animation: rm-btn-pulse 260ms var(--ease-snappy);
+}
+
+/* Smooth fallback color transition when View Transitions API is unavailable */
+.theme-transition,
+.theme-transition *,
+.theme-transition *::before,
+.theme-transition *::after {
+  transition-property:
+    background-color, border-color, color, fill, stroke, box-shadow;
+  transition-duration: 300ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-btn-pulse[data-pressed="true"] {
+    animation: none;
+  }
+
+  .theme-transition,
+  .theme-transition *,
+  .theme-transition *::before,
+  .theme-transition *::after {
+    transition-duration: 0ms;
+  }
 }

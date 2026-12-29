@@ -5,22 +5,24 @@ import {
   type HtmlPreTransform,
   NORMALIZED_SUBJECTS,
   type NormalizedSubject,
-  PARSER_STRATEGY_TYPES,
   type ParserSelectorChain,
-  type ParserStrategyType,
 } from "@repo/shared";
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Crosshair,
+  Layers,
   Plus,
   SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { ActionTooltip } from "@/components/ui/action-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -105,19 +107,28 @@ function SelectorChainCard({
   onPickInSheet: (target: PickerTargetKey) => void;
 }) {
   const activePickerField = useParserSandboxStore((s) => s.activePickerField);
+  const sandboxResult = useParserSandboxStore((s) => s.sandboxResult);
   const addSelector = useParserSandboxStore((s) => s.addSelector);
   const removeSelector = useParserSandboxStore((s) => s.removeSelector);
   const moveSelector = useParserSandboxStore((s) => s.moveSelector);
   const updateSelector = useParserSandboxStore((s) => s.updateSelector);
   const updateChainMeta = useParserSandboxStore((s) => s.updateChainMeta);
   const rowKeysRef = useRef<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
 
   const isArmed =
     activePickerField?.group === target.group &&
     activePickerField?.field === target.field;
 
+  const traceEntry = sandboxResult?.trace?.find(
+    (t) => t.field === `${target.group}.${target.field}`,
+  );
+  const isTraceFailed = traceEntry?.status === "FAILED";
+  const isOpen = expanded || isArmed || Boolean(isTraceFailed);
+
   const selectors = chain?.selectors ?? [];
   const transforms = chain?.transforms ?? [];
+  const firstSel = selectors[0];
   while (rowKeysRef.current.length < selectors.length) {
     rowKeysRef.current.push(
       `${target.group}-${target.field}-${Math.random().toString(36).slice(2, 9)}`,
@@ -134,34 +145,60 @@ function SelectorChainCard({
     updateChainMeta(target, { transforms: next });
   };
 
+  const dotClass =
+    traceEntry?.status === "MATCHED"
+      ? "bg-success"
+      : traceEntry?.status === "OPTIONAL_EMPTY"
+        ? "bg-warning"
+        : traceEntry?.status === "FAILED"
+          ? "bg-danger"
+          : "bg-border";
+
   return (
     <div
       className={cn(
-        "space-y-2 rounded-lg border bg-background p-3 transition-colors",
-        isArmed ? "border-blue-500 ring-1 ring-blue-500/30" : "border-border",
+        "overflow-hidden rounded-lg border bg-background transition-colors",
+        isArmed
+          ? "border-accent ring-1 ring-accent/30"
+          : isTraceFailed
+            ? "border-danger-border"
+            : "border-border",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold">{label}</span>
+      <div className="flex items-center gap-2 px-2.5 py-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          aria-expanded={isOpen}
+        >
+          <ActionTooltip
+            content={
+              traceEntry
+                ? `Last preview: ${traceEntry.status}`
+                : "Not previewed"
+            }
+          >
+            <span className={cn("h-2 w-2 shrink-0 rounded-full", dotClass)} />
+          </ActionTooltip>
+          <span className="truncate text-xs font-semibold">{label}</span>
           {chain?.optional && (
-            <Badge variant="neutral" className="text-[10px]">
-              Optional
+            <Badge
+              variant="neutral"
+              className="shrink-0 px-1.5 py-0 text-[9px]"
+            >
+              Opt
             </Badge>
           )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={Boolean(chain?.optional)}
-              onChange={(e) =>
-                updateChainMeta(target, { optional: e.target.checked })
-              }
-              className="accent-blue-600"
-            />
-            Optional
-          </label>
+          {!isOpen && (
+            <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
+              {firstSel
+                ? `#1 ${firstSel.type.toUpperCase()} ${firstSel.expr || "(empty)"}${selectors.length > 1 ? ` +${selectors.length - 1}` : ""}${chain?.regex ? ` · /${chain.regex}/` : ""}`
+                : "No selector"}
+            </span>
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             type="button"
             size="sm"
@@ -170,161 +207,194 @@ function SelectorChainCard({
             onClick={() => onPickInSheet(target)}
           >
             <Crosshair className="h-3 w-3" />
-            {isArmed ? "Picking..." : "Pick in Sheet"}
+            {isArmed ? "Picking" : "Pick"}
           </Button>
-        </div>
-      </div>
-
-      {selectors.length === 0 ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 text-[11px]"
-          onClick={() => addSelector(target, { type: "css", expr: "" })}
-        >
-          <Plus className="h-3 w-3" /> Add selector chain
-        </Button>
-      ) : (
-        <div className="space-y-1.5">
-          {selectors.map((sel, idx) => (
-            <div
-              key={
-                rowKeysRef.current[idx] ?? `${target.group}-${target.field}-row`
-              }
-              className="flex items-center gap-1.5"
-            >
-              <span className="w-5 shrink-0 text-center font-mono text-[10px] text-muted-foreground">
-                #{idx + 1}
-              </span>
-              <select
-                aria-label={`${label} selector ${idx + 1} type`}
-                value={sel.type}
-                onChange={(e) =>
-                  updateSelector(target, idx, {
-                    type: e.target.value as "css" | "xpath",
-                  })
-                }
-                className="h-7 rounded-md border border-border bg-surface px-1.5 text-[10px] font-semibold uppercase"
-              >
-                <option value="css">CSS</option>
-                <option value="xpath">XPath</option>
-              </select>
-              <Input
-                aria-label={`${label} selector ${idx + 1} expression`}
-                className="h-7 flex-1 font-mono text-[11px]"
-                placeholder={
-                  sel.type === "xpath"
-                    ? "//tr[contains(.,'Label')]/td[2]"
-                    : ".css-selector"
-                }
-                value={sel.expr}
-                onChange={(e) =>
-                  updateSelector(target, idx, { expr: e.target.value })
-                }
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 p-0"
-                disabled={idx === 0}
-                aria-label="Move selector up"
-                onClick={() => moveSelector(target, idx, "up")}
-              >
-                <ArrowUp className="h-3 w-3" />
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 p-0"
-                disabled={idx === selectors.length - 1}
-                aria-label="Move selector down"
-                onClick={() => moveSelector(target, idx, "down")}
-              >
-                <ArrowDown className="h-3 w-3" />
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 p-0"
-                disabled={selectors.length <= 1}
-                aria-label="Remove selector"
-                onClick={() => removeSelector(target, idx)}
-              >
-                <Trash2 className="h-3 w-3 text-rose-500" />
-              </Button>
-            </div>
-          ))}
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="h-6 gap-1 px-1.5 text-[10px] text-muted-foreground"
-            onClick={() => addSelector(target, { type: "css", expr: "" })}
+            className="h-6 w-6 p-0"
+            aria-label={isOpen ? `Collapse ${label}` : `Expand ${label}`}
+            onClick={() => setExpanded((prev) => !prev)}
           >
-            <Plus className="h-3 w-3" /> Add fallback selector
+            {isOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
           </Button>
         </div>
-      )}
+      </div>
 
-      {selectors.length > 0 && (
-        <div className="space-y-1.5 border-t border-border/60 pt-2">
-          <div className="grid gap-1.5 sm:grid-cols-[1fr_70px_110px]">
-            <Input
-              aria-label={`${label} bounded regex`}
-              className="h-7 font-mono text-[10px]"
-              placeholder="Optional bounded regex (max 200 chars)"
-              value={chain?.regex ?? ""}
-              onChange={(e) =>
-                updateChainMeta(target, { regex: e.target.value })
-              }
-            />
-            <Input
-              aria-label={`${label} regex group`}
-              type="number"
-              min={0}
-              max={10}
-              className="h-7 font-mono text-[10px] tabular-nums"
-              value={chain?.regexGroup ?? 1}
-              onChange={(e) =>
-                updateChainMeta(target, {
-                  regexGroup: Number(e.target.value) || 0,
-                })
-              }
-            />
-            <Input
-              aria-label={`${label} HTML attribute`}
-              className="h-7 font-mono text-[10px]"
-              placeholder="attr (e.g. src)"
-              value={chain?.attribute ?? ""}
-              onChange={(e) =>
-                updateChainMeta(target, { attribute: e.target.value })
-              }
-            />
+      {isOpen && (
+        <div className="space-y-2 border-t border-border/60 bg-surface-muted/15 p-2.5">
+          <div className="flex items-center justify-end">
+            <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={Boolean(chain?.optional)}
+                onChange={(e) =>
+                  updateChainMeta(target, { optional: e.target.checked })
+                }
+                className="accent-accent"
+              />
+              Optional field
+            </label>
           </div>
-          <div className="flex flex-wrap gap-1">
-            {FIELD_TRANSFORMS.map((tr) => {
-              const active = transforms.includes(tr);
-              return (
-                <button
-                  key={tr}
-                  type="button"
-                  onClick={() => toggleTransform(tr)}
-                  className={cn(
-                    "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
-                    active
-                      ? "border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-200"
-                      : "border-border bg-surface text-muted-foreground hover:bg-surface-muted",
-                  )}
+
+          {selectors.length === 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px]"
+              onClick={() => addSelector(target, { type: "css", expr: "" })}
+            >
+              <Plus className="h-3 w-3" /> Add selector chain
+            </Button>
+          ) : (
+            <div className="space-y-1.5">
+              {selectors.map((sel, idx) => (
+                <div
+                  key={
+                    rowKeysRef.current[idx] ??
+                    `${target.group}-${target.field}-row`
+                  }
+                  className="flex items-center gap-1.5"
                 >
-                  {tr}
-                </button>
-              );
-            })}
-          </div>
+                  <span className="w-5 shrink-0 text-center font-mono text-[10px] text-muted-foreground">
+                    #{idx + 1}
+                  </span>
+                  <select
+                    aria-label={`${label} selector ${idx + 1} type`}
+                    value={sel.type}
+                    onChange={(e) =>
+                      updateSelector(target, idx, {
+                        type: e.target.value as "css" | "xpath",
+                      })
+                    }
+                    className="h-7 rounded-md border border-border bg-surface px-1.5 text-[10px] font-semibold uppercase"
+                  >
+                    <option value="css">CSS</option>
+                    <option value="xpath">XPath</option>
+                  </select>
+                  <Input
+                    aria-label={`${label} selector ${idx + 1} expression`}
+                    className="h-7 flex-1 font-mono text-[11px]"
+                    placeholder={
+                      sel.type === "xpath"
+                        ? "//tr[contains(.,'Label')]/td[2]"
+                        : ".css-selector"
+                    }
+                    value={sel.expr}
+                    onChange={(e) =>
+                      updateSelector(target, idx, { expr: e.target.value })
+                    }
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 p-0"
+                    disabled={idx === 0}
+                    aria-label="Move selector up"
+                    onClick={() => moveSelector(target, idx, "up")}
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 p-0"
+                    disabled={idx === selectors.length - 1}
+                    aria-label="Move selector down"
+                    onClick={() => moveSelector(target, idx, "down")}
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 p-0"
+                    disabled={selectors.length <= 1}
+                    aria-label="Remove selector"
+                    onClick={() => removeSelector(target, idx)}
+                  >
+                    <Trash2 className="h-3 w-3 text-danger" />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 gap-1 px-1.5 text-[10px] text-muted-foreground"
+                onClick={() => addSelector(target, { type: "css", expr: "" })}
+              >
+                <Plus className="h-3 w-3" /> Add fallback selector
+              </Button>
+            </div>
+          )}
+
+          {selectors.length > 0 && (
+            <div className="space-y-1.5 border-t border-border/60 pt-2">
+              <div className="grid gap-1.5 sm:grid-cols-[1fr_64px_100px]">
+                <Input
+                  aria-label={`${label} bounded regex`}
+                  className="h-7 font-mono text-[10px]"
+                  placeholder="Optional bounded regex (max 200 chars)"
+                  value={chain?.regex ?? ""}
+                  onChange={(e) =>
+                    updateChainMeta(target, { regex: e.target.value })
+                  }
+                />
+                <Input
+                  aria-label={`${label} regex group`}
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="h-7 font-mono text-[10px] tabular-nums"
+                  value={chain?.regexGroup ?? 1}
+                  onChange={(e) =>
+                    updateChainMeta(target, {
+                      regexGroup: Number(e.target.value) || 0,
+                    })
+                  }
+                />
+                <Input
+                  aria-label={`${label} HTML attribute`}
+                  className="h-7 font-mono text-[10px]"
+                  placeholder="attr (e.g. src)"
+                  value={chain?.attribute ?? ""}
+                  onChange={(e) =>
+                    updateChainMeta(target, { attribute: e.target.value })
+                  }
+                />
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {FIELD_TRANSFORMS.map((tr) => {
+                  const active = transforms.includes(tr);
+                  return (
+                    <button
+                      key={tr}
+                      type="button"
+                      onClick={() => toggleTransform(tr)}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                        active
+                          ? "border-accent bg-accent-soft text-accent-text"
+                          : "border-border bg-surface text-muted-foreground hover:bg-surface-muted",
+                      )}
+                    >
+                      {tr}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -333,8 +403,10 @@ function SelectorChainCard({
 
 export function VisualBuilder({
   onPickInSheet,
+  onOpenStrategyPicker,
 }: {
   onPickInSheet: (target: PickerTargetKey) => void;
+  onOpenStrategyPicker: () => void;
 }) {
   const draftProfile = useParserSandboxStore((s) => s.draftProfile);
   const rawJson = useParserSandboxStore((s) => s.rawJson);
@@ -351,8 +423,6 @@ export function VisualBuilder({
   );
   const setSectionMap = useParserSandboxStore((s) => s.setSectionMap);
   const setDefaultSubject = useParserSandboxStore((s) => s.setDefaultSubject);
-  const setStrategyType = useParserSandboxStore((s) => s.setStrategyType);
-  const updateFingerprint = useParserSandboxStore((s) => s.updateFingerprint);
   const updateOptionNormalizer = useParserSandboxStore(
     (s) => s.updateOptionNormalizer,
   );
@@ -427,9 +497,9 @@ export function VisualBuilder({
   };
 
   return (
-    <Card className="flex flex-col overflow-hidden">
+    <Card className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Mode Toggle Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-3 py-2">
         <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
           <button
             type="button"
@@ -437,12 +507,12 @@ export function VisualBuilder({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
               editorMode === "visual"
-                ? "bg-[#2563EB] text-white"
+                ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            Visual Builder
+            Visual
           </button>
           <button
             type="button"
@@ -450,7 +520,7 @@ export function VisualBuilder({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
               editorMode === "json"
-                ? "bg-[#2563EB] text-white"
+                ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -459,42 +529,34 @@ export function VisualBuilder({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={draftProfile.strategyType}
-            onValueChange={(v) => setStrategyType(v as ParserStrategyType)}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1.5 px-2.5 text-[11px]"
+            onClick={onOpenStrategyPicker}
           >
-            <SelectTrigger
-              aria-label="Parser strategy type"
-              className="h-7 w-48 font-mono text-[11px]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PARSER_STRATEGY_TYPES.map((st) => (
-                <SelectItem key={st} value={st} className="font-mono text-xs">
-                  {st}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <Layers className="h-3 w-3 text-accent" />
+            <span>Templates</span>
+          </Button>
 
           <Badge
             variant={jsonError || zodIssues.length > 0 ? "reach" : "safe"}
             className="text-[10px]"
           >
             {jsonError
-              ? "JSON Syntax Error"
+              ? "JSON Error"
               : zodIssues.length > 0
-                ? `${zodIssues.length} Schema Issue(s)`
-                : "Zod Valid · v1"}
+                ? `${zodIssues.length} issue${zodIssues.length === 1 ? "" : "s"}`
+                : "Zod Valid"}
           </Badge>
         </div>
       </div>
 
       {/* Live Zod / JSON Validation Banner */}
       {(jsonError || zodIssues.length > 0) && (
-        <div className="border-b border-rose-200 bg-rose-50/70 px-3 py-2 text-[11px] text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
+        <div className="shrink-0 border-b border-danger-border bg-danger-soft px-3 py-2 text-[11px] text-danger-foreground">
           <div className="flex items-start gap-1.5">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <div className="space-y-0.5">
@@ -513,18 +575,21 @@ export function VisualBuilder({
       )}
 
       {editorMode === "json" ? (
-        <div className="p-3">
+        <div className="flex min-h-0 flex-1 p-3">
           <Textarea
             id="parser-raw-json-editor"
             aria-label="Declarative parser profile JSON"
-            className="min-h-[34rem] font-mono text-xs leading-relaxed"
+            className="h-full min-h-[24rem] flex-1 resize-none font-mono text-xs leading-relaxed"
             value={rawJson}
             onChange={(e) => setRawJson(e.target.value)}
           />
         </div>
       ) : (
-        <Tabs defaultValue="metadata" className="p-3">
-          <TabsList className="grid w-full grid-cols-4">
+        <Tabs
+          defaultValue="metadata"
+          className="flex min-h-0 flex-1 flex-col p-3"
+        >
+          <TabsList className="grid w-full shrink-0 grid-cols-4">
             <TabsTrigger value="fetch" className="text-xs">
               Fetch
             </TabsTrigger>
@@ -540,7 +605,10 @@ export function VisualBuilder({
           </TabsList>
 
           {/* FETCH TAB */}
-          <TabsContent value="fetch" className="mt-3 space-y-4">
+          <TabsContent
+            value="fetch"
+            className="mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1"
+          >
             <div className="space-y-2">
               <Label className="text-xs font-semibold">Allowed Hosts</Label>
               <div className="flex gap-2">
@@ -681,80 +749,11 @@ export function VisualBuilder({
                           updateFetch({ allowedHeaders: next });
                         }}
                       >
-                        <X className="h-3 w-3 text-muted-foreground hover:text-rose-500" />
+                        <X className="h-3 w-3 text-muted-foreground hover:text-danger" />
                       </button>
                     </div>
                   ),
                 )}
-              </div>
-            </div>
-
-            <div className="space-y-2 border-t border-border pt-3">
-              <Label className="text-xs font-semibold">
-                Fingerprint Rules (Auto-Detect Router)
-              </Label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="fp-hosts" className="text-[11px]">
-                    Host Patterns (comma-separated)
-                  </Label>
-                  <Input
-                    id="fp-hosts"
-                    className="h-7 font-mono text-[11px]"
-                    placeholder="*.digialm.com, sscexams.cbexams.com"
-                    value={(draftProfile.fingerprint?.hostPatterns ?? []).join(
-                      ", ",
-                    )}
-                    onChange={(e) =>
-                      updateFingerprint({
-                        hostPatterns: e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="fp-markers" className="text-[11px]">
-                    Text Markers (comma-separated)
-                  </Label>
-                  <Input
-                    id="fp-markers"
-                    className="h-7 font-mono text-[11px]"
-                    placeholder="Q.No:, PART-"
-                    value={(draftProfile.fingerprint?.textMarkers ?? []).join(
-                      ", ",
-                    )}
-                    onChange={(e) =>
-                      updateFingerprint({
-                        textMarkers: e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="fp-min-q" className="text-[11px]">
-                  Min Question Count (invariant fallback gate)
-                </Label>
-                <Input
-                  id="fp-min-q"
-                  type="number"
-                  min={1}
-                  className="h-7 w-32 font-mono text-[11px] tabular-nums"
-                  value={draftProfile.fingerprint?.minQuestionCount ?? ""}
-                  onChange={(e) =>
-                    updateFingerprint({
-                      minQuestionCount: e.target.value
-                        ? Math.max(1, Number(e.target.value))
-                        : undefined,
-                    })
-                  }
-                />
               </div>
             </div>
 
@@ -776,7 +775,7 @@ export function VisualBuilder({
                         type="checkbox"
                         checked={active}
                         onChange={() => togglePreTransform(pt.id)}
-                        className="accent-blue-600"
+                        className="accent-accent"
                       />
                       {pt.label}
                     </label>
@@ -790,7 +789,7 @@ export function VisualBuilder({
                   onChange={(e) =>
                     updateIntegrity({ rejectScriptTags: e.target.checked })
                   }
-                  className="accent-blue-600"
+                  className="accent-accent"
                 />
                 Quarantine sheets containing `&lt;script&gt;` tags (keep OFF for
                 Eduquity)
@@ -801,7 +800,7 @@ export function VisualBuilder({
           {/* METADATA TAB */}
           <TabsContent
             value="metadata"
-            className="mt-3 max-h-[34rem] space-y-2.5 overflow-y-auto pr-1"
+            className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1"
           >
             {METADATA_FIELDS.map(({ key, label }) => (
               <SelectorChainCard
@@ -814,74 +813,41 @@ export function VisualBuilder({
             ))}
           </TabsContent>
 
-          {/* QUESTIONS & SECTIONS TAB (Strategy-Adaptive) */}
+          {/* QUESTIONS & SECTIONS TAB */}
           <TabsContent
             value="questions"
-            className="mt-3 max-h-[34rem] space-y-3 overflow-y-auto pr-1"
+            className="mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1"
           >
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-muted/30 p-2.5 text-xs">
-              <Badge variant="info" className="font-mono text-[10px]">
-                strategy: {draftProfile.strategyType}
-              </Badge>
-              {draftProfile.strategyType === "nested_block" && (
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(draftProfile.questionBlock.colorStatus)}
-                    onChange={(e) => toggleEduquityColorMode(e.target.checked)}
-                    className="accent-blue-600"
-                  />
-                  Eduquity `bgcolor` Status Mode
-                </label>
-              )}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draftProfile.questionBlock.colorStatus)}
+                  onChange={(e) => toggleEduquityColorMode(e.target.checked)}
+                  className="accent-accent"
+                />
+                Eduquity `bgcolor` Status Mode
+              </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
                 <input
                   type="checkbox"
                   checked={Boolean(draftProfile.skipUnknownSections)}
                   onChange={(e) => setSkipUnknownSections(e.target.checked)}
-                  className="accent-blue-600"
+                  className="accent-accent"
                 />
                 Skip Unknown Sections
               </label>
             </div>
 
-            {draftProfile.strategyType === "nested_block" ? (
-              QUESTION_FIELDS.map(({ key, label }) => (
-                <SelectorChainCard
-                  key={key}
-                  label={label}
-                  target={{ group: "questionBlock", field: key }}
-                  chain={draftProfile.questionBlock[key]}
-                  onPickInSheet={onPickInSheet}
-                />
-              ))
-            ) : (
-              <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3 text-xs dark:border-blue-900 dark:bg-blue-950/20">
-                <p className="font-semibold">
-                  Active Strategy Configuration:{" "}
-                  <code className="font-mono">{draftProfile.strategyType}</code>
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {draftProfile.strategyType === "flat_stream" &&
-                    "Uses linear DOM sibling traversal between sectionStart and questionStart boundaries. Switch to Raw JSON to fine-tune stream selectors."}
-                  {draftProfile.strategyType === "table_matrix" &&
-                    "Matches table header labels via headerAliases and maps columns deterministically. Switch to Raw JSON to customize columns and aliases."}
-                  {draftProfile.strategyType === "embedded_json" &&
-                    "Extracts JSON with a ReDoS-safe bounded regex, parses with pure JSON.parse(), and traverses prototype-safe dot-paths (zero eval). Switch to Raw JSON to edit path maps."}
-                  {draftProfile.strategyType === "response_plus_master_key" &&
-                    "Extracts candidate roll & chosenOption rows and joins against the active cycle shift master key. Switch to Raw JSON to customize row selectors."}
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-[11px]"
-                  onClick={() => setEditorMode("json")}
-                >
-                  Open `{draftProfile.strategyType}` JSON Config
-                </Button>
-              </div>
-            )}
+            {QUESTION_FIELDS.map(({ key, label }) => (
+              <SelectorChainCard
+                key={key}
+                label={label}
+                target={{ group: "questionBlock", field: key }}
+                chain={draftProfile.questionBlock[key]}
+                onPickInSheet={onPickInSheet}
+              />
+            ))}
 
             {/* Section Mapping Table */}
             <div className="space-y-2 rounded-lg border border-border bg-background p-3">
@@ -930,7 +896,7 @@ export function VisualBuilder({
                           setSectionMap(next);
                         }}
                       >
-                        <X className="h-3 w-3 text-muted-foreground hover:text-rose-500" />
+                        <X className="h-3 w-3 text-muted-foreground hover:text-danger" />
                       </button>
                     </div>
                   </div>
@@ -987,7 +953,7 @@ export function VisualBuilder({
                         onChange={(e) =>
                           updateOptionNormalizer({ [key]: e.target.checked })
                         }
-                        className="accent-blue-600"
+                        className="accent-accent"
                       />
                       {key}
                     </label>
@@ -1011,7 +977,7 @@ export function VisualBuilder({
                   value={sampleOptionRaw}
                   onChange={(e) => setSampleOptionRaw(e.target.value)}
                 />
-                <div className="flex h-7 items-center rounded border border-emerald-200 bg-emerald-50/40 px-2 font-mono text-[11px] text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                <div className="flex h-7 items-center rounded border border-success-border bg-success-soft px-2 font-mono text-[11px] text-success-foreground">
                   → {normalizedOptionPreview}
                 </div>
               </div>
@@ -1019,7 +985,10 @@ export function VisualBuilder({
           </TabsContent>
 
           {/* TOKENS TAB */}
-          <TabsContent value="tokens" className="mt-3 space-y-3">
+          <TabsContent
+            value="tokens"
+            className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1"
+          >
             {TOKEN_BUCKETS.map(({ key, label, badge }) => (
               <div
                 key={key}
@@ -1054,7 +1023,7 @@ export function VisualBuilder({
                           )
                         }
                       >
-                        <X className="h-3 w-3 text-muted-foreground hover:text-rose-500" />
+                        <X className="h-3 w-3 text-muted-foreground hover:text-danger" />
                       </button>
                     </span>
                   ))}
