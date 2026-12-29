@@ -14,8 +14,9 @@ export interface BackLinkProps {
 }
 
 /**
- * Shared animated back navigation control with gentle arrow slide-left on hover,
- * tactile press scale, and a subtle focus/click ring pulse.
+ * Modern animated back navigation pill featuring a circular icon well
+ * whose arrow glides left on hover, subtle elevation lift, tactile tap scale,
+ * and click-pulse feedback.
  */
 export function BackLink({
   href,
@@ -41,11 +42,40 @@ export function BackLink({
     timerRef.current = window.setTimeout(() => setPressed(false), 260);
   };
 
+  if (variant === "subtle") {
+    return (
+      <motion.div
+        whileHover={prefersReducedMotion ? undefined : { x: -2 }}
+        whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+        transition={{ type: "spring", stiffness: 520, damping: 28 }}
+        className="inline-flex"
+      >
+        <Link
+          href={href}
+          data-pressed={pressed ? "true" : undefined}
+          onClick={handleClick}
+          className={cn(
+            "rm-btn-pulse group inline-flex items-center gap-2 rounded-full px-2 py-1 text-xs font-semibold text-accent-text transition-colors duration-150 hover:bg-accent-soft/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+            className,
+          )}
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text transition-all duration-150 group-hover:bg-accent group-hover:text-on-solid">
+            <ArrowLeft
+              aria-hidden="true"
+              className="h-3 w-3 transition-transform duration-150 ease-out group-hover:-translate-x-0.5"
+            />
+          </span>
+          <span>{children}</span>
+        </Link>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
-      whileHover={prefersReducedMotion ? undefined : { x: -2 }}
-      whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      whileHover={prefersReducedMotion ? undefined : { x: -2, y: -0.5 }}
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.96, y: 0 }}
+      transition={{ type: "spring", stiffness: 520, damping: 28 }}
       className="inline-flex"
     >
       <Link
@@ -53,18 +83,17 @@ export function BackLink({
         data-pressed={pressed ? "true" : undefined}
         onClick={handleClick}
         className={cn(
-          "rm-btn-pulse group inline-flex items-center gap-1.5 text-xs font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-          variant === "pill"
-            ? "h-8 rounded-lg border border-border bg-surface px-2.5 text-foreground shadow-2xs hover:border-accent-border hover:bg-accent-soft/60 hover:text-accent-text hover:shadow-xs"
-            : "rounded-md px-1.5 py-1 text-accent-text hover:bg-accent-soft/60",
+          "rm-btn-pulse group inline-flex h-8.5 items-center gap-2 rounded-full border border-border/90 bg-surface py-1 pr-3.5 pl-1.5 text-xs font-semibold text-foreground shadow-2xs transition-all duration-150 hover:border-accent-border hover:bg-surface hover:text-accent-text hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
           className,
         )}
       >
-        <ArrowLeft
-          aria-hidden="true"
-          className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 ease-out group-hover:-translate-x-1"
-        />
-        <span>{children}</span>
+        <span className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-full bg-surface-muted text-muted-foreground transition-all duration-200 group-hover:bg-accent group-hover:text-on-solid group-hover:shadow-xs">
+          <ArrowLeft
+            aria-hidden="true"
+            className="h-3 w-3 transition-transform duration-200 ease-out group-hover:-translate-x-0.5"
+          />
+        </span>
+        <span className="tracking-[-0.01em]">{children}</span>
       </Link>
     </motion.div>
   );

@@ -317,8 +317,8 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
       <div className="mx-auto max-w-6xl space-y-4 px-4 py-8 sm:px-6">
         <div className="h-12 animate-pulse rounded-2xl bg-surface-muted" />
         <div className="grid gap-4 lg:grid-cols-12">
-          <div className="h-64 animate-pulse rounded-2xl bg-surface-muted lg:col-span-7" />
-          <div className="h-64 animate-pulse rounded-2xl bg-surface-muted lg:col-span-5" />
+          <div className="h-64 min-w-0 animate-pulse rounded-2xl bg-surface-muted lg:col-span-7" />
+          <div className="h-64 min-w-0 animate-pulse rounded-2xl bg-surface-muted lg:col-span-5" />
         </div>
         <div className="grid gap-4 md:grid-cols-3">
           <div className="h-36 animate-pulse rounded-2xl bg-surface-muted" />
@@ -398,7 +398,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-        className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-6"
+        className="mx-auto max-w-6xl space-y-3.5 px-3 py-4 sm:space-y-4 sm:px-6 sm:py-6"
       >
         {/* Slim Scorecard Action Bar */}
         <ScorecardActionBar
@@ -677,7 +677,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
 
         {/* Row 1: Top Bento Hero (7/5 Split) */}
         <div className="grid items-stretch gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <CandidateHeroBentoCard
               metadata={submission.metadata}
               score={submission.score}
@@ -695,7 +695,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               isPartial={submission.isPartial}
             />
           </div>
-          <div className="lg:col-span-5">
+          <div className="min-w-0 lg:col-span-5">
             <NormalisedGaugeBentoCard
               score={submission.score}
               maxMarks={examCycle.markingScheme.maxMarks}
@@ -775,7 +775,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
 
         {/* Row 3: Subject Breakdown (7) + Your Edge vs. Average (5) */}
         <div className="grid items-stretch gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <SubjectBreakdown
               subjects={submission.subjectBreakdown}
               subjectLabels={submission.subjectLabels}
@@ -791,7 +791,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               overallRank={ranks.overall.total > 0 ? ranks.overall.rank : null}
             />
           </div>
-          <div className="lg:col-span-5">
+          <div className="min-w-0 lg:col-span-5">
             {data.flags?.chartsEnabled !== false ? (
               <ErrorBoundary
                 scopeLabel="Subject Edge Chart"
@@ -846,7 +846,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
 
         {/* Row 5: Shift Difficulty (7) + Top Rankers (5) */}
         <div className="grid items-stretch gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             {data.flags?.chartsEnabled !== false ? (
               <ErrorBoundary
                 scopeLabel="Shift Difficulty Analysis"
@@ -869,7 +869,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               </section>
             )}
           </div>
-          <div className="lg:col-span-5">
+          <div className="min-w-0 lg:col-span-5">
             {data.flags?.championsEnabled !== false ? (
               <ErrorBoundary
                 scopeLabel="Top Rankers Board"
@@ -913,7 +913,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
           </div>
 
           <div className="grid items-start gap-4 lg:grid-cols-12">
-            <div className="space-y-4 lg:col-span-7">
+            <div className="min-w-0 space-y-4 lg:col-span-7">
               <ErrorBoundary
                 scopeLabel="Cutoff Simulator"
                 compact
@@ -927,7 +927,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               <QuestionDiffTable rows={data.questionDiffs} />
             </div>
 
-            <div className="space-y-4 lg:col-span-5">
+            <div className="min-w-0 space-y-4 lg:col-span-5">
               {/* High Objection Priority */}
               <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-5 py-3">
@@ -947,9 +947,9 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
                   )}
                 </div>
 
-                <div className="space-y-2.5 p-4 text-xs">
+                <div className="space-y-2.5 p-3.5 text-xs sm:p-4">
                   {flaggedObjections.length === 0 ? (
-                    <p className="py-4 text-center text-muted-foreground">
+                    <p className="py-2 text-center text-muted-foreground sm:py-4">
                       No questions currently meet the high-confidence objection
                       threshold for this shift.
                     </p>

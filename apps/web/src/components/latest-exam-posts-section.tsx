@@ -176,12 +176,14 @@ export function LatestExamPostsSection({
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-x-auto border-t border-border/70"
             >
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[540px] text-left text-xs">
                 <thead className="bg-surface-muted/45 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
                   <tr>
                     <th className="px-5 py-2.5 sm:px-6">Post Name</th>
                     <th className="px-3 py-2.5 text-right">Posts</th>
-                    <th className="px-5 py-2.5 sm:px-6">Eligibility</th>
+                    <th className="min-w-[190px] px-5 py-2.5 sm:px-6">
+                      Eligibility
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">

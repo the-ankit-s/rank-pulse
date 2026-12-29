@@ -144,8 +144,11 @@ export function shortenSubjectLabel(subject: string): string {
     .trim();
   if (cleaned.length <= 16) return cleaned || subject;
   return cleaned
-    .replace(/General Intelligence and Reasoning/i, "Reasoning")
-    .replace(/General Knowledge and General Awareness/i, "Gen. Knowledge")
+    .replace(/General Intelligence\s*(?:and|&)\s*Reasoning/i, "Reasoning")
+    .replace(
+      /General Knowledge\s*(?:and|&)\s*General Awareness/i,
+      "Gen. Knowledge",
+    )
     .replace(/General Awareness/i, "Gen. Awareness")
     .replace(/Quantitative Aptitude/i, "Quant")
     .replace(/English Comprehension/i, "English")

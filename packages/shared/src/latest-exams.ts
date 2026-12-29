@@ -130,9 +130,56 @@ export const latestExamActionLinkSchema = z.object({
   url: z.string().nullable(),
   host: z.string().nullable(),
   statusText: z.string().nullable(),
-  kind: z.enum(["APPLY", "NOTIFICATION", "WEBSITE", "SYLLABUS", "OTHER"]),
+  kind: z.enum([
+    "APPLY",
+    "ADMIT_CARD",
+    "RESULT",
+    "SCORE_CARD",
+    "NOTIFICATION",
+    "WEBSITE",
+    "SYLLABUS",
+    "OTHER",
+  ]),
 });
 export type LatestExamActionLink = z.infer<typeof latestExamActionLinkSchema>;
+
+export const resultStatusSchema = z.enum([
+  "LIVE_LINK",
+  "DATED",
+  "PLACEHOLDER",
+  "NONE",
+]);
+export type ResultStatus = z.infer<typeof resultStatusSchema>;
+
+export const resultInfoSchema = z.object({
+  status: resultStatusSchema,
+  label: z.enum(["Score Card", "Result"]),
+  displayDate: z.string().nullable(),
+  isoDate: z.string().nullable(),
+  rawText: z.string().nullable(),
+  url: z.string().nullable(),
+  host: z.string().nullable(),
+});
+export type ResultInfo = z.infer<typeof resultInfoSchema>;
+
+export const admitCardStatusSchema = z.enum([
+  "LIVE_LINK",
+  "DATED",
+  "RELATIVE",
+  "PLACEHOLDER",
+  "NONE",
+]);
+export type AdmitCardStatus = z.infer<typeof admitCardStatusSchema>;
+
+export const admitCardInfoSchema = z.object({
+  status: admitCardStatusSchema,
+  displayDate: z.string().nullable(),
+  isoDate: z.string().nullable(),
+  rawText: z.string().nullable(),
+  url: z.string().nullable(),
+  host: z.string().nullable(),
+});
+export type AdmitCardInfo = z.infer<typeof admitCardInfoSchema>;
 
 export const latestExamListItemDtoSchema = z.object({
   id: z.uuid(),
@@ -159,6 +206,8 @@ export const latestExamListItemDtoSchema = z.object({
   hasExamDate: z.boolean(),
   hasBreakdown: z.boolean(),
   hasLiveApplyLink: z.boolean(),
+  admitCard: admitCardInfoSchema.optional(),
+  resultInfo: resultInfoSchema.optional(),
   isRecentlyUpdated: z.boolean(),
   isExpiringSoon: z.boolean(),
   lifecycle: latestExamLifecycleSchema,
@@ -197,6 +246,8 @@ export const latestExamsFacetCountsSchema = z.object({
   liveApplyCount: z.number().int(),
   linkedCalculatorCount: z.number().int(),
   detailLoadedCount: z.number().int(),
+  recentlyUpdatedCount: z.number().int().default(0),
+  admitCardReadyCount: z.number().int().default(0),
 });
 export type LatestExamsFacetCountsDto = z.infer<
   typeof latestExamsFacetCountsSchema
@@ -302,6 +353,107 @@ export const updateLatestExamSchema = z.object({
   status: latestExamStatusSchema.optional(),
 });
 export type UpdateLatestExamInput = z.infer<typeof updateLatestExamSchema>;
+
+export const latestExamBulkActionSchema = z.object({
+  ids: z.array(z.uuid()).min(1).max(200),
+  action: z.enum(["PUBLISH", "HIDE", "DELETE"]),
+});
+export type LatestExamBulkActionInput = z.infer<
+  typeof latestExamBulkActionSchema
+>;
+
+export type LatestExamsPresetKey = "BALANCED" | "LIVE_PEAK" | "MANUAL";
+
+export interface LatestExamsSettingsPreset {
+  key: LatestExamsPresetKey;
+  label: string;
+  description: string;
+  values: {
+    enabled: boolean;
+    autoPublish: boolean;
+    supportedOnly: boolean;
+    topListSyncEnabled: boolean;
+    topListIntervalHours: number;
+    postExamGraceDays: number;
+    awaitingExamGraceDays: number;
+    backfillClosedWindowDays: number;
+    keepLinkedCycles: boolean;
+  };
+}
+
+export const LATEST_EXAMS_SETTINGS_PRESETS: readonly LatestExamsSettingsPreset[] =
+  [
+    {
+      key: "BALANCED",
+      label: "Balanced (Recommended)",
+      description: "Checks every 6h, publishes live, keeps 15d after exam",
+      values: {
+        enabled: true,
+        autoPublish: true,
+        supportedOnly: false,
+        topListSyncEnabled: true,
+        topListIntervalHours: 6,
+        postExamGraceDays: 15,
+        awaitingExamGraceDays: 120,
+        backfillClosedWindowDays: 60,
+        keepLinkedCycles: true,
+      },
+    },
+    {
+      key: "LIVE_PEAK",
+      label: "Live Peak",
+      description: "Checks every 2h, longer 30d post-exam retention",
+      values: {
+        enabled: true,
+        autoPublish: true,
+        supportedOnly: false,
+        topListSyncEnabled: true,
+        topListIntervalHours: 2,
+        postExamGraceDays: 30,
+        awaitingExamGraceDays: 180,
+        backfillClosedWindowDays: 90,
+        keepLinkedCycles: true,
+      },
+    },
+    {
+      key: "MANUAL",
+      label: "Manual / Quiet",
+      description: "Auto-sync paused, new imports held in Draft",
+      values: {
+        enabled: false,
+        autoPublish: false,
+        supportedOnly: false,
+        topListSyncEnabled: false,
+        topListIntervalHours: 12,
+        postExamGraceDays: 15,
+        awaitingExamGraceDays: 120,
+        backfillClosedWindowDays: 30,
+        keepLinkedCycles: true,
+      },
+    },
+  ] as const;
+
+export function matchLatestExamsPreset(
+  values: LatestExamsSettingsPreset["values"],
+): LatestExamsPresetKey | "CUSTOM" {
+  for (const preset of LATEST_EXAMS_SETTINGS_PRESETS) {
+    const p = preset.values;
+    if (
+      values.enabled === p.enabled &&
+      values.autoPublish === p.autoPublish &&
+      values.supportedOnly === p.supportedOnly &&
+      values.topListSyncEnabled === p.topListSyncEnabled &&
+      values.topListIntervalHours === p.topListIntervalHours &&
+      values.postExamGraceDays === p.postExamGraceDays &&
+      values.awaitingExamGraceDays === p.awaitingExamGraceDays &&
+      values.backfillClosedWindowDays === p.backfillClosedWindowDays &&
+      values.keepLinkedCycles === p.keepLinkedCycles
+    ) {
+      return preset.key;
+    }
+  }
+  return "CUSTOM";
+}
 
 /** Computes live application lifecycle from ISO YYYY-MM-DD dates in IST (+05:30). */
 export function computeLatestExamLifecycle(
@@ -858,6 +1010,422 @@ export function summarizeQualifications(
   return `${short(first)} – ${short(last)}`;
 }
 
+const ADMIT_CARD_LABEL_RE = /admit\s*card|hall\s*ticket|call\s*letter/i;
+const ADMIT_CARD_PLACEHOLDER_RE =
+  /^(?:before\s+exam\.?|as\s+per\s+schedule\.?|soon|tba|notify\s+soon|available\s+soon|to\s+be\s+announced\.?|release\s+soon\.?)$/i;
+const EXAM_DATE_PLACEHOLDER_RE =
+  /^(?:as\s+per\s+schedule\.?|soon|tba|notify\s+soon|to\s+be\s+announced\.?|notified\s+soon\.?|will\s+be\s+(?:notified|updated|announced)\.?)$/i;
+
+const NOTICE_MONTH_MAP: Record<string, { num: number; short: string }> = {
+  jan: { num: 1, short: "Jan" },
+  january: { num: 1, short: "Jan" },
+  feb: { num: 2, short: "Feb" },
+  february: { num: 2, short: "Feb" },
+  mar: { num: 3, short: "Mar" },
+  march: { num: 3, short: "Mar" },
+  apr: { num: 4, short: "Apr" },
+  april: { num: 4, short: "Apr" },
+  may: { num: 5, short: "May" },
+  jun: { num: 6, short: "Jun" },
+  june: { num: 6, short: "Jun" },
+  jul: { num: 7, short: "Jul" },
+  july: { num: 7, short: "Jul" },
+  aug: { num: 8, short: "Aug" },
+  august: { num: 8, short: "Aug" },
+  sep: { num: 9, short: "Sep" },
+  sept: { num: 9, short: "Sep" },
+  september: { num: 9, short: "Sep" },
+  oct: { num: 10, short: "Oct" },
+  october: { num: 10, short: "Oct" },
+  nov: { num: 11, short: "Nov" },
+  november: { num: 11, short: "Nov" },
+  dec: { num: 12, short: "Dec" },
+  december: { num: 12, short: "Dec" },
+};
+
+function parseDateValueToIso(raw: string): string | null {
+  const isoMatch = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(raw);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const inMatch = /(\d{1,2})[/-](\d{1,2})[/-](20\d{2})/.exec(raw);
+  if (!inMatch) return null;
+  const day = Number.parseInt(inMatch[1] ?? "", 10);
+  const month = Number.parseInt(inMatch[2] ?? "", 10);
+  const year = Number.parseInt(inMatch[3] ?? "", 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Parses numeric dates (`10/10/2026`), textual dates (`25 January 2027`),
+ * and day ranges (`10 – 11 October 2026`, `26-27 February 2027`) into an ISO
+ * start date (`YYYY-MM-DD`). Month-only strings like `"December 2026"` return
+ * `null` so we never fabricate an exact day.
+ */
+export function parseFlexibleNoticeDateToIso(raw: string): string | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const numeric = parseDateValueToIso(cleaned);
+  if (numeric) return numeric;
+
+  const rangeOrTextMatch =
+    /\b(\d{1,2})(?:\s*(?:[-–—&/,]|to)\s*\d{1,2})?\s+([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(
+      cleaned,
+    );
+  if (!rangeOrTextMatch) return null;
+  const day = Number.parseInt(rangeOrTextMatch[1] ?? "", 10);
+  const monthKey = (rangeOrTextMatch[2] ?? "").toLowerCase();
+  const year = Number.parseInt(rangeOrTextMatch[3] ?? "", 10);
+  const monthEntry = NOTICE_MONTH_MAP[monthKey];
+  if (!monthEntry || day < 1 || day > 31) return null;
+  return `${year}-${String(monthEntry.num).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function parseFlexibleEndDateIso(raw: string): string | null {
+  const rangeMatch =
+    /\b\d{1,2}\s*(?:[-–—&/,]|to)\s*(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(
+      raw.trim(),
+    );
+  if (rangeMatch) {
+    const endDay = Number.parseInt(rangeMatch[1] ?? "", 10);
+    const monthEntry = NOTICE_MONTH_MAP[(rangeMatch[2] ?? "").toLowerCase()];
+    const year = Number.parseInt(rangeMatch[3] ?? "", 10);
+    if (monthEntry && endDay >= 1 && endDay <= 31) {
+      return `${year}-${String(monthEntry.num).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
+    }
+  }
+  return parseFlexibleNoticeDateToIso(raw);
+}
+
+/** Formats textual exam dates & ranges concisely (e.g. `"10 – 11 October 2026"` → `"10–11 Oct 2026"`). */
+export function formatExamDateRangeDisplay(raw: string): string {
+  const cleaned = raw.trim().replace(/\s*\.+\s*$/, "");
+  if (!cleaned) return "TBA";
+  if (parseDateValueToIso(cleaned)) return formatReadableNoticeDate(cleaned);
+
+  const rangeMatch =
+    /\b(\d{1,2})\s*(?:[-–—]|to)\s*(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(
+      cleaned,
+    );
+  if (rangeMatch) {
+    const monthEntry = NOTICE_MONTH_MAP[(rangeMatch[3] ?? "").toLowerCase()];
+    if (monthEntry) {
+      return `${rangeMatch[1]}–${rangeMatch[2]} ${monthEntry.short} ${rangeMatch[4]}`;
+    }
+  }
+
+  const singleTextMatch = /\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(
+    cleaned,
+  );
+  if (singleTextMatch) {
+    const monthEntry =
+      NOTICE_MONTH_MAP[(singleTextMatch[2] ?? "").toLowerCase()];
+    if (monthEntry) {
+      return `${String(singleTextMatch[1]).padStart(2, "0")} ${monthEntry.short} ${singleTextMatch[3]}`;
+    }
+  }
+
+  const monthSlashMatch =
+    /\b([A-Za-z]{3,9})\s*\/\s*([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(cleaned);
+  if (monthSlashMatch) {
+    const m1 = NOTICE_MONTH_MAP[(monthSlashMatch[1] ?? "").toLowerCase()];
+    const m2 = NOTICE_MONTH_MAP[(monthSlashMatch[2] ?? "").toLowerCase()];
+    if (m1 && m2) {
+      return `${m1.short} / ${m2.short} ${monthSlashMatch[3]}`;
+    }
+  }
+
+  const monthYearMatch = /\b([A-Za-z]{3,9})\s+(20\d{2})\b/i.exec(cleaned);
+  if (monthYearMatch) {
+    const m = NOTICE_MONTH_MAP[(monthYearMatch[1] ?? "").toLowerCase()];
+    if (m) return `${m.short} ${monthYearMatch[2]}`;
+  }
+
+  return cleaned.slice(0, 32);
+}
+
+export interface ExamScheduleInfo {
+  label: string;
+  displayDate: string;
+  isoDate: string | null;
+  endIsoDate: string | null;
+  hasConcreteDate: boolean;
+  mainsDisplayDate: string | null;
+  mainsIsoDate: string | null;
+}
+
+/**
+ * Extracts Pre/Primary and optional Mains exam schedule info from `importantDates`
+ * + `examDateIso`, preserving textual ranges (`"10–11 Oct 2026"`) and month-only
+ * schedules (`"Dec 2026"`) so notices never falsely display `"TBA"`.
+ */
+export function extractExamScheduleInfo(params: {
+  importantDates?: LatestExamDateItem[];
+  examDateIso?: string | null;
+}): ExamScheduleInfo {
+  const dates = params.importantDates ?? [];
+  const isExamDateLabel = (label: string) =>
+    /exam\s*date|cbt\s*date|written\s*exam|prelims?\s*exam|preliminary\s*exam/i.test(
+      label,
+    ) && !/admit\s*card|hall\s*ticket|fee|city|result|score/i.test(label);
+
+  const primaryRow = dates.find(
+    (d) =>
+      isExamDateLabel(d.label) &&
+      !/\bmains?\b/i.test(d.label) &&
+      d.value.trim().length > 0 &&
+      !EXAM_DATE_PLACEHOLDER_RE.test(d.value.trim()),
+  );
+  const mainsRow = dates.find(
+    (d) =>
+      isExamDateLabel(d.label) &&
+      /\bmains?\b/i.test(d.label) &&
+      d.value.trim().length > 0 &&
+      !EXAM_DATE_PLACEHOLDER_RE.test(d.value.trim()),
+  );
+
+  const mainsDisplayDate = mainsRow
+    ? formatExamDateRangeDisplay(mainsRow.value)
+    : null;
+  const mainsIsoDate = mainsRow
+    ? parseFlexibleNoticeDateToIso(mainsRow.value)
+    : null;
+
+  if (primaryRow) {
+    const isPre = /\bpre\b|prelim/i.test(primaryRow.label);
+    const isoDate =
+      parseFlexibleNoticeDateToIso(primaryRow.value) ??
+      params.examDateIso ??
+      null;
+    return {
+      label: isPre || mainsRow ? "Pre Exam" : "Exam Date",
+      displayDate: formatExamDateRangeDisplay(primaryRow.value),
+      isoDate,
+      endIsoDate: parseFlexibleEndDateIso(primaryRow.value) ?? isoDate,
+      hasConcreteDate: true,
+      mainsDisplayDate,
+      mainsIsoDate,
+    };
+  }
+
+  if (mainsRow) {
+    return {
+      label: "Mains Exam",
+      displayDate: mainsDisplayDate ?? "TBA",
+      isoDate: mainsIsoDate,
+      endIsoDate: parseFlexibleEndDateIso(mainsRow.value) ?? mainsIsoDate,
+      hasConcreteDate: true,
+      mainsDisplayDate: null,
+      mainsIsoDate: null,
+    };
+  }
+
+  if (params.examDateIso) {
+    return {
+      label: "Exam Date",
+      displayDate: formatReadableNoticeDate(params.examDateIso),
+      isoDate: params.examDateIso,
+      endIsoDate: params.examDateIso,
+      hasConcreteDate: true,
+      mainsDisplayDate: null,
+      mainsIsoDate: null,
+    };
+  }
+
+  return {
+    label: "Exam Date",
+    displayDate: "TBA",
+    isoDate: null,
+    endIsoDate: null,
+    hasConcreteDate: false,
+    mainsDisplayDate: null,
+    mainsIsoDate: null,
+  };
+}
+
+/**
+ * Extracts normalized Result / Score Card status from `officialLinks` + `importantDates`.
+ */
+export function extractResultInfo(params: {
+  importantDates?: LatestExamDateItem[];
+  officialLinks?: LatestExamActionLink[];
+}): ResultInfo {
+  const dates = params.importantDates ?? [];
+  const links = params.officialLinks ?? [];
+
+  const scoreLink = links.find(
+    (l) =>
+      Boolean(l.url) &&
+      (l.kind === "SCORE_CARD" || /score\s*card/i.test(l.label)),
+  );
+  const resultLink = links.find(
+    (l) =>
+      Boolean(l.url) && (l.kind === "RESULT" || /\bresult\b/i.test(l.label)),
+  );
+  const scoreDateRow = dates.find((d) => /score\s*card/i.test(d.label));
+  const resultDateRow = dates.find((d) => /\bresult\b/i.test(d.label));
+
+  const chosenDateRow = scoreDateRow ?? resultDateRow;
+  const rawValue = chosenDateRow?.value?.trim().replace(/\s*\.+\s*$/, "") ?? "";
+  const isoDate = rawValue ? parseFlexibleNoticeDateToIso(rawValue) : null;
+  const displayDate = isoDate ? formatReadableNoticeDate(isoDate) : null;
+  const liveLink = scoreLink ?? resultLink;
+  const label: "Score Card" | "Result" =
+    scoreLink || (scoreDateRow && isoDate) ? "Score Card" : "Result";
+
+  if (liveLink?.url) {
+    return {
+      status: "LIVE_LINK",
+      label,
+      displayDate,
+      isoDate,
+      rawText: rawValue || liveLink.label,
+      url: liveLink.url,
+      host: liveLink.host ?? null,
+    };
+  }
+  if (!chosenDateRow) {
+    return {
+      status: "NONE",
+      label,
+      displayDate: null,
+      isoDate: null,
+      rawText: null,
+      url: null,
+      host: null,
+    };
+  }
+  if (isoDate) {
+    return {
+      status: "DATED",
+      label,
+      displayDate,
+      isoDate,
+      rawText: rawValue,
+      url: null,
+      host: null,
+    };
+  }
+  if (!rawValue || ADMIT_CARD_PLACEHOLDER_RE.test(rawValue)) {
+    return {
+      status: "PLACEHOLDER",
+      label,
+      displayDate: null,
+      isoDate: null,
+      rawText: rawValue || "Soon",
+      url: null,
+      host: null,
+    };
+  }
+  return {
+    status: "NONE",
+    label,
+    displayDate: null,
+    isoDate: null,
+    rawText: null,
+    url: null,
+    host: null,
+  };
+}
+
+/**
+ * Extracts normalized Admit Card status from `officialLinks` + `importantDates`.
+ * Prefers the latest stage (`Mains` > `Pre` / latest dated row) when multiple
+ * admit cards exist, and keeps generic placeholders calm inside the timeline.
+ */
+export function extractAdmitCardInfo(params: {
+  importantDates?: LatestExamDateItem[];
+  officialLinks?: LatestExamActionLink[];
+}): AdmitCardInfo {
+  const dates = params.importantDates ?? [];
+  const links = params.officialLinks ?? [];
+
+  const liveLinks = links.filter(
+    (l) =>
+      Boolean(l.url) &&
+      (l.kind === "ADMIT_CARD" || ADMIT_CARD_LABEL_RE.test(l.label)),
+  );
+  const liveLink =
+    liveLinks.find((l) => /\bmains?\b/i.test(l.label)) ?? liveLinks[0];
+
+  const matchingDateRows = dates.filter((d) =>
+    ADMIT_CARD_LABEL_RE.test(d.label),
+  );
+  const datedRows = matchingDateRows
+    .map((row) => ({
+      row,
+      isoDate: parseDateValueToIso(row.value.trim()),
+    }))
+    .filter((x): x is { row: LatestExamDateItem; isoDate: string } =>
+      Boolean(x.isoDate),
+    );
+  const latestDated =
+    datedRows.find((x) => /\bmains?\b/i.test(x.row.label)) ??
+    datedRows.sort((a, b) => b.isoDate.localeCompare(a.isoDate))[0];
+
+  const dateRow = latestDated?.row ?? matchingDateRows[0];
+  const rawValue = dateRow?.value?.trim().replace(/\s*\.+\s*$/, "") ?? "";
+  const isoDate =
+    latestDated?.isoDate ?? (rawValue ? parseDateValueToIso(rawValue) : null);
+  const displayDate = isoDate ? formatReadableNoticeDate(isoDate) : null;
+
+  if (liveLink?.url) {
+    return {
+      status: "LIVE_LINK",
+      displayDate,
+      isoDate,
+      rawText: rawValue || liveLink.label,
+      url: liveLink.url,
+      host: liveLink.host ?? null,
+    };
+  }
+  if (!dateRow) {
+    return {
+      status: "NONE",
+      displayDate: null,
+      isoDate: null,
+      rawText: null,
+      url: null,
+      host: null,
+    };
+  }
+  if (isoDate) {
+    return {
+      status: "DATED",
+      displayDate,
+      isoDate,
+      rawText: rawValue,
+      url: null,
+      host: null,
+    };
+  }
+  if (!rawValue || ADMIT_CARD_PLACEHOLDER_RE.test(rawValue)) {
+    return {
+      status: "PLACEHOLDER",
+      displayDate: null,
+      isoDate: null,
+      rawText: rawValue || "Soon",
+      url: null,
+      host: null,
+    };
+  }
+  return {
+    status: "RELATIVE",
+    displayDate: null,
+    isoDate: null,
+    rawText: rawValue,
+    url: null,
+    host: null,
+  };
+}
+
+export function formatAdmitCardDateValue(raw: string): string {
+  const cleaned = raw.trim().replace(/\s*\.+\s*$/, "");
+  if (!cleaned) return "Soon (will be updated)";
+  if (/^before\s+exam$/i.test(cleaned)) return "Before Exam (soon)";
+  if (/^as\s+per\s+schedule$/i.test(cleaned)) return "As per schedule (soon)";
+  return formatReadableNoticeDate(cleaned);
+}
+
 /**
  * Generates clean, factual FAQs strictly from extracted recruitment metadata
  * without copying any third-party aggregator text.
@@ -881,7 +1449,6 @@ export function generateFactualExamFaqs(input: {
   const isOffline = mode === "OFFLINE";
   const startLabel = formatReadableIsoDate(input.applicationBeginAt);
   const lastLabel = formatReadableIsoDate(input.lastDateApply);
-  const examLabel = formatReadableIsoDate(input.examDateIso);
 
   if (startLabel) {
     faqs.push({
@@ -902,16 +1469,33 @@ export function generateFactualExamFaqs(input: {
     });
   }
 
+  const schedule = extractExamScheduleInfo({
+    importantDates: input.importantDates,
+    examDateIso: input.examDateIso,
+  });
+  const resultInfo = extractResultInfo({
+    importantDates: input.importantDates,
+    officialLinks: input.officialLinks,
+  });
   const examDateItem = input.importantDates?.find((d) =>
     /exam\s*date|cbt\s*date|written\s*exam/i.test(d.label),
   );
+  const examAnswer = schedule.hasConcreteDate
+    ? `${schedule.label} is scheduled for ${schedule.displayDate}${
+        schedule.mainsDisplayDate
+          ? `, and the Mains Exam is listed as ${schedule.mainsDisplayDate}`
+          : ""
+      }.${
+        resultInfo.status === "LIVE_LINK" || resultInfo.status === "DATED"
+          ? ` ${resultInfo.label}${resultInfo.displayDate ? ` was released on ${resultInfo.displayDate}` : " is now available"}.`
+          : " Verify shift timing and venue details on the official portal."
+      }`
+    : examDateItem?.value
+      ? `The official notice lists the exam date as "${examDateItem.value}". Check back here for updates once the board publishes the schedule.`
+      : "The exam date has not been announced yet. Check the official board portal or this notice for updates.";
   faqs.push({
     question: `What is the exam date for ${input.title}?`,
-    answer: examLabel
-      ? `The exam is scheduled for ${examLabel}. Verify shift timing and venue details once admit cards release on the official portal.`
-      : examDateItem?.value
-        ? `The official notice lists the exam date as "${examDateItem.value}". Check back here for updates once the board publishes the schedule.`
-        : "The exam date has not been announced yet. Check the official board portal or this notice for updates.",
+    answer: examAnswer,
   });
 
   if (input.totalVacancies && input.totalVacancies > 0) {

@@ -1301,6 +1301,11 @@ export const adminApi = {
       changed: boolean;
       updateNote: string | null;
     }>(`/api/admin/latest-exams/${id}/resync`, { method: "POST" }),
+  bumpLatestExam: (id: string) =>
+    apiHttp<{ item: LatestExamDetailDto }>(
+      `/api/admin/latest-exams/${id}/bump`,
+      { method: "POST" },
+    ),
   importLatestExamUrl: (body: ImportDiscoveryUrlInput) =>
     apiHttp<{
       item: LatestExamDetailDto;
@@ -1321,6 +1326,18 @@ export const adminApi = {
   deleteLatestExam: (id: string) =>
     apiHttp<{ deleted: boolean; id: string }>(`/api/admin/latest-exams/${id}`, {
       method: "DELETE",
+    }),
+  bulkActionLatestExams: (body: {
+    ids: string[];
+    action: "PUBLISH" | "HIDE" | "DELETE";
+  }) =>
+    apiHttp<{
+      action: "PUBLISH" | "HIDE" | "DELETE";
+      affectedCount: number;
+      affectedIds: string[];
+    }>("/api/admin/latest-exams/bulk-action", {
+      method: "POST",
+      body,
     }),
 
   listCycleShifts: (examCycleId: string) =>

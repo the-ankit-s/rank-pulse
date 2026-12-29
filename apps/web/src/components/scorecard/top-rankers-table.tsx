@@ -541,7 +541,7 @@ export function TopRankersTable({
 
   return (
     <>
-      <section className="flex h-full flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs">
+      <section className="flex h-full flex-col justify-between rounded-2xl border border-border bg-surface p-4 shadow-xs sm:p-5">
         <div className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
@@ -568,7 +568,7 @@ export function TopRankersTable({
                   <div
                     key={`${rank}-${row.rollNumber}`}
                     className={cn(
-                      "flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/60 px-3.5 py-2.5 text-xs transition-colors",
+                      "flex items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-background/60 px-3 py-2.5 text-xs transition-colors sm:gap-3 sm:px-3.5",
                       row.isCurrentCandidate &&
                         "border-success-border bg-success-soft/60",
                     )}
@@ -615,7 +615,7 @@ export function TopRankersTable({
       </section>
 
       <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
-        <DialogContent className="flex max-h-[86vh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-surface p-0 shadow-2xl">
+        <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-1.25rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-surface p-0 shadow-2xl">
           {drawerOpen && (
             <LeaderboardModalBody
               examSlug={examSlug}

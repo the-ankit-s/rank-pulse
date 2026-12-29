@@ -48,7 +48,7 @@ export function VelocityNormStrip({
     <div className={cn("grid lg:grid-cols-12", compact ? "gap-3" : "gap-4")}>
       <Card
         className={cn(
-          "flex flex-wrap items-center justify-between gap-4 lg:col-span-7",
+          "flex min-w-0 flex-wrap items-center justify-between gap-4 lg:col-span-7",
           compact ? "px-3.5 py-2.5" : "px-4 py-3.5",
         )}
       >
@@ -129,7 +129,7 @@ export function VelocityNormStrip({
 
       <Card
         className={cn(
-          "flex flex-wrap items-center justify-between gap-3 lg:col-span-5",
+          "flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-5",
           compact ? "px-3.5 py-2.5" : "px-4 py-3.5",
         )}
       >

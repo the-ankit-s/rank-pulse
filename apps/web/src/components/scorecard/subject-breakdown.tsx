@@ -3,7 +3,7 @@
 import type { SubjectScore } from "@repo/shared";
 import { Loader2 } from "lucide-react";
 import { motion } from "motion/react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { shortenSubjectLabel } from "./scorecard-visual-math";
@@ -36,6 +36,15 @@ export function SubjectBreakdown({
   const resolveLabel = (key: string) =>
     subjectLabels?.[key] ?? shortenSubjectLabel(key);
   const [layout, setLayout] = useState<"cards" | "table">("table");
+  const [userChoseLayout, setUserChoseLayout] = useState(false);
+
+  // Default to readable stacked cards on narrow mobile (< 640px) while keeping Table on desktop.
+  useEffect(() => {
+    if (userChoseLayout || typeof window === "undefined") return;
+    if (window.matchMedia("(max-width: 639px)").matches) {
+      setLayout("cards");
+    }
+  }, [userChoseLayout]);
   const pendingSet = new Set(pendingSections);
 
   const sectionMax =
@@ -77,7 +86,7 @@ export function SubjectBreakdown({
 
   return (
     <section className="relative flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 px-4 py-3 sm:px-5 sm:py-3.5">
         <div>
           <h2 className="text-sm font-bold text-foreground">
             Subject breakdown
@@ -95,7 +104,10 @@ export function SubjectBreakdown({
           <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-[11px] font-semibold">
             <button
               type="button"
-              onClick={() => setLayout("table")}
+              onClick={() => {
+                setUserChoseLayout(true);
+                setLayout("table");
+              }}
               className={cn(
                 "rounded-md px-2.5 py-0.5 transition-colors",
                 layout === "table"
@@ -107,7 +119,10 @@ export function SubjectBreakdown({
             </button>
             <button
               type="button"
-              onClick={() => setLayout("cards")}
+              onClick={() => {
+                setUserChoseLayout(true);
+                setLayout("cards");
+              }}
               className={cn(
                 "rounded-md px-2.5 py-0.5 transition-colors",
                 layout === "cards"
@@ -132,92 +147,208 @@ export function SubjectBreakdown({
       </div>
 
       {layout === "cards" ? (
-        <div className="relative grid gap-3 p-5 sm:grid-cols-2">
-          {subjects.map((sub, idx) => {
-            const isPending =
-              pendingSet.has(sub.subject) &&
-              sub.attempted === 0 &&
-              sub.unattempted === 0 &&
-              sub.bonus === 0;
-            const acc =
-              sub.attempted > 0
-                ? Math.round((sub.right / sub.attempted) * 100)
-                : 0;
-            const barColor =
-              acc >= 80 ? "bg-success" : acc >= 60 ? "bg-accent" : "bg-danger";
-            return (
-              <motion.div
-                key={sub.subject}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: idx * 0.04, duration: 0.25 }}
-                className="rounded-xl border border-border bg-background/70 p-3.5 text-xs tabular-nums"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-bold text-foreground">
-                    {resolveLabel(sub.subject)}
-                  </span>
-                  <span className="font-mono text-sm font-extrabold text-foreground">
-                    {isPending ? "…" : Number(sub.marks).toFixed(2)}
-                  </span>
-                </div>
-                {isPending ? (
-                  <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-accent-text">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    Loading…
+        <div className="relative space-y-2.5 p-3.5 sm:space-y-3 sm:p-5">
+          <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-3">
+            {subjects.map((sub, idx) => {
+              const isPending =
+                pendingSet.has(sub.subject) &&
+                sub.attempted === 0 &&
+                sub.unattempted === 0 &&
+                sub.bonus === 0;
+              const acc =
+                sub.attempted > 0
+                  ? Math.round((sub.right / sub.attempted) * 100)
+                  : 0;
+              const isFocus = focusSubject === sub.subject;
+              const barColor =
+                isFocus || acc < 60
+                  ? "bg-danger"
+                  : acc >= 80
+                    ? "bg-success"
+                    : "bg-accent";
+              return (
+                <motion.div
+                  key={sub.subject}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: idx * 0.04, duration: 0.25 }}
+                  className={cn(
+                    "rounded-xl border p-3.5 text-xs tabular-nums",
+                    isPending
+                      ? "border-accent-border bg-accent-soft/40"
+                      : isFocus
+                        ? "border-danger-border/70 bg-danger-soft/20"
+                        : "border-border bg-background/70",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <span
+                        className="block font-bold leading-snug text-foreground"
+                        title={subjectLabels?.[sub.subject] ?? sub.subject}
+                      >
+                        {resolveLabel(sub.subject)}
+                      </span>
+                      {isFocus && !isPending && (
+                        <Badge variant="reach" className="text-[9.5px]">
+                          Focus area
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-right font-mono">
+                      <span className="text-sm font-extrabold text-foreground">
+                        {isPending ? "…" : Number(sub.marks).toFixed(2)}
+                      </span>
+                      {!isPending && (
+                        <span className="ml-0.5 text-[10px] font-medium text-muted-foreground">
+                          /{sectionMax.toFixed(0)}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                ) : (
-                  <>
-                    <div className="mt-2 flex items-center gap-2">
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-hover">
-                        <motion.div
-                          className={cn("h-full rounded-full", barColor)}
-                          initial={{ width: 0 }}
-                          animate={{ width: `${Math.max(4, acc)}%` }}
-                          transition={{ duration: 0.55, delay: idx * 0.05 }}
-                        />
+                  {isPending ? (
+                    <div className="mt-2.5 flex items-center gap-1.5 text-[11px] font-medium text-accent-text">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Loading section…
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-hover">
+                          <motion.div
+                            className={cn("h-full rounded-full", barColor)}
+                            initial={{ width: 0 }}
+                            animate={{ width: `${Math.max(4, acc)}%` }}
+                            transition={{ duration: 0.55, delay: idx * 0.05 }}
+                          />
+                        </div>
+                        <span className="shrink-0 font-mono text-[10.5px] font-semibold text-foreground">
+                          {acc}% acc
+                        </span>
                       </div>
-                      <span className="text-[10px] font-semibold text-muted-foreground">
-                        {acc}% acc
-                      </span>
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10.5px] text-muted-foreground">
-                      <span>
-                        <span className="font-bold text-success-foreground">
-                          {sub.right}R
-                        </span>{" "}
-                        /{" "}
-                        <span className="font-bold text-danger-foreground">
-                          {sub.wrong}W
-                        </span>{" "}
-                        · {sub.unattempted} skip
-                      </span>
-                      <span className="font-mono font-semibold text-foreground">
-                        Rank{" "}
-                        {sub.subjectRank
-                          ? sub.subjectRank.toLocaleString()
-                          : "—"}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </motion.div>
-            );
-          })}
+
+                      <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-border/60 pt-2 text-[10.5px]">
+                        <div>
+                          <p className="text-[9.5px] text-muted-foreground">
+                            Att. / Skip
+                          </p>
+                          <p className="font-mono font-semibold text-muted-foreground">
+                            <span className="text-foreground">
+                              {sub.attempted}
+                            </span>{" "}
+                            / {sub.unattempted}
+                          </p>
+                        </div>
+                        <div className="text-center">
+                          <p className="text-[9.5px] text-muted-foreground">
+                            R / W
+                          </p>
+                          <p className="font-mono font-bold">
+                            <span className="text-success-foreground">
+                              {sub.right}
+                            </span>
+                            <span className="mx-0.5 text-muted-foreground">
+                              /
+                            </span>
+                            <span className="text-danger-foreground">
+                              {sub.wrong}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[9.5px] text-muted-foreground">
+                            Rank
+                          </p>
+                          <p
+                            className={cn(
+                              "font-mono font-extrabold",
+                              isFocus
+                                ? "text-danger-foreground"
+                                : "text-foreground",
+                            )}
+                          >
+                            {sub.subjectRank
+                              ? `#${sub.subjectRank.toLocaleString()}`
+                              : "—"}
+                          </p>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+
+          {/* Full Total Summary Card (exact parity with Table footer row) */}
+          <div className="rounded-xl border border-border bg-surface-muted/55 p-3.5 text-xs tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold text-foreground">Total</span>
+              <span className="font-mono text-sm font-extrabold text-foreground">
+                {totals.marks.toFixed(2)}
+                {maxMarks ? (
+                  <span className="ml-0.5 text-[10.5px] font-medium text-muted-foreground">
+                    /{Number(maxMarks).toFixed(0)}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-4 gap-1.5 border-t border-border/60 pt-2 text-[10.5px]">
+              <div>
+                <p className="text-[9.5px] text-muted-foreground">Att./Skip</p>
+                <p className="font-mono font-bold text-muted-foreground">
+                  <span className="text-foreground">{totals.attempted}</span> /{" "}
+                  {totals.unattempted}
+                </p>
+              </div>
+              <div className="text-center">
+                <p className="text-[9.5px] text-muted-foreground">R / W</p>
+                <p className="font-mono font-bold">
+                  <span className="text-success-foreground">
+                    {totals.right}
+                  </span>
+                  <span className="mx-0.5 text-muted-foreground">/</span>
+                  <span className="text-danger-foreground">{totals.wrong}</span>
+                </p>
+              </div>
+              <div className="text-center">
+                <p className="text-[9.5px] text-muted-foreground">Accuracy</p>
+                <p className="font-mono font-bold text-foreground">
+                  {totalAcc}%
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[9.5px] text-muted-foreground">Rank</p>
+                <p className="font-mono font-extrabold text-foreground">
+                  {overallRank ? `#${overallRank.toLocaleString()}` : "—"}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="relative overflow-x-auto">
-          <table className="w-full min-w-[540px] text-left text-xs tabular-nums">
+        <div className="relative sm:overflow-x-auto">
+          <table className="w-full text-left text-xs tabular-nums sm:min-w-[540px]">
             <thead>
-              <tr className="border-b border-border bg-surface-muted/40 text-[10.5px] font-semibold text-muted-foreground">
-                <th className="px-5 py-2.5">Section</th>
-                <th className="px-3 py-2.5 text-center">Att. / Skip</th>
-                <th className="px-3 py-2.5 text-center">R / W</th>
-                <th className="px-3 py-2.5">Accuracy</th>
-                <th className="px-3 py-2.5 text-right">
-                  Marks (/{sectionMax.toFixed(0)})
+              <tr className="border-b border-border bg-surface-muted/40 text-[10px] font-semibold text-muted-foreground sm:text-[10.5px]">
+                <th className="px-3 py-2 sm:px-5 sm:py-2.5">Section</th>
+                <th className="hidden px-3 py-2.5 text-center sm:table-cell">
+                  Att. / Skip
                 </th>
-                <th className="px-5 py-2.5 text-right">Rank</th>
+                <th className="px-2 py-2 text-center whitespace-nowrap sm:px-3 sm:py-2.5">
+                  <span className="sm:hidden">R/W · Acc</span>
+                  <span className="hidden sm:inline">R / W</span>
+                </th>
+                <th className="hidden px-3 py-2.5 sm:table-cell">Accuracy</th>
+                <th className="px-2 py-2 text-right whitespace-nowrap sm:px-3 sm:py-2.5">
+                  <span className="sm:hidden">Marks</span>
+                  <span className="hidden sm:inline">
+                    Marks (/{sectionMax.toFixed(0)})
+                  </span>
+                </th>
+                <th className="px-3 py-2 text-right whitespace-nowrap sm:px-5 sm:py-2.5">
+                  Rank
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
@@ -243,28 +374,28 @@ export function SubjectBreakdown({
                 if (isPending) {
                   return (
                     <tr key={sub.subject} className="bg-accent-soft/40">
-                      <td className="px-5 py-3">
-                        <p className="font-bold text-foreground">
+                      <td className="px-3 py-2.5 sm:px-5 sm:py-3">
+                        <p className="font-bold leading-snug text-foreground">
                           {resolveLabel(sub.subject)}
                         </p>
-                        <div className="mt-1 flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text">
+                        <div className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-accent-text sm:text-[10.5px]">
                           <Loader2 className="h-3 w-3 animate-spin" />
-                          Loading section…
+                          Loading…
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-center text-muted-foreground">
+                      <td className="hidden px-3 py-3 text-center text-muted-foreground sm:table-cell">
                         —
                       </td>
-                      <td className="px-3 py-3 text-center text-muted-foreground">
+                      <td className="px-2 py-2.5 text-center text-muted-foreground sm:px-3 sm:py-3">
                         —
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="hidden px-3 py-3 sm:table-cell">
                         <div className="h-2 w-28 animate-pulse rounded-full bg-surface-hover" />
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-muted-foreground">
+                      <td className="px-2 py-2.5 text-right font-mono text-muted-foreground sm:px-3 sm:py-3">
                         …
                       </td>
-                      <td className="px-5 py-3 text-right font-mono text-muted-foreground">
+                      <td className="px-3 py-2.5 text-right font-mono text-muted-foreground sm:px-5 sm:py-3">
                         —
                       </td>
                     </tr>
@@ -276,37 +407,68 @@ export function SubjectBreakdown({
                     key={sub.subject}
                     className="transition-colors hover:bg-surface-muted/35"
                   >
-                    <td className="px-5 py-3.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <td className="min-w-0 px-3 py-2.5 sm:px-5 sm:py-3.5">
+                      <div className="flex flex-wrap items-center gap-1">
                         <span
-                          className="font-bold text-foreground"
+                          className="font-bold leading-snug text-foreground"
                           title={subjectLabels?.[sub.subject] ?? sub.subject}
                         >
                           {resolveLabel(sub.subject)}
                         </span>
                         {isFocus && (
-                          <Badge variant="reach" className="text-[9.5px]">
+                          <Badge
+                            variant="reach"
+                            className="px-1.5 py-0 text-[9px] sm:px-2 sm:py-0.5 sm:text-[9.5px]"
+                          >
                             Focus area
                           </Badge>
                         )}
                       </div>
+                      <p className="mt-0.5 font-mono text-[10px] whitespace-nowrap text-muted-foreground sm:hidden">
+                        <span className="font-semibold text-foreground">
+                          {sub.attempted}
+                        </span>{" "}
+                        att · {sub.unattempted} skip
+                      </p>
                     </td>
-                    <td className="px-3 py-3.5 text-center font-mono text-[11px] text-muted-foreground">
+                    <td className="hidden px-3 py-3.5 text-center font-mono text-[11px] whitespace-nowrap text-muted-foreground sm:table-cell">
                       <span className="font-semibold text-foreground">
                         {sub.attempted}
                       </span>{" "}
                       / {sub.unattempted}
                     </td>
-                    <td className="px-3 py-3.5 text-center font-mono text-xs font-bold">
-                      <span className="text-success-foreground">
-                        {sub.right}
-                      </span>
-                      <span className="mx-1 text-muted-foreground">/</span>
-                      <span className="text-danger-foreground">
-                        {sub.wrong}
-                      </span>
+                    <td className="px-2 py-2.5 text-center align-middle whitespace-nowrap sm:px-3 sm:py-3.5">
+                      <div className="font-mono text-[11px] font-bold sm:text-xs">
+                        <span className="text-success-foreground">
+                          {sub.right}
+                        </span>
+                        <span className="mx-0.5 text-muted-foreground sm:mx-1">
+                          /
+                        </span>
+                        <span className="text-danger-foreground">
+                          {sub.wrong}
+                        </span>
+                      </div>
+                      <div className="mx-auto mt-1 flex w-16 items-center gap-1 sm:hidden">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-hover">
+                          <motion.div
+                            className={cn("h-full rounded-full", barTone)}
+                            initial={{ width: 0 }}
+                            whileInView={{ width: `${Math.max(4, acc)}%` }}
+                            viewport={{ once: true, amount: 0.2 }}
+                            transition={{
+                              duration: 0.55,
+                              delay: idx * 0.06,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono text-[9.5px] font-semibold text-foreground">
+                          {acc}%
+                        </span>
+                      </div>
                     </td>
-                    <td className="px-3 py-3.5">
+                    <td className="hidden px-3 py-3.5 sm:table-cell">
                       <div className="flex w-28 items-center gap-2">
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-hover">
                           <motion.div
@@ -326,10 +488,15 @@ export function SubjectBreakdown({
                         </span>
                       </div>
                     </td>
-                    <td className="px-3 py-3.5 text-right font-mono text-xs font-extrabold text-foreground">
-                      {marksNum.toFixed(2)}
+                    <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap sm:px-3 sm:py-3.5">
+                      <span className="text-[11.5px] font-extrabold text-foreground sm:text-xs">
+                        {marksNum.toFixed(2)}
+                      </span>
+                      <span className="block text-[9.5px] font-medium text-muted-foreground sm:hidden">
+                        /{sectionMax.toFixed(0)}
+                      </span>
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono text-xs font-extrabold">
+                    <td className="px-3 py-2.5 text-right font-mono text-[11.5px] font-extrabold whitespace-nowrap sm:px-5 sm:py-3.5 sm:text-xs">
                       <span
                         className={
                           isFocus ? "text-danger-foreground" : "text-foreground"
@@ -345,29 +512,46 @@ export function SubjectBreakdown({
               })}
             </tbody>
             <tfoot>
-              <tr className="border-t border-border bg-surface-muted/50 text-xs font-bold">
-                <td className="px-5 py-3 text-foreground">Total</td>
-                <td className="px-3 py-3 text-center font-mono text-[11px] text-muted-foreground">
+              <tr className="border-t border-border bg-surface-muted/50 text-[11px] font-bold sm:text-xs">
+                <td className="px-3 py-2.5 text-foreground sm:px-5 sm:py-3">
+                  <span>Total</span>
+                  <span className="mt-0.5 block font-mono text-[10px] font-medium whitespace-nowrap text-muted-foreground sm:hidden">
+                    <span className="font-semibold text-foreground">
+                      {totals.attempted}
+                    </span>{" "}
+                    att · {totals.unattempted} skip
+                  </span>
+                </td>
+                <td className="hidden px-3 py-3 text-center font-mono text-[11px] whitespace-nowrap text-muted-foreground sm:table-cell">
                   <span className="text-foreground">{totals.attempted}</span> /{" "}
                   {totals.unattempted}
                 </td>
-                <td className="px-3 py-3 text-center font-mono">
-                  <span className="text-foreground">{totals.right}</span>
-                  <span className="mx-1 text-muted-foreground">/</span>
-                  <span className="text-muted-foreground">{totals.wrong}</span>
+                <td className="px-2 py-2.5 text-center font-mono whitespace-nowrap sm:px-3 sm:py-3">
+                  <div>
+                    <span className="text-foreground">{totals.right}</span>
+                    <span className="mx-0.5 text-muted-foreground sm:mx-1">
+                      /
+                    </span>
+                    <span className="text-muted-foreground">
+                      {totals.wrong}
+                    </span>
+                  </div>
+                  <span className="block text-[9.5px] font-semibold text-muted-foreground sm:hidden">
+                    {totalAcc}% acc
+                  </span>
                 </td>
-                <td className="px-3 py-3 font-mono text-foreground">
+                <td className="hidden px-3 py-3 font-mono text-foreground sm:table-cell">
                   {totalAcc}% acc
                 </td>
-                <td className="px-3 py-3 text-right font-mono text-foreground">
-                  {totals.marks.toFixed(2)}
+                <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap text-foreground sm:px-3 sm:py-3">
+                  <span>{totals.marks.toFixed(2)}</span>
                   {maxMarks ? (
-                    <span className="ml-1 font-normal text-muted-foreground">
+                    <span className="block text-[9.5px] font-normal text-muted-foreground sm:ml-1 sm:inline sm:text-xs">
                       /{Number(maxMarks).toFixed(0)}
                     </span>
                   ) : null}
                 </td>
-                <td className="px-5 py-3 text-right font-mono text-foreground">
+                <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap text-foreground sm:px-5 sm:py-3">
                   {overallRank ? `#${overallRank.toLocaleString()}` : "—"}
                 </td>
               </tr>
@@ -376,7 +560,7 @@ export function SubjectBreakdown({
         </div>
       )}
 
-      <div className="relative space-y-2 border-t border-border/60 px-5 py-3">
+      <div className="relative space-y-2 border-t border-border/60 px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
           <span>
             Bonus Marks:{" "}

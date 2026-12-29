@@ -36,7 +36,7 @@ export function LatestExamEligibilityCheck({
         Check your eligibility
       </p>
 
-      <div className="grid grid-cols-[88px_1fr] gap-2">
+      <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-2">
         <div className="space-y-1">
           <Label
             htmlFor="quick-age-input"

@@ -214,6 +214,7 @@ export function HomeExamDirectory({
     return (
       <motion.div
         key={exam.id}
+        className="min-w-0"
         initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{
@@ -225,7 +226,7 @@ export function HomeExamDirectory({
         <Link
           href={`/exam/${exam.slug}`}
           className={cn(
-            "group flex h-full flex-col justify-between rounded-2xl border p-4.5 transition-all duration-200 hover:border-accent-border hover:bg-accent-soft/15",
+            "group flex h-full min-w-0 flex-col justify-between rounded-2xl border p-4 transition-all duration-200 hover:border-accent-border hover:bg-accent-soft/15 sm:p-4.5",
             isArchiveSection
               ? "border-border/80 bg-background/60 opacity-85 hover:bg-surface hover:opacity-100"
               : "border-border bg-surface",
@@ -343,7 +344,7 @@ export function HomeExamDirectory({
         key={exam.id}
         href={`/exam/${exam.slug}`}
         className={cn(
-          "group flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-accent-soft/20",
+          "group flex min-w-0 items-center justify-between gap-3 px-3.5 py-3.5 transition-colors hover:bg-accent-soft/20 sm:gap-4 sm:px-4",
           isArchiveSection && "opacity-80 hover:opacity-100",
         )}
       >
@@ -361,8 +362,8 @@ export function HomeExamDirectory({
           </span>
 
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-[13.5px] font-bold text-foreground transition-colors group-hover:text-accent-text sm:text-sm">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="line-clamp-2 text-[13.5px] font-bold leading-snug text-foreground transition-colors group-hover:text-accent-text sm:truncate sm:text-sm">
                 {exam.name}
               </span>
               {isNew && (
@@ -405,7 +406,7 @@ export function HomeExamDirectory({
   return (
     <section
       id="exam-directory"
-      className="scroll-mt-20 rounded-3xl border border-border bg-surface p-5 shadow-xs sm:p-6"
+      className="min-w-0 scroll-mt-20 overflow-hidden rounded-3xl border border-border bg-surface p-4 shadow-xs sm:p-6"
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -578,7 +579,7 @@ export function HomeExamDirectory({
                 >
                   <SelectTrigger
                     aria-label="Filter by exam year"
-                    className="h-9.5 w-[112px] rounded-full bg-surface px-3.5 text-xs font-medium"
+                    className="h-9.5 min-w-0 flex-1 rounded-full bg-surface px-3.5 text-xs font-medium sm:w-[112px] sm:flex-none"
                   >
                     <SelectValue placeholder="Year" />
                   </SelectTrigger>
@@ -599,7 +600,7 @@ export function HomeExamDirectory({
               >
                 <SelectTrigger
                   aria-label="Sort exams"
-                  className="h-9.5 w-[138px] rounded-full bg-surface px-3.5 text-xs font-medium"
+                  className="h-9.5 min-w-0 flex-1 rounded-full bg-surface px-3.5 text-xs font-medium sm:w-[138px] sm:flex-none"
                 >
                   <SelectValue />
                 </SelectTrigger>

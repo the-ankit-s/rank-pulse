@@ -31,7 +31,7 @@ export function HomeHero({
   const prefersReducedMotion = useReducedMotion();
 
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-on-solid/15 bg-gradient-to-br from-brand-bar via-navy to-accent p-6 text-on-solid shadow-lg sm:p-8 lg:px-10 lg:py-9">
+    <section className="relative overflow-hidden rounded-3xl border border-on-solid/15 bg-gradient-to-br from-brand-bar via-navy to-accent p-5 text-on-solid shadow-lg sm:p-8 lg:px-10 lg:py-9">
       {/* Crisp bottom accent hairline */}
       <div
         aria-hidden="true"
@@ -67,7 +67,7 @@ export function HomeHero({
           initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="space-y-4.5 lg:col-span-7"
+          className="min-w-0 space-y-4.5 lg:col-span-7"
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-on-solid/20 bg-on-solid/10 px-3 py-1 text-[11px] font-semibold tracking-wide text-on-solid/95 backdrop-blur-xs">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
@@ -168,7 +168,7 @@ export function HomeHero({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           whileHover={prefersReducedMotion ? undefined : { y: -3 }}
           transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-          className="relative hidden lg:col-span-5 lg:block"
+          className="relative hidden min-w-0 lg:col-span-5 lg:block"
         >
           {/* Layered translucent frame halo */}
           <div

@@ -4,11 +4,20 @@ import {
   computeLatestExamExpiresAt,
   computeLatestExamLifecycle,
   detectApplicationMode,
+  extractAdmitCardInfo,
+  extractExamScheduleInfo,
   extractLatestExamFilterFacets,
+  extractResultInfo,
+  formatAdmitCardDateValue,
   formatBoardDisplayLabel,
+  formatExamDateRangeDisplay,
   formatPostCount,
   formatReadableNoticeDate,
   generateFactualExamFaqs,
+  LATEST_EXAMS_SETTINGS_PRESETS,
+  latestExamBulkActionSchema,
+  matchLatestExamsPreset,
+  parseFlexibleNoticeDateToIso,
   summarizeQualifications,
 } from "@repo/shared";
 import {
@@ -18,6 +27,12 @@ import {
   parseLatestJobDetailHtml,
   parseLatestJobListingHtml,
 } from "./latest-exam-parser";
+import {
+  buildFreshListingUrl,
+  buildUpdateNote,
+  isLikelyListingYearTypo,
+  isNoiseUpdateNote,
+} from "./latest-exams-service";
 
 const MOCK_RRB_DETAIL = `<!doctype html>
 <html>
@@ -354,5 +369,368 @@ describe("latest exam job parser", () => {
     expect(
       summarizeQualifications(["10TH", "12TH", "DIPLOMA", "POST_GRAD"]),
     ).toBe("10th – Post Grad");
+  });
+
+  test("validates bulk action schema and matches Latest Exams presets", () => {
+    expect(
+      latestExamBulkActionSchema.safeParse({
+        ids: ["00000000-0000-4000-8000-000000000101"],
+        action: "HIDE",
+      }).success,
+    ).toBe(true);
+    expect(
+      latestExamBulkActionSchema.safeParse({ ids: [], action: "DELETE" })
+        .success,
+    ).toBe(false);
+    expect(
+      latestExamBulkActionSchema.safeParse({
+        ids: ["not-a-uuid"],
+        action: "PUBLISH",
+      }).success,
+    ).toBe(false);
+
+    for (const preset of LATEST_EXAMS_SETTINGS_PRESETS) {
+      expect(matchLatestExamsPreset(preset.values)).toBe(preset.key);
+    }
+    const balanced = LATEST_EXAMS_SETTINGS_PRESETS[0];
+    expect(balanced).toBeDefined();
+    if (balanced) {
+      expect(
+        matchLatestExamsPreset({ ...balanced.values, topListIntervalHours: 5 }),
+      ).toBe("CUSTOM");
+    }
+  });
+
+  test("buildUpdateNote ignores cosmetic diffs and formats material updates cleanly", () => {
+    const base = {
+      examDateIso: null as string | null,
+      lastDateApply: "2027-01-10",
+      applicationBeginAt: "2026-12-20",
+      totalVacancies: 100,
+      officialLinks: [
+        {
+          label: "Apply Online",
+          url: null as string | null,
+          host: null as string | null,
+          statusText: "Coming soon",
+          kind: "APPLY" as const,
+        },
+      ],
+    };
+
+    // Cosmetic change -> not material (never updates lastSourceUpdateAt or pushes down new exams)
+    expect(buildUpdateNote(base, base)).toEqual({
+      note: null,
+      isMaterial: false,
+    });
+    expect(isNoiseUpdateNote("Breakdown tables added")).toBe(true);
+    expect(isNoiseUpdateNote("Notice details refreshed from source")).toBe(
+      true,
+    );
+    expect(isNoiseUpdateNote("Exam date announced: 20 Jan 2027")).toBe(false);
+
+    // Material change -> readable dates & apply link activation
+    const material = buildUpdateNote(base, {
+      ...base,
+      examDateIso: "2027-02-15",
+      lastDateApply: "2027-01-20",
+      officialLinks: [
+        {
+          label: "Apply Online",
+          url: "https://ssc.gov.in/apply",
+          host: "ssc.gov.in",
+          statusText: null,
+          kind: "APPLY",
+        },
+      ],
+    });
+    expect(material.isMaterial).toBe(true);
+    expect(material.note).toContain("Exam date announced: 15 Feb 2027");
+    expect(material.note).toContain("Last date extended to 20 Jan 2027");
+  });
+
+  test("extracts admit card statuses, formats placeholder dates, classifies ADMIT_CARD links, and detects material updates", () => {
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [
+          { label: "Admit Card Available", value: "28/01/2027" },
+        ],
+        officialLinks: [
+          {
+            label: "Download Admit Card",
+            url: "https://mppsc.mp.gov.in/admit-card",
+            host: "mppsc.mp.gov.in",
+            statusText: null,
+            kind: "ADMIT_CARD",
+          },
+        ],
+      }),
+    ).toEqual({
+      status: "LIVE_LINK",
+      displayDate: "28 Jan 2027",
+      isoDate: "2027-01-28",
+      rawText: "28/01/2027",
+      url: "https://mppsc.mp.gov.in/admit-card",
+      host: "mppsc.mp.gov.in",
+    });
+
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [
+          { label: "Admit Card Available", value: "28/01/2027" },
+        ],
+        officialLinks: [],
+      }),
+    ).toEqual({
+      status: "DATED",
+      displayDate: "28 Jan 2027",
+      isoDate: "2027-01-28",
+      rawText: "28/01/2027",
+      url: null,
+      host: null,
+    });
+
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [
+          { label: "Admit Card Available", value: "10 Days Before Exam" },
+        ],
+        officialLinks: [],
+      }),
+    ).toEqual({
+      status: "RELATIVE",
+      displayDate: null,
+      isoDate: null,
+      rawText: "10 Days Before Exam",
+      url: null,
+      host: null,
+    });
+
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [
+          { label: "Admit Card Available", value: "Before Exam." },
+        ],
+        officialLinks: [],
+      }).status,
+    ).toBe("PLACEHOLDER");
+
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [
+          { label: "Admit Card Available", value: "As Per schedule." },
+        ],
+        officialLinks: [],
+      }).status,
+    ).toBe("PLACEHOLDER");
+
+    expect(
+      extractAdmitCardInfo({
+        importantDates: [{ label: "Application Begin", value: "05/01/2027" }],
+        officialLinks: [],
+      }).status,
+    ).toBe("NONE");
+
+    expect(formatAdmitCardDateValue("Before Exam.")).toBe("Before Exam (soon)");
+    expect(formatAdmitCardDateValue("As per Schedule.")).toBe(
+      "As per schedule (soon)",
+    );
+    expect(formatAdmitCardDateValue("28/01/2027")).toBe("28 Jan 2027");
+    expect(formatAdmitCardDateValue("")).toBe("Soon (will be updated)");
+
+    const admitHtml = `<html><body><table>
+      <tr><td>Name Of Post :</td><td><h1>MPPSC Pre Recruitment 2027</h1></td></tr>
+      <tr><td><h2>Important Dates</h2><ul><li>Admit Card Available : 28/01/2027</li></ul></td></tr>
+      <tr><td>Download Admit Card</td><td><a href="https://mppsc.mp.gov.in/admit">Click Here</a></td></tr>
+    </table></body></html>`;
+    const parsedAdmit = parseLatestJobDetailHtml(
+      admitHtml,
+      "https://www.sarkariresult.com/2027/mppsc-pre/",
+    );
+    expect(parsedAdmit.officialLinks).toHaveLength(1);
+    expect(parsedAdmit.officialLinks[0]?.kind).toBe("ADMIT_CARD");
+    expect(parsedAdmit.officialLinks[0]?.host).toBe("mppsc.mp.gov.in");
+
+    const before = {
+      examDateIso: null as string | null,
+      lastDateApply: "2027-01-20",
+      applicationBeginAt: null as string | null,
+      totalVacancies: 50,
+      importantDates: [
+        { label: "Admit Card Available", value: "Before Exam." },
+      ],
+      officialLinks: [],
+    };
+    expect(
+      buildUpdateNote(before, {
+        ...before,
+        importantDates: [
+          { label: "Admit Card Available", value: "As Per Schedule" },
+        ],
+      }),
+    ).toEqual({ note: null, isMaterial: false });
+
+    expect(
+      buildUpdateNote(before, {
+        ...before,
+        importantDates: [
+          { label: "Admit Card Available", value: "28/01/2027" },
+        ],
+      }),
+    ).toEqual({ note: "Admit card: 28 Jan 2027", isMaterial: true });
+
+    expect(
+      buildUpdateNote(before, {
+        ...before,
+        importantDates: [
+          { label: "Admit Card Available", value: "28/01/2027" },
+        ],
+        officialLinks: [
+          {
+            label: "Download Admit Card",
+            url: "https://mppsc.mp.gov.in/admit",
+            host: "mppsc.mp.gov.in",
+            statusText: null,
+            kind: "ADMIT_CARD",
+          },
+        ],
+      }),
+    ).toEqual({ note: "Admit card link is now live", isMaterial: true });
+  });
+
+  test("cache-busts listing sync URLs and catches Dec->Jan year-rollover listing typos", () => {
+    expect(
+      buildFreshListingUrl(
+        "https://www.sarkariresult.com/latestjob/",
+        1798548000000,
+      ),
+    ).toBe("https://www.sarkariresult.com/latestjob/?_=1798548000000");
+
+    // Listing headline mistakenly says 2026/2025 for a Dec 2026 recruitment
+    expect(
+      isLikelyListingYearTypo(
+        "2026-01-27",
+        "https://www.sarkariresult.com/2026/hprca-afg-dec-2026/",
+        "2026-12-29",
+      ),
+    ).toBe(true);
+    expect(
+      isLikelyListingYearTypo(
+        "2025-12-25",
+        "https://www.sarkariresult.com/2026/iffco-management-trainee-dec26/",
+        "2026-12-29",
+      ),
+    ).toBe(true);
+    // Genuine old archive URL or recent normal closure is NOT flagged
+    expect(
+      isLikelyListingYearTypo(
+        "2026-01-27",
+        "https://www.sarkariresult.com/2025/old-job/",
+        "2026-12-29",
+      ),
+    ).toBe(false);
+    expect(
+      isLikelyListingYearTypo(
+        "2026-09-15",
+        "https://www.sarkariresult.com/2026/closed-job/",
+        "2026-12-29",
+      ),
+    ).toBe(false);
+  });
+
+  test("parses textual exam dates/ranges, prefers Mains admit card, and extracts Result/Score Card links", () => {
+    expect(parseFlexibleNoticeDateToIso("10 – 11 October 2026")).toBe(
+      "2026-10-10",
+    );
+    expect(parseFlexibleNoticeDateToIso("26-27 February 2027")).toBe(
+      "2027-02-26",
+    );
+    expect(parseFlexibleNoticeDateToIso("25 January 2027")).toBe("2027-01-25");
+    expect(parseFlexibleNoticeDateToIso("December 2026")).toBeNull();
+    expect(parseFlexibleNoticeDateToIso("As Per Schedule")).toBeNull();
+
+    expect(formatExamDateRangeDisplay("10 – 11 October 2026")).toBe(
+      "10–11 Oct 2026",
+    );
+    expect(formatExamDateRangeDisplay("26-27 February 2027")).toBe(
+      "26–27 Feb 2027",
+    );
+    expect(formatExamDateRangeDisplay("December 2026")).toBe("Dec 2026");
+    expect(formatExamDateRangeDisplay("January / February 2027")).toBe(
+      "Jan / Feb 2027",
+    );
+
+    const schedule = extractExamScheduleInfo({
+      importantDates: [
+        { label: "Online Pre Exam Date", value: "10 – 11 October 2026" },
+        { label: "Mains Exam Date", value: "December 2026" },
+      ],
+      examDateIso: null,
+    });
+    expect(schedule).toEqual({
+      label: "Pre Exam",
+      displayDate: "10–11 Oct 2026",
+      isoDate: "2026-10-10",
+      endIsoDate: "2026-10-11",
+      hasConcreteDate: true,
+      mainsDisplayDate: "Dec 2026",
+      mainsIsoDate: null,
+    });
+
+    const admit = extractAdmitCardInfo({
+      importantDates: [
+        { label: "Pre Admit Card Available", value: "01/10/2026" },
+        { label: "Mains Admit Card Available", value: "19/12/2026" },
+      ],
+      officialLinks: [],
+    });
+    expect(admit.status).toBe("DATED");
+    expect(admit.displayDate).toBe("19 Dec 2026");
+
+    const resultInfo = extractResultInfo({
+      importantDates: [
+        { label: "Pre Result Available", value: "17/12/2026" },
+        { label: "Prelims Score Card Available", value: "23/12/2026" },
+      ],
+      officialLinks: [
+        {
+          label: "Download Prelims Result / Score Card",
+          url: "https://ibpsreg.ibps.in/scorecard",
+          host: "ibpsreg.ibps.in",
+          statusText: null,
+          kind: "SCORE_CARD",
+        },
+      ],
+    });
+    expect(resultInfo.status).toBe("LIVE_LINK");
+    expect(resultInfo.label).toBe("Score Card");
+    expect(resultInfo.displayDate).toBe("23 Dec 2026");
+
+    const html = `<html><body><table>
+      <tr><td>Name Of Post :</td><td><h1>IBPS Clerk CRP XVI 2026</h1></td></tr>
+      <tr><td><h2>Important Dates</h2><ul>
+        <li>Online Pre Exam Date : 10 – 11 October 2026</li>
+        <li>Pre Result Available : 17/12/2026</li>
+        <li>Mains Exam Date : December 2026</li>
+        <li>Mains Admit Card Available : 19/12/2026</li>
+        <li>Prelims Score Card Available : 23/12/2026</li>
+      </ul></td></tr>
+      <tr><td>Download Prelims Result / Score Card</td><td><a href="https://ibpsreg.ibps.in/scorecard">Click Here</a></td></tr>
+      <tr><td>Download Pre Result</td><td><a href="https://ibpsreg.ibps.in/preresult">Click Here</a></td></tr>
+    </table></body></html>`;
+    const parsed = parseLatestJobDetailHtml(
+      html,
+      "https://www.sarkariresult.com/2026/ibps-clerk-16th-august26/",
+    );
+    expect(parsed.examDateIso).toBe("2026-10-10");
+    expect(parsed.officialLinks.map((l) => l.kind)).toEqual([
+      "SCORE_CARD",
+      "RESULT",
+    ]);
+    const examFaq = parsed.faqs.find((f) =>
+      f.question.toLowerCase().includes("exam date"),
+    );
+    expect(examFaq?.answer).toContain("10–11 Oct 2026");
+    expect(examFaq?.answer).toContain("Dec 2026");
   });
 });

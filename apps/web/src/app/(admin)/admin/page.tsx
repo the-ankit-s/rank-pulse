@@ -793,7 +793,10 @@ export default function AdminCommandCenterPage() {
         )}
       >
         <div
-          className={cn("lg:col-span-7", compact ? "space-y-3.5" : "space-y-5")}
+          className={cn(
+            "min-w-0 lg:col-span-7",
+            compact ? "space-y-3.5" : "space-y-5",
+          )}
         >
           <Card className={compact ? "p-3.5" : "p-4 sm:p-5"}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1147,7 +1150,10 @@ export default function AdminCommandCenterPage() {
 
         {/* Right 5: Decluttered Quick Actions + Recent Audit Activity */}
         <div
-          className={cn("lg:col-span-5", compact ? "space-y-3.5" : "space-y-5")}
+          className={cn(
+            "min-w-0 lg:col-span-5",
+            compact ? "space-y-3.5" : "space-y-5",
+          )}
         >
           <Card className={compact ? "p-3.5" : "p-4 sm:p-5"}>
             <h2 className="text-sm font-semibold">Quick Actions</h2>

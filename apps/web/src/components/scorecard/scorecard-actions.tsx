@@ -819,17 +819,18 @@ export function ScorecardActions({
 
   if (compact) {
     return (
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="col-span-3 grid w-full grid-cols-2 gap-1.5 sm:contents sm:w-auto">
         <motion.div
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.95 }}
           transition={{ type: "spring", stiffness: 520, damping: 28 }}
+          className="min-w-0"
         >
           <Button
             variant="outline"
             size="sm"
             className={cn(
-              "group h-8 gap-1.5 px-3 text-xs font-semibold transition-colors duration-200",
+              "group h-8.5 w-full justify-center gap-1.5 px-2.5 text-xs font-semibold transition-colors duration-200 sm:h-8 sm:w-auto sm:px-3",
               copied
                 ? "border-success-border bg-success-soft/80 text-success-foreground"
                 : "hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text",
@@ -848,7 +849,7 @@ export function ScorecardActions({
                   className="inline-flex items-center gap-1.5"
                 >
                   <Check className="h-3.5 w-3.5 text-success" />
-                  <span className="hidden sm:inline">Copied!</span>
+                  <span>Copied!</span>
                 </motion.span>
               ) : (
                 <motion.span
@@ -860,7 +861,7 @@ export function ScorecardActions({
                   className="inline-flex items-center gap-1.5"
                 >
                   <Link2 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110" />
-                  <span className="hidden sm:inline">Copy link</span>
+                  <span>Copy link</span>
                 </motion.span>
               )}
             </AnimatePresence>
@@ -870,12 +871,13 @@ export function ScorecardActions({
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.95 }}
           transition={{ type: "spring", stiffness: 520, damping: 28 }}
+          className="min-w-0"
         >
           <Button
             variant="default"
             size="sm"
             className={cn(
-              "group relative h-8 gap-1.5 overflow-hidden px-3 text-xs font-semibold shadow-sm transition-colors duration-200",
+              "group relative h-8.5 w-full justify-center gap-1.5 overflow-hidden px-2.5 text-xs font-semibold shadow-sm transition-colors duration-200 sm:h-8 sm:w-auto sm:px-3",
               downloaded && "bg-success text-on-solid hover:bg-success",
             )}
             tooltip="Download high-resolution PNG summary card"
@@ -908,7 +910,8 @@ export function ScorecardActions({
                   className="relative z-10 inline-flex items-center gap-1.5"
                 >
                   <Download className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-y-0.5" />
-                  <span>Download scorecard</span>
+                  <span className="sm:hidden">Save PNG</span>
+                  <span className="hidden sm:inline">Download scorecard</span>
                 </motion.span>
               )}
             </AnimatePresence>

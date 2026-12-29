@@ -1315,6 +1315,8 @@ export const publicRouter = new Hono()
     const hasBreakdown = c.req.query("hasBreakdown") === "1";
     const liveOnly = c.req.query("liveOnly") === "1";
     const linkedOnly = c.req.query("linkedOnly") === "1";
+    const recentlyUpdated = c.req.query("recentlyUpdated") === "1";
+    const admitCardOnly = c.req.query("admitCard") === "1";
     const q = (c.req.query("q") ?? "").trim().toLowerCase();
     const limitParam = Number.parseInt(c.req.query("limit") ?? "120", 10);
     const limit = Number.isFinite(limitParam)
@@ -1403,6 +1405,18 @@ export const publicRouter = new Hono()
       if (hasBreakdown && !item.hasBreakdown) return false;
       if (liveOnly && !item.hasLiveApplyLink) return false;
       if (linkedOnly && !item.linkedExamCycleSlug) return false;
+      if (recentlyUpdated && !item.isRecentlyUpdated) return false;
+      if (
+        admitCardOnly &&
+        !(
+          item.admitCard &&
+          (item.admitCard.status === "LIVE_LINK" ||
+            item.admitCard.status === "DATED" ||
+            item.admitCard.status === "RELATIVE")
+        )
+      ) {
+        return false;
+      }
       if (q) {
         const hay =
           `${item.title} ${item.examBody} ${item.advertisementNo ?? ""} ${item.updateNote ?? ""} ${item.qualifications.join(" ")} ${item.stateTags.join(" ")}`.toLowerCase();

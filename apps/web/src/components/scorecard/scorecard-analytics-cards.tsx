@@ -173,7 +173,7 @@ export function DistributionCurveCard({
   const isViewingCustom = selectedStart !== null;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-xs">
+    <section className="overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-xs sm:p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-foreground">
@@ -195,12 +195,12 @@ export function DistributionCurveCard({
         </div>
 
         {/* Clearly Labeled Category & Gender Filter Controls */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10.5px] font-semibold text-muted-foreground">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2.5 sm:w-auto sm:gap-3">
+          <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
+            <span className="shrink-0 text-[10.5px] font-semibold text-muted-foreground">
               Category:
             </span>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
               {CATEGORY_PILLS.map((cat) => {
                 const active = activeCategory === cat;
                 return (
@@ -209,7 +209,7 @@ export function DistributionCurveCard({
                     type="button"
                     onClick={() => onCategoryChange(cat)}
                     className={cn(
-                      "relative rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
+                      "relative shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
                       active
                         ? "border-transparent text-accent-foreground"
                         : "border-border bg-background text-muted-foreground hover:bg-surface-muted hover:text-foreground",
@@ -276,7 +276,7 @@ export function DistributionCurveCard({
 
       <div className="grid items-stretch gap-4 lg:grid-cols-12">
         {/* Left: Smooth SVG Area Curve */}
-        <div className="flex flex-col justify-between rounded-xl border border-border bg-background/60 p-3 lg:col-span-9">
+        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-background/60 p-3 lg:col-span-9">
           {buckets.length === 0 || !curveData ? (
             <div className="flex h-52 items-center justify-center text-xs text-muted-foreground">
               No candidates match{" "}
@@ -573,7 +573,7 @@ export function DistributionCurveCard({
                 }
                 onClick={() => setSelectedStart(null)}
                 className={cn(
-                  "ml-auto rounded-md border px-2.5 py-1 text-[11px] font-bold transition-all",
+                  "w-full rounded-md border px-2.5 py-1.5 text-[11px] font-bold transition-all sm:ml-auto sm:w-auto sm:py-1",
                   isViewingCustom
                     ? "border-success bg-success-soft text-success-foreground shadow-xs ring-2 ring-success-border/60"
                     : "border-success-border bg-success-soft text-success-foreground hover:opacity-90",
@@ -585,63 +585,81 @@ export function DistributionCurveCard({
           )}
         </div>
 
-        {/* Right: 3 Stacked Metric Cards */}
-        <div className="flex flex-col justify-between gap-2.5 lg:col-span-3">
-          <div className="rounded-xl border border-border bg-background/70 p-3.5">
-            <p className="text-[11px] text-muted-foreground tabular-nums">
-              In your band ({clampedStart}–{clampedStart + stepSize})
+        {/* Right: 3 Compact Equal-Height Metric Cards on Mobile / Stacked on Desktop */}
+        <div className="grid grid-cols-3 items-stretch gap-2 lg:col-span-3 lg:flex lg:flex-col lg:justify-between lg:gap-2.5">
+          <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-background/70 px-2 py-2.5 text-center sm:items-start sm:p-3.5 sm:text-left">
+            <p className="truncate text-[10px] text-muted-foreground tabular-nums sm:text-[11px]">
+              <span className="sm:hidden">Same band</span>
+              <span className="hidden sm:inline">
+                In your band ({clampedStart}–{clampedStart + stepSize})
+              </span>
             </p>
             <motion.p
               key={`band-${clampedStart}-${exactBucketCount}`}
               initial={{ opacity: 0.4, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-1 font-mono text-xl font-extrabold text-foreground tabular-nums"
+              className="mt-0.5 font-mono text-base font-extrabold leading-tight text-foreground tabular-nums sm:mt-1 sm:text-xl"
             >
               {exactBucketCount.toLocaleString()}
             </motion.p>
-            <p className="text-[10.5px] text-muted-foreground">
+            <p className="mt-0.5 text-[9.5px] leading-none text-muted-foreground sm:hidden">
+              students
+            </p>
+            <p className="hidden text-[10.5px] text-muted-foreground sm:block">
               Students in this mark range
             </p>
           </div>
 
-          <div className="rounded-xl border border-border bg-background/70 p-3.5">
-            <p className="text-[11px] text-muted-foreground tabular-nums">
-              {clampedStart} marks or more
+          <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-background/70 px-2 py-2.5 text-center sm:items-start sm:p-3.5 sm:text-left">
+            <p className="truncate text-[10px] text-muted-foreground tabular-nums sm:text-[11px]">
+              <span className="sm:hidden">&ge;{clampedStart}</span>
+              <span className="hidden sm:inline">
+                {clampedStart} marks or more
+              </span>
             </p>
             <motion.p
               key={`above-${clampedStart}-${atOrAbove}`}
               initial={{ opacity: 0.4, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-1 flex flex-wrap items-baseline gap-1.5 font-mono text-xl font-extrabold text-success-foreground tabular-nums"
+              className="mt-0.5 flex flex-wrap items-baseline justify-center gap-1 font-mono text-base font-extrabold leading-tight text-success-foreground tabular-nums sm:mt-1 sm:justify-start sm:gap-1.5 sm:text-xl"
             >
               <span>{atOrAbove.toLocaleString()}</span>
               {topPct !== null && (
-                <span className="text-xs font-semibold">
+                <span className="hidden text-xs font-semibold sm:inline">
                   ({topPct.toFixed(2)}%)
                 </span>
               )}
             </motion.p>
-            <p className="text-[10.5px] text-muted-foreground">
+            <p className="mt-0.5 font-mono text-[9.5px] font-semibold leading-none text-success-foreground tabular-nums sm:hidden">
+              {topPct !== null ? `Top ${topPct.toFixed(1)}%` : "ahead"}
+            </p>
+            <p className="hidden text-[10.5px] text-muted-foreground sm:block">
               At or ahead of this band
             </p>
           </div>
 
-          <div className="rounded-xl border border-border bg-background/70 p-3.5">
-            <p className="text-[11px] text-muted-foreground tabular-nums">
-              Below {clampedStart} marks
+          <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-background/70 px-2 py-2.5 text-center sm:items-start sm:p-3.5 sm:text-left">
+            <p className="truncate text-[10px] text-muted-foreground tabular-nums sm:text-[11px]">
+              <span className="sm:hidden">&lt;{clampedStart}</span>
+              <span className="hidden sm:inline">
+                Below {clampedStart} marks
+              </span>
             </p>
             <motion.p
               key={`below-${clampedStart}-${below}`}
               initial={{ opacity: 0.4, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-1 font-mono text-xl font-extrabold text-foreground tabular-nums"
+              className="mt-0.5 font-mono text-base font-extrabold leading-tight text-foreground tabular-nums sm:mt-1 sm:text-xl"
             >
               {below.toLocaleString()}
             </motion.p>
-            <p className="text-[10.5px] text-muted-foreground">
+            <p className="mt-0.5 text-[9.5px] leading-none text-muted-foreground sm:hidden">
+              behind
+            </p>
+            <p className="hidden text-[10.5px] text-muted-foreground sm:block">
               Students behind this band
             </p>
           </div>
@@ -928,7 +946,7 @@ export function ShiftDifficultyBentoCard({
   );
 
   return (
-    <section className="flex h-full flex-col justify-between rounded-2xl border border-border bg-surface p-5 shadow-xs">
+    <section className="flex h-full flex-col justify-between rounded-2xl border border-border bg-surface p-4 shadow-xs sm:p-5">
       <div>
         <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -981,45 +999,64 @@ export function ShiftDifficultyBentoCard({
                 </p>
               ) : (
                 <div className="space-y-3.5">
-                  <div className="grid gap-2.5 sm:grid-cols-3">
-                    <div className="rounded-xl border border-success-border bg-success-soft/60 p-3 text-center">
-                      <p className="text-[10.5px] font-semibold text-success-foreground">
-                        Your shift
-                      </p>
-                      <p className="mt-0.5 font-mono text-lg font-extrabold text-success-foreground tabular-nums">
+                  <div className="grid gap-2 sm:grid-cols-3 sm:gap-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-success-border bg-success-soft/60 px-3.5 py-2.5 text-left sm:block sm:p-3 sm:text-center">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-success-foreground sm:text-[10.5px]">
+                          Your shift
+                        </p>
+                        <p className="truncate text-[10px] text-muted-foreground sm:hidden">
+                          {userShiftKey.replace("|", " · ")}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-mono text-base font-extrabold text-success-foreground tabular-nums sm:mt-0.5 sm:text-lg">
                         {userShift
                           ? Number(userShift.meanRawScore).toFixed(2)
                           : "—"}
                       </p>
-                      <p className="truncate text-[10px] text-muted-foreground">
+                      <p className="hidden truncate text-[10px] text-muted-foreground sm:block">
                         {userShiftKey.replace("|", " · ")}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-warning-border bg-warning-soft/55 p-3 text-center">
-                      <p className="text-[10.5px] font-semibold text-warning-foreground">
-                        Hardest shift
-                      </p>
-                      <p className="mt-0.5 font-mono text-lg font-extrabold text-warning-foreground tabular-nums">
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-warning-border bg-warning-soft/55 px-3.5 py-2.5 text-left sm:block sm:p-3 sm:text-center">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-warning-foreground sm:text-[10.5px]">
+                          Hardest shift
+                        </p>
+                        <p className="truncate text-[10px] text-muted-foreground sm:hidden">
+                          {hardest
+                            ? hardest.shift.shiftKey.replace("|", " · ")
+                            : "—"}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-mono text-base font-extrabold text-warning-foreground tabular-nums sm:mt-0.5 sm:text-lg">
                         {hardest
                           ? Number(hardest.shift.meanRawScore).toFixed(2)
                           : "—"}
                       </p>
-                      <p className="truncate text-[10px] text-muted-foreground">
+                      <p className="hidden truncate text-[10px] text-muted-foreground sm:block">
                         {hardest
                           ? hardest.shift.shiftKey.replace("|", " · ")
                           : "—"}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-accent-border bg-accent-soft/55 p-3 text-center">
-                      <p className="text-[10.5px] font-semibold text-accent-text">
-                        Easiest shift
-                      </p>
-                      <p className="mt-0.5 font-mono text-lg font-extrabold text-accent-text tabular-nums">
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-accent-border bg-accent-soft/55 px-3.5 py-2.5 text-left sm:block sm:p-3 sm:text-center">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-accent-text sm:text-[10.5px]">
+                          Easiest shift
+                        </p>
+                        <p className="truncate text-[10px] text-muted-foreground sm:hidden">
+                          {easiest
+                            ? easiest.shift.shiftKey.replace("|", " · ")
+                            : "—"}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-mono text-base font-extrabold text-accent-text tabular-nums sm:mt-0.5 sm:text-lg">
                         {easiest
                           ? Number(easiest.shift.meanRawScore).toFixed(2)
                           : "—"}
                       </p>
-                      <p className="truncate text-[10px] text-muted-foreground">
+                      <p className="hidden truncate text-[10px] text-muted-foreground sm:block">
                         {easiest
                           ? easiest.shift.shiftKey.replace("|", " · ")
                           : "—"}
@@ -1029,22 +1066,26 @@ export function ShiftDifficultyBentoCard({
 
                   <div
                     className={cn(
-                      "overflow-x-auto rounded-xl border border-border",
+                      "rounded-xl border border-border sm:overflow-x-auto",
                       showAllShifts && "max-h-[290px] overflow-y-auto",
                     )}
                   >
-                    <table className="w-full min-w-[460px] text-left text-[11px] tabular-nums">
+                    <table className="w-full text-left text-[11px] tabular-nums sm:min-w-[460px]">
                       <thead className="sticky top-0 z-10 bg-surface-muted">
                         <tr className="border-b border-border text-[10px] font-semibold text-muted-foreground">
-                          <th className="px-3 py-2">#</th>
-                          <th className="px-3 py-2">
+                          <th className="w-7 px-2 py-2 sm:w-auto sm:px-3">#</th>
+                          <th className="px-2 py-2 sm:px-3">
                             Shift (Hardest → Easiest)
                           </th>
                           <th className="hidden px-3 py-2 sm:table-cell">
                             Distribution
                           </th>
-                          <th className="px-3 py-2 text-right">Avg</th>
-                          <th className="px-3 py-2 text-right">Students</th>
+                          <th className="px-2.5 py-2 text-right whitespace-nowrap sm:px-3">
+                            Avg
+                          </th>
+                          <th className="hidden px-3 py-2 text-right sm:table-cell">
+                            Students
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/70">
@@ -1060,19 +1101,27 @@ export function ShiftDifficultyBentoCard({
                               key={s.shiftKey}
                               className={cn(isUser && "bg-success-soft/60")}
                             >
-                              <td className="px-3 py-2.5 font-mono text-muted-foreground">
+                              <td className="px-2 py-2 font-mono text-muted-foreground sm:px-3 sm:py-2.5">
                                 {displayRank}
                               </td>
-                              <td className="px-3 py-2.5 font-medium text-foreground">
-                                <span>{s.shiftKey.replace("|", " · ")}</span>
-                                {isUser && (
-                                  <Badge
-                                    variant="safe"
-                                    className="ml-1.5 px-1.5 py-0 text-[9px]"
-                                  >
-                                    You
-                                  </Badge>
-                                )}
+                              <td className="min-w-0 px-2 py-2 font-medium text-foreground sm:px-3 sm:py-2.5">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="leading-snug">
+                                    {s.shiftKey.replace("|", " · ")}
+                                  </span>
+                                  {isUser && (
+                                    <Badge
+                                      variant="safe"
+                                      className="px-1.5 py-0 text-[9px]"
+                                    >
+                                      You
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[9.5px] font-normal text-muted-foreground sm:hidden">
+                                  {s.candidateCount.toLocaleString()} student
+                                  {s.candidateCount === 1 ? "" : "s"}
+                                </p>
                               </td>
                               <td className="hidden w-28 px-3 py-2.5 sm:table-cell">
                                 <div className="h-1.5 overflow-hidden rounded-full bg-surface-hover">
@@ -1088,10 +1137,10 @@ export function ShiftDifficultyBentoCard({
                                   />
                                 </div>
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground">
+                              <td className="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap text-foreground sm:px-3 sm:py-2.5">
                                 {val.toFixed(2)}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-mono text-muted-foreground">
+                              <td className="hidden px-3 py-2.5 text-right font-mono text-muted-foreground sm:table-cell">
                                 {s.candidateCount.toLocaleString()}
                               </td>
                             </tr>
@@ -1103,7 +1152,7 @@ export function ShiftDifficultyBentoCard({
                               <tr className="bg-surface-muted/50">
                                 <td
                                   colSpan={5}
-                                  className="px-3 py-1 text-center text-[10px] font-medium text-muted-foreground"
+                                  className="px-2 py-1 text-center text-[10px] font-medium text-muted-foreground sm:px-3"
                                 >
                                   <button
                                     type="button"
@@ -1131,19 +1180,26 @@ export function ShiftDifficultyBentoCard({
                                   key={`pinned-${s.shiftKey}`}
                                   className="bg-success-soft/60"
                                 >
-                                  <td className="px-3 py-2.5 font-mono text-muted-foreground">
+                                  <td className="px-2 py-2 font-mono text-muted-foreground sm:px-3 sm:py-2.5">
                                     {pinnedUserRow.displayRank}
                                   </td>
-                                  <td className="px-3 py-2.5 font-medium text-foreground">
-                                    <span>
-                                      {s.shiftKey.replace("|", " · ")}
-                                    </span>
-                                    <Badge
-                                      variant="safe"
-                                      className="ml-1.5 px-1.5 py-0 text-[9px]"
-                                    >
-                                      You
-                                    </Badge>
+                                  <td className="min-w-0 px-2 py-2 font-medium text-foreground sm:px-3 sm:py-2.5">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="leading-snug">
+                                        {s.shiftKey.replace("|", " · ")}
+                                      </span>
+                                      <Badge
+                                        variant="safe"
+                                        className="px-1.5 py-0 text-[9px]"
+                                      >
+                                        You
+                                      </Badge>
+                                    </div>
+                                    <p className="mt-0.5 text-[9.5px] font-normal text-muted-foreground sm:hidden">
+                                      {s.candidateCount.toLocaleString()}{" "}
+                                      student
+                                      {s.candidateCount === 1 ? "" : "s"}
+                                    </p>
                                   </td>
                                   <td className="hidden w-28 px-3 py-2.5 sm:table-cell">
                                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-hover">
@@ -1156,10 +1212,10 @@ export function ShiftDifficultyBentoCard({
                                       />
                                     </div>
                                   </td>
-                                  <td className="px-3 py-2.5 text-right font-mono font-bold text-foreground">
+                                  <td className="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap text-foreground sm:px-3 sm:py-2.5">
                                     {val.toFixed(2)}
                                   </td>
-                                  <td className="px-3 py-2.5 text-right font-mono text-muted-foreground">
+                                  <td className="hidden px-3 py-2.5 text-right font-mono text-muted-foreground sm:table-cell">
                                     {s.candidateCount.toLocaleString()}
                                   </td>
                                 </tr>

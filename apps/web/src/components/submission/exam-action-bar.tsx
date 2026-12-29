@@ -35,12 +35,12 @@ export function ExamActionBar({
       transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border bg-surface px-3.5 py-2.5 shadow-xs"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="group inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-muted"
+              className="group inline-flex max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-muted"
             >
               {isUniversal && (
                 <Calculator className="h-4 w-4 shrink-0 text-accent" />

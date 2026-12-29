@@ -39,6 +39,7 @@ import { motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { SettingsToggleRow } from "@/components/admin/settings-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -130,40 +131,15 @@ function SwitchButton({
   onChange,
 }: SwitchButtonProps) {
   return (
-    <div className="flex items-start gap-2.5">
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50",
-          checked
-            ? "border-accent bg-accent"
-            : "border-border bg-surface-muted",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-block h-3.5 w-3.5 rounded-full bg-on-solid shadow-xs transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </button>
-      <div className="min-w-0">
-        <label
-          htmlFor={id}
-          className="cursor-pointer text-xs font-medium text-foreground"
-        >
-          {label}
-        </label>
-        {description && (
-          <p className="text-[11px] text-muted-foreground">{description}</p>
-        )}
-      </div>
-    </div>
+    <SettingsToggleRow
+      id={id}
+      checked={checked}
+      disabled={disabled}
+      label={label}
+      description={description}
+      compact
+      onChange={onChange}
+    />
   );
 }
 

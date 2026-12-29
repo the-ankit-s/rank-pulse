@@ -617,7 +617,7 @@ function AuditLogsContent() {
           </div>
 
           <div className="grid gap-2.5 md:grid-cols-12">
-            <div className="relative md:col-span-4">
+            <div className="relative min-w-0 md:col-span-4">
               <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 className="h-8 pl-8 text-xs"

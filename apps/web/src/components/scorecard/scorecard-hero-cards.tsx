@@ -88,13 +88,13 @@ export function ScorecardActionBar({
   const examCycles = cyclesData?.examCycles ?? [];
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border bg-surface px-3.5 py-2.5 shadow-xs">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-3 shadow-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-3.5 sm:py-2.5">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-1 sm:justify-start">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="group inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-muted"
+              className="group inline-flex max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-muted"
             >
               <span className="truncate text-sm font-extrabold tracking-tight text-foreground">
                 {examName}
@@ -165,23 +165,24 @@ export function ScorecardActionBar({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="grid w-full grid-cols-3 gap-1.5 border-t border-border/60 pt-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:border-t-0 sm:pt-0">
         {onOpenWhatIf && (
           <motion.div
             whileHover={{ y: -1 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: "spring", stiffness: 520, damping: 28 }}
+            className="min-w-0"
           >
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="group h-8 gap-1.5 px-2.5 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text"
+              className="group h-8.5 w-full justify-center gap-1.5 px-2 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text sm:h-8 sm:w-auto sm:px-2.5"
               tooltip="Open interactive What-If sliders right over your scorecard"
               onClick={onOpenWhatIf}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-accent transition-transform duration-200 group-hover:scale-110 group-hover:rotate-6" />
-              <span className="hidden sm:inline">What-If</span>
+              <span>What-If</span>
             </Button>
           </motion.div>
         )}
@@ -190,17 +191,18 @@ export function ScorecardActionBar({
             whileHover={{ y: -1 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: "spring", stiffness: 520, damping: 28 }}
+            className="min-w-0"
           >
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="group h-8 gap-1.5 px-2.5 text-xs font-semibold hover:border-success-border hover:bg-success-soft/50 hover:text-success-foreground"
+              className="group h-8.5 w-full justify-center gap-1.5 px-2 text-xs font-semibold hover:border-success-border hover:bg-success-soft/50 hover:text-success-foreground sm:h-8 sm:w-auto sm:px-2.5"
               tooltip="Compare your scores side-by-side with up to 3 friends"
               onClick={onOpenCompare}
             >
               <GitCompareArrows className="h-3.5 w-3.5 text-success transition-transform duration-200 group-hover:scale-110 group-hover:translate-x-0.5" />
-              <span className="hidden sm:inline">Compare</span>
+              <span>Compare</span>
             </Button>
           </motion.div>
         )}
@@ -308,36 +310,40 @@ export function CandidateHeroBentoCard({
   ].filter(Boolean);
 
   return (
-    <section className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 shadow-xs">
+    <section className="flex flex-col justify-between gap-3.5 rounded-2xl border border-border bg-surface p-4 shadow-xs sm:gap-4 sm:p-5">
       <div className="space-y-3.5">
         {/* Candidate header */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3">
+          <div className="flex min-w-0 items-start gap-3 sm:items-center">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-muted text-sm font-extrabold text-foreground">
               {initials(metadata.candidateName)}
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-lg font-extrabold tracking-tight text-foreground">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h1 className="truncate text-base font-extrabold tracking-tight text-foreground sm:text-lg">
                   {metadata.candidateName || "Candidate"}
                 </h1>
                 {chipParts.length > 0 && (
-                  <span className="rounded-md border border-border bg-surface-muted/80 px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
+                  <span className="shrink-0 rounded-md border border-border bg-surface-muted/80 px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
                     {chipParts.join(" · ")}
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+              <p className="mt-0.5 line-clamp-2 font-mono text-[11px] leading-snug text-muted-foreground tabular-nums sm:truncate">
                 {dedupeExamSubtitle(
                   metadata.rollNumber,
                   metadata.examDate,
                   shiftKey,
                 )}
               </p>
+              <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-2.5 py-0.5 text-[10.5px] font-bold text-success-foreground tabular-nums sm:hidden">
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                {totalChecked.toLocaleString()} checked here
+              </span>
             </div>
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-3 py-1 text-[11px] font-bold text-success-foreground tabular-nums">
+          <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-3 py-1 text-[11px] font-bold text-success-foreground tabular-nums sm:inline-flex">
             <span className="h-1.5 w-1.5 rounded-full bg-success" />
             {totalChecked.toLocaleString()} checked here
           </span>
@@ -550,7 +556,7 @@ export function NormalisedGaugeBentoCard({
   const midDiff = cutoffBand ? activeCutoffScore - cutoffBand.mid : null;
 
   return (
-    <section className="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-surface p-5 shadow-xs">
+    <section className="flex flex-col justify-between gap-3.5 rounded-2xl border border-border bg-surface p-4 shadow-xs sm:gap-4 sm:p-5">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[152px_1fr] sm:items-center">
         {/* Semi-circle raw score gauge */}
         <div className="flex flex-col items-center rounded-xl border border-border bg-background/60 px-3 pt-4 pb-3">
@@ -755,7 +761,7 @@ export function CandidateMetadataStrip({
   isQuarantined: boolean;
   onRequestChange?: () => void;
 }) {
-  const fields: Array<[string, string]> = [
+  const fields: Array<[string, string, boolean?]> = [
     ["Candidate Name", metadata.candidateName],
     ["Roll Number", metadata.rollNumber],
     ["Date of Birth", metadata.dob],
@@ -763,14 +769,15 @@ export function CandidateMetadataStrip({
       "Category",
       `${category}${horizontal !== "NONE" ? ` (${horizontal})` : ""}`,
     ],
+    ["State / Zone", regionCode === "ALL" ? "All Regions" : regionCode],
+    ["Gender / Lang", `${gender} · ${language}`],
     [
       "Exam Date & Time",
       [metadata.examDate, metadata.examTime].filter(Boolean).join(" · "),
+      true,
     ],
-    ["Venue Name", metadata.venue],
-    ["Subject / Exam", metadata.examSubject],
-    ["State / Zone", regionCode === "ALL" ? "All Regions" : regionCode],
-    ["Gender / Lang", `${gender} · ${language}`],
+    ["Venue Name", metadata.venue, true],
+    ["Subject / Exam", metadata.examSubject, true],
   ];
 
   return (
@@ -799,14 +806,25 @@ export function CandidateMetadataStrip({
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-5 gap-y-2 text-[11px] sm:grid-cols-3 lg:grid-cols-5">
-        {fields.map(([label, value]) => (
-          <div key={label} className="min-w-0">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[11px] sm:grid-cols-3 sm:gap-x-5 sm:gap-y-2 lg:grid-cols-5">
+        {fields.map(([label, value, wideOnMobile]) => (
+          <div
+            key={label}
+            className={cn(
+              "min-w-0",
+              wideOnMobile && "col-span-2 sm:col-span-1",
+            )}
+          >
             <dt className="text-[10px] font-medium text-muted-foreground">
               {label}
             </dt>
             <dd
-              className="truncate font-semibold text-foreground tabular-nums"
+              className={cn(
+                "font-semibold text-foreground tabular-nums",
+                wideOnMobile
+                  ? "line-clamp-2 leading-snug sm:truncate"
+                  : "truncate",
+              )}
               title={value || "—"}
             >
               {value || "—"}
@@ -884,7 +902,7 @@ export function RankBreakdownBentoRow({
   ];
 
   return (
-    <div className="grid gap-4 md:grid-cols-3">
+    <div className="grid gap-3 md:grid-cols-3 md:gap-4">
       {cards.map((card) => {
         const pctWidth =
           card.rank.total > 0

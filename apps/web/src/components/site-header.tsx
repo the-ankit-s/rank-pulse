@@ -1,14 +1,19 @@
 "use client";
 
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { APP_NAME, APP_TAGLINE } from "@repo/shared";
 import {
   Briefcase,
   Calculator,
   GitCompareArrows,
   HelpCircle,
+  Home,
+  Menu,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionTooltip } from "@/components/ui/action-tooltip";
@@ -22,15 +27,44 @@ export function BrandLogoPill() {
 export function SiteHeader() {
   const pathname = usePathname();
   const isHome = pathname === "/";
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const mobileLinks = [
+    { href: "/", label: "Home", icon: Home, active: pathname === "/" },
+    {
+      href: "/exams",
+      label: "Latest Exams",
+      icon: Briefcase,
+      active: pathname.startsWith("/exams"),
+    },
+    {
+      href: "/compare",
+      label: "Compare with Friends",
+      icon: GitCompareArrows,
+      active: pathname === "/compare",
+    },
+    {
+      href: "/exam/universal",
+      label: "Universal Calculator",
+      icon: Calculator,
+      active: pathname === "/exam/universal",
+    },
+    {
+      href: isHome ? "#video-guide" : "/#video-guide",
+      label: "How To Check Marks",
+      icon: HelpCircle,
+      active: false,
+    },
+  ];
 
   return (
     <header className="sticky top-0 z-40 border-b border-success/35 bg-gradient-to-r from-brand-bar to-brand-bar-end shadow-sm">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
         <ActionTooltip content={`${APP_NAME} — ${APP_TAGLINE}`} side="bottom">
           <Link
             href="/"
             className={cn(
-              "inline-flex items-center rounded-lg px-1 py-0.5 transition-transform hover:scale-[1.01]",
+              "inline-flex min-w-0 shrink-0 items-center rounded-lg px-1 py-0.5 transition-transform hover:scale-[1.01]",
               interactivePressClass,
             )}
             aria-label={`${APP_NAME} Home`}
@@ -40,7 +74,7 @@ export function SiteHeader() {
         </ActionTooltip>
 
         <nav
-          className="flex items-center gap-2"
+          className="flex shrink-0 items-center gap-1.5 sm:gap-2"
           aria-label="Primary navigation"
         >
           <ActionTooltip
@@ -50,15 +84,15 @@ export function SiteHeader() {
             <Link
               href="/exam/universal"
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full bg-on-solid/12 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/20 backdrop-blur-xs transition-colors hover:bg-on-solid/20",
+                "hidden h-8 items-center gap-1.5 rounded-full bg-on-solid/12 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/20 backdrop-blur-xs transition-colors hover:bg-on-solid/20 sm:inline-flex",
                 interactivePressClass,
                 pathname === "/exam/universal" &&
                   "bg-accent text-accent-foreground ring-accent-border/60",
               )}
             >
               <Calculator className="h-3.5 w-3.5 text-success" />
-              <span className="hidden sm:inline">Universal Calculator</span>
-              <span className="sm:hidden">Calculator</span>
+              <span className="hidden lg:inline">Universal Calculator</span>
+              <span className="lg:hidden">Calculator</span>
             </Link>
           </ActionTooltip>
 
@@ -105,7 +139,7 @@ export function SiteHeader() {
             <Link
               href={isHome ? "#video-guide" : "/#video-guide"}
               className={cn(
-                "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-on-solid/85 transition-colors hover:bg-on-solid/12 hover:text-on-solid sm:inline-flex",
+                "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-on-solid/85 transition-colors hover:bg-on-solid/12 hover:text-on-solid lg:inline-flex",
                 interactivePressClass,
               )}
             >
@@ -114,7 +148,73 @@ export function SiteHeader() {
             </Link>
           </ActionTooltip>
 
-          <ThemeToggle className="shadow-sm ring-1 ring-on-solid/20" />
+          <ThemeToggle variant="glass" />
+
+          {/* Mobile & compact-tablet navigation drawer trigger */}
+          <DialogPrimitive.Root
+            open={mobileMenuOpen}
+            onOpenChange={setMobileMenuOpen}
+          >
+            <DialogPrimitive.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Open navigation menu"
+                className={cn(
+                  "inline-flex h-8 w-8 items-center justify-center rounded-full border border-on-solid/20 bg-on-solid/12 text-on-solid backdrop-blur-md transition-colors hover:bg-on-solid/20 md:hidden",
+                  interactivePressClass,
+                )}
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+            </DialogPrimitive.Trigger>
+            <DialogPrimitive.Portal>
+              <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-xs md:hidden" />
+              <DialogPrimitive.Content className="fixed inset-y-0 right-0 z-50 flex w-[290px] max-w-[85vw] flex-col border-l border-border bg-surface text-foreground shadow-2xl outline-none md:hidden">
+                <div className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-gradient-to-r from-brand-bar to-brand-bar-end px-4 text-on-solid">
+                  <DialogPrimitive.Title className="text-sm font-extrabold tracking-tight">
+                    {APP_NAME} Menu
+                  </DialogPrimitive.Title>
+                  <DialogPrimitive.Close
+                    aria-label="Close navigation menu"
+                    className="rounded-full p-1.5 text-on-solid/85 transition-colors hover:bg-on-solid/15 hover:text-on-solid"
+                  >
+                    <X className="h-4 w-4" />
+                  </DialogPrimitive.Close>
+                </div>
+
+                <div className="flex-1 space-y-1.5 overflow-y-auto p-3">
+                  {mobileLinks.map(({ href, label, icon: Icon, active }) => (
+                    <Link
+                      key={href}
+                      href={href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={cn(
+                        "flex min-h-[42px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors",
+                        active
+                          ? "bg-accent-soft text-accent-text ring-1 ring-accent-border"
+                          : "text-foreground hover:bg-surface-muted",
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          active ? "text-accent-text" : "text-muted-foreground",
+                        )}
+                      />
+                      <span>{label}</span>
+                    </Link>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border bg-surface-muted/40 px-4 py-3">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Appearance
+                  </span>
+                  <ThemeToggle variant="surface" />
+                </div>
+              </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+          </DialogPrimitive.Root>
         </nav>
       </div>
     </header>

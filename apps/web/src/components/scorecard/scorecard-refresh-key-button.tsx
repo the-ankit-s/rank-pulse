@@ -92,12 +92,13 @@ export function ScorecardRefreshKeyButton({
         whileHover={{ y: -1 }}
         whileTap={{ scale: 0.95 }}
         transition={{ type: "spring", stiffness: 520, damping: 28 }}
+        className="min-w-0"
       >
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="group h-8 gap-1.5 px-2.5 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text"
+          className="group h-8.5 w-full justify-center gap-1.5 px-2 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text sm:h-8 sm:w-auto sm:px-2.5"
           tooltip="Re-check the official portal for a revised or final answer key"
           onClick={() => setOpen(true)}
         >
@@ -108,7 +109,8 @@ export function ScorecardRefreshKeyButton({
                 : "h-3.5 w-3.5 text-accent transition-transform duration-500 ease-[var(--ease-snappy)] group-hover:rotate-180"
             }
           />
-          <span>Check Final Key Update</span>
+          <span className="sm:hidden">Key Update</span>
+          <span className="hidden sm:inline">Check Final Key Update</span>
         </Button>
       </motion.div>
 

@@ -68,9 +68,9 @@ export function HomeRecentScorecard({ cycles }: { cycles: PublicExamCycle[] }) {
           animate={{ opacity: 1, y: 0 }}
           exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success-border/90 bg-gradient-to-r from-success-soft via-surface to-success-soft/60 px-4 py-3 text-xs text-success-foreground shadow-xs"
+          className="relative flex flex-col gap-3 rounded-2xl border border-success-border/90 bg-gradient-to-r from-success-soft via-surface to-success-soft/60 px-4 py-3 text-xs text-success-foreground shadow-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
         >
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5 pr-8 sm:pr-0">
             {getCandidateInitials(saved.candidateName) ? (
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-success-border bg-surface font-mono text-[11px] font-extrabold text-success-foreground">
                 {getCandidateInitials(saved.candidateName)}
@@ -81,7 +81,7 @@ export function HomeRecentScorecard({ cycles }: { cycles: PublicExamCycle[] }) {
               </span>
             )}
             <div className="min-w-0">
-              <p className="font-bold text-foreground">
+              <p className="truncate font-bold text-foreground">
                 Continue where you left off
                 {saved.candidateName ? ` — ${saved.candidateName}` : ""}
               </p>
@@ -92,11 +92,11 @@ export function HomeRecentScorecard({ cycles }: { cycles: PublicExamCycle[] }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Link
               href={`/scorecard/${saved.submissionId}`}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-[11.5px] font-bold text-on-solid shadow-2xs hover:opacity-90",
+                "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-success px-3.5 py-2 text-[11.5px] font-bold text-on-solid shadow-2xs hover:opacity-90 sm:flex-none",
                 interactivePressClass,
               )}
             >
@@ -107,7 +107,7 @@ export function HomeRecentScorecard({ cycles }: { cycles: PublicExamCycle[] }) {
               <Link
                 href={`/compare?t=${encodeURIComponent(saved.shareToken)}`}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-lg border border-success-border bg-surface px-3 py-2 text-[11.5px] font-semibold text-foreground hover:bg-surface-muted",
+                  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-success-border bg-surface px-3 py-2 text-[11.5px] font-semibold text-foreground hover:bg-surface-muted",
                   interactivePressClass,
                 )}
               >
@@ -119,7 +119,7 @@ export function HomeRecentScorecard({ cycles }: { cycles: PublicExamCycle[] }) {
               type="button"
               onClick={() => setDismissed(true)}
               aria-label="Dismiss recent scorecard shortcut"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-success-foreground/75 transition-colors hover:bg-success/15 hover:text-foreground"
+              className="absolute top-2.5 right-2.5 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-success-foreground/75 transition-colors hover:bg-success/15 hover:text-foreground sm:static"
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -41,7 +41,7 @@ export default async function ExamSubmissionPage({
       <main className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-6">
         <ExamActionBar isUniversal />
         <div className="grid items-start gap-5 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
+          <div className="min-w-0 space-y-4 lg:col-span-7">
             <section className="overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6">
               <div className="mb-5 flex items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent ring-1 ring-accent-border">
@@ -61,7 +61,7 @@ export default async function ExamSubmissionPage({
             </section>
             <VideoGuideCard id="exam-video-guide" compact />
           </div>
-          <div className="lg:col-span-5">
+          <div className="min-w-0 lg:col-span-5">
             <UniversalCalculatorSidebar />
           </div>
         </div>
@@ -76,10 +76,10 @@ export default async function ExamSubmissionPage({
     <main className="mx-auto max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-6">
       <ExamActionBar exam={exam} />
       <div className="grid items-start gap-5 lg:grid-cols-12">
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <ExamSubmissionCard exam={exam} />
         </div>
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <ExamSidebar exam={exam} />
         </div>
       </div>

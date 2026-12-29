@@ -13,7 +13,13 @@ type ViewTransitionDoc = Document & {
   };
 };
 
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({
+  variant = "surface",
+  className,
+}: {
+  variant?: "surface" | "glass";
+  className?: string;
+}) {
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -25,6 +31,7 @@ export function ThemeToggle({ className }: { className?: string }) {
   }, []);
 
   const isDimmed = mounted && resolvedTheme === "dimmed";
+  const isGlass = variant === "glass";
 
   const handleToggle = (e: MouseEvent<HTMLButtonElement>) => {
     const nextTheme = isDimmed ? "light" : "dimmed";
@@ -70,7 +77,6 @@ export function ThemeToggle({ className }: { className?: string }) {
       return;
     }
 
-    // Smooth CSS fallback for browsers without View Transitions API.
     const root = document.documentElement;
     root.classList.add("theme-transition");
     setTheme(nextTheme);
@@ -87,111 +93,148 @@ export function ThemeToggle({ className }: { className?: string }) {
       onHoverEnd={() => setHovered(false)}
       aria-label={isDimmed ? "Switch to Light theme" : "Switch to Dimmed theme"}
       aria-pressed={isDimmed}
-      title={isDimmed ? "Switch to Light mode" : "Switch to Dimmed mode"}
-      whileHover={prefersReducedMotion ? undefined : { scale: 1.03, y: -0.5 }}
-      whileTap={prefersReducedMotion ? undefined : { scale: 0.94, y: 0.5 }}
-      transition={{ type: "spring", stiffness: 520, damping: 28 }}
+      whileHover={prefersReducedMotion ? undefined : { scale: 1.04, y: -0.5 }}
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.93, y: 0.5 }}
+      transition={{ type: "spring", stiffness: 520, damping: 26 }}
       className={cn(
-        "group relative inline-flex h-8 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full border border-border/90 bg-surface p-0.5 pr-2.5 text-[11px] font-semibold text-foreground shadow-xs transition-[border-color,box-shadow,background-color] duration-200 hover:border-accent-border hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45",
+        "group relative inline-flex h-8 cursor-pointer items-center gap-2 overflow-hidden rounded-full border p-0.5 pr-3 text-[11px] font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isGlass
+          ? "border-on-solid/20 bg-on-solid/10 text-on-solid backdrop-blur-md hover:border-on-solid/35 hover:bg-on-solid/16"
+          : "border-border/90 bg-surface text-foreground shadow-2xs hover:border-accent-border hover:shadow-xs",
         className,
       )}
     >
-      {/* Segmented dual-slot orbital track */}
+      {/* Orbital dual-slot track */}
       <span
         aria-hidden="true"
         className={cn(
-          "relative grid h-6.5 w-[52px] shrink-0 grid-cols-2 items-center rounded-full border p-0.5 transition-colors duration-300",
-          isDimmed
-            ? "border-accent-border/80 bg-surface-muted"
-            : "border-warning-border/80 bg-warning-soft/75",
+          "relative grid h-6.5 w-[50px] shrink-0 grid-cols-2 items-center rounded-full border p-0.5 transition-colors duration-300",
+          isGlass
+            ? isDimmed
+              ? "border-accent-border/45 bg-navy/70"
+              : "border-on-solid/20 bg-on-solid/15"
+            : isDimmed
+              ? "border-accent-border/80 bg-surface-muted"
+              : "border-warning-border/75 bg-warning-soft/75",
         )}
       >
-        {/* Sliding spring thumb capsule */}
+        {/* Sliding spring thumb */}
         <motion.span
           layoutId={`theme-thumb-${thumbLayoutId}`}
           transition={
             prefersReducedMotion
               ? { duration: 0 }
-              : { type: "spring", stiffness: 540, damping: 30, mass: 0.7 }
+              : { type: "spring", stiffness: 560, damping: 30, mass: 0.65 }
           }
           className={cn(
-            "absolute top-0.5 bottom-0.5 w-[22px] rounded-full shadow-xs transition-colors duration-300",
+            "absolute top-0.5 bottom-0.5 w-[21px] rounded-full shadow-xs transition-colors duration-300",
             isDimmed
-              ? "right-0.5 border border-accent-border bg-accent text-on-solid"
-              : "left-0.5 border border-warning-border/60 bg-surface text-warning",
+              ? "right-0.5 bg-accent"
+              : isGlass
+                ? "left-0.5 bg-on-solid"
+                : "left-0.5 border border-warning-border/60 bg-surface",
           )}
         />
 
-        {/* Light Sun slot */}
+        {/* Twinkling micro-spark visible in dimmed mode */}
+        {isDimmed && !prefersReducedMotion && (
+          <motion.span
+            initial={{ opacity: 0, scale: 0 }}
+            animate={{
+              opacity: hovered ? [0.4, 1, 0.4] : [0.25, 0.85, 0.25],
+              scale: [0.8, 1.25, 0.8],
+            }}
+            transition={{
+              duration: 2.2,
+              repeat: Number.POSITIVE_INFINITY,
+              ease: "easeInOut",
+            }}
+            className="pointer-events-none absolute top-1 left-2.5 h-1 w-1 rounded-full bg-info"
+          />
+        )}
+
+        {/* Sun slot */}
         <span className="relative z-10 flex items-center justify-center">
           <motion.span
             animate={
               prefersReducedMotion
                 ? undefined
                 : {
-                    rotate: !isDimmed ? (hovered ? 45 : 0) : -20,
+                    rotate: !isDimmed ? (hovered ? 90 : 0) : -35,
                     scale: !isDimmed
                       ? hovered
                         ? 1.15
                         : 1
                       : hovered
-                        ? 0.95
-                        : 0.82,
+                        ? 0.9
+                        : 0.78,
                   }
             }
-            transition={{ type: "spring", stiffness: 420, damping: 22 }}
+            transition={{ type: "spring", stiffness: 400, damping: 20 }}
             className={cn(
               "flex items-center justify-center transition-colors duration-200",
-              !isDimmed ? "text-warning" : "text-muted-foreground/70",
+              !isDimmed
+                ? "text-warning"
+                : isGlass
+                  ? "text-on-solid/45"
+                  : "text-muted-foreground/60",
             )}
           >
-            <Sun className="h-3.5 w-3.5" strokeWidth={2.2} />
+            <Sun className="h-3.5 w-3.5" strokeWidth={2.3} />
           </motion.span>
         </span>
 
-        {/* Dimmed Moon slot */}
+        {/* Moon slot */}
         <span className="relative z-10 flex items-center justify-center">
           <motion.span
             animate={
               prefersReducedMotion
                 ? undefined
                 : {
-                    rotate: isDimmed ? (hovered ? -18 : 0) : 16,
+                    rotate: isDimmed ? (hovered ? -22 : 0) : 25,
                     scale: isDimmed
                       ? hovered
                         ? 1.15
                         : 1
                       : hovered
-                        ? 0.95
-                        : 0.82,
+                        ? 0.9
+                        : 0.78,
                   }
             }
-            transition={{ type: "spring", stiffness: 420, damping: 22 }}
+            transition={{ type: "spring", stiffness: 400, damping: 20 }}
             className={cn(
               "flex items-center justify-center transition-colors duration-200",
-              isDimmed ? "text-on-solid" : "text-muted-foreground/65",
+              isDimmed
+                ? "text-on-solid"
+                : isGlass
+                  ? "text-on-solid/55"
+                  : "text-muted-foreground/60",
             )}
           >
-            <MoonStar className="h-3.5 w-3.5" strokeWidth={2.1} />
+            <MoonStar className="h-3.5 w-3.5" strokeWidth={2.2} />
           </motion.span>
         </span>
       </span>
 
       {/* Animated mode label */}
-      <span className="relative inline-flex w-[44px] items-center justify-center overflow-hidden tabular-nums">
+      <span className="relative inline-flex w-[32px] items-center justify-center overflow-hidden tabular-nums">
         <AnimatePresence mode="wait" initial={false}>
           <motion.span
-            key={mounted ? (isDimmed ? "dimmed" : "light") : "theme"}
-            initial={prefersReducedMotion ? false : { y: 9, opacity: 0 }}
+            key={mounted ? (isDimmed ? "dim" : "light") : "theme"}
+            initial={prefersReducedMotion ? false : { y: 8, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            exit={prefersReducedMotion ? undefined : { y: -9, opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            exit={prefersReducedMotion ? undefined : { y: -8, opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className={cn(
               "whitespace-nowrap tracking-tight transition-colors duration-200",
-              isDimmed ? "text-accent-text" : "text-foreground",
+              isGlass
+                ? "text-on-solid/95"
+                : isDimmed
+                  ? "text-accent-text"
+                  : "text-foreground",
             )}
           >
-            {mounted ? (isDimmed ? "Dim" : "Light") : "Theme"}
+            {mounted ? (isDimmed ? "Dim" : "Light") : "Light"}
           </motion.span>
         </AnimatePresence>
       </span>

@@ -8,6 +8,7 @@ import {
   type LatestExamFaqItem,
   type LatestExamFeeItem,
   type LatestExamVacancyRow,
+  parseFlexibleNoticeDateToIso,
 } from "@repo/shared";
 import * as cheerio from "cheerio";
 import { sha256Hex } from "../lib/capture-storage";
@@ -239,6 +240,11 @@ function parseBulletPair(line: string): { label: string; value: string } {
 
 function classifyActionKind(label: string): LatestExamActionLink["kind"] {
   const lower = label.toLowerCase();
+  if (/score\s*card/.test(lower)) return "SCORE_CARD";
+  if (/admit\s*card|hall\s*ticket|call\s*letter/.test(lower)) {
+    return "ADMIT_CARD";
+  }
+  if (/\bresult\b/.test(lower)) return "RESULT";
   if (lower.includes("apply")) return "APPLY";
   if (lower.includes("notification") || lower.includes("advertisement")) {
     return "NOTIFICATION";
@@ -711,7 +717,7 @@ export function parseLatestJobDetailHtml(
       return;
     }
     if (
-      !/apply\s+online|download\s+notification|official\s+website|syllabus|advertisement|correction|edit\s+form/i.test(
+      !/apply\s+online|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|\bresult\b|download\s+notification|official\s+website|syllabus|advertisement|correction|edit\s+form/i.test(
         rawLabel,
       )
     ) {
@@ -793,7 +799,11 @@ export function parseLatestJobDetailHtml(
     const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
     if (!isOfficialPortalHost(host)) return;
     const rowText = normalizeText($(a).closest("tr").text());
-    if (!/official\s+website|apply\s+online|notification/i.test(rowText)) {
+    if (
+      !/official\s+website|apply\s+online|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|\bresult\b|notification/i.test(
+        rowText,
+      )
+    ) {
       return;
     }
     const kind = classifyActionKind(rowText);
@@ -803,7 +813,13 @@ export function parseLatestJobDetailHtml(
         ? "Official Website"
         : kind === "APPLY"
           ? "Apply Online"
-          : "Download Notification";
+          : kind === "SCORE_CARD"
+            ? "Download Score Card"
+            : kind === "RESULT"
+              ? "Download Result"
+              : kind === "ADMIT_CARD"
+                ? "Download Admit Card"
+                : "Download Notification";
     const key = `${kind}||${parsed.toString()}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
@@ -839,9 +855,12 @@ export function parseLatestJobDetailHtml(
     }
     if (
       !examDateIso &&
-      /exam\s*date|cbt\s*date|written\s*exam|prelims?\s*exam/i.test(l)
+      /exam\s*date|cbt\s*date|written\s*exam|prelims?\s*exam|preliminary\s*exam/i.test(
+        l,
+      ) &&
+      !/admit\s*card|hall\s*ticket|fee|city|result|score/i.test(l)
     ) {
-      examDateIso = parseIndianDateToIso(item.value);
+      examDateIso = parseFlexibleNoticeDateToIso(item.value);
     }
   }
 

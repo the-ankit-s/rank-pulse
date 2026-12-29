@@ -43,7 +43,7 @@ export function QuestionDiffTable({ rows }: { rows: LiveQuestionDiffRow[] }) {
       </div>
 
       {rows.length === 0 ? (
-        <div className="px-5 py-8 text-center text-xs text-muted-foreground">
+        <div className="px-4 py-4 text-center text-xs text-muted-foreground sm:px-5 sm:py-8">
           No revised or final answer-key question flips recorded for this
           submission yet.
         </div>

@@ -63,9 +63,9 @@ export function CutoffSimulator({
         )}
       </div>
 
-      <div className="p-5">
+      <div className="p-3.5 sm:p-5">
         {catalog.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted-foreground">
+          <p className="py-3 text-center text-xs text-muted-foreground sm:py-6">
             No post/zone vacancy cutoffs configured in the database for this
             exam cycle yet.
           </p>

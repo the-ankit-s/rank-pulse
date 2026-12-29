@@ -69,12 +69,16 @@ const PRIVACY_CHECKS = [
   "Raw HTML stays encrypted privately — never shared",
 ] as const;
 
-async function fetchLatestExamsPreview(): Promise<LatestExamListItemDto[]> {
+async function fetchLatestExamsPreview(
+  recentlyUpdated = false,
+): Promise<LatestExamListItemDto[]> {
   try {
     const body = await apiHttp<{ items: LatestExamListItemDto[] }>(
       "/api/public/latest-exams",
       {
-        query: { limit: "5" },
+        query: recentlyUpdated
+          ? { recentlyUpdated: "1", sort: "RECENTLY_UPDATED", limit: "5" }
+          : { sort: "NEWEST_PUBLISHED", limit: "5" },
         cache: "no-store",
         timeout: 4_000,
         credentials: undefined,
@@ -87,11 +91,13 @@ async function fetchLatestExamsPreview(): Promise<LatestExamListItemDto[]> {
 }
 
 export default async function HomePage() {
-  const [{ cycles, apiOnline }, siteConfig, latestExams] = await Promise.all([
-    fetchPublicExamCycles(),
-    fetchPublicSiteConfig(),
-    fetchLatestExamsPreview(),
-  ]);
+  const [{ cycles, apiOnline }, siteConfig, latestExams, updatedExams] =
+    await Promise.all([
+      fetchPublicExamCycles(),
+      fetchPublicSiteConfig(),
+      fetchLatestExamsPreview(false),
+      fetchLatestExamsPreview(true),
+    ]);
 
   const summary = summarizeCycles(cycles);
   const referenceNowMs = Date.now();
@@ -107,16 +113,16 @@ export default async function HomePage() {
 
       {/* Balanced 8 / 4 Directory + Sidebar Band */}
       <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-8">
+        <div className="min-w-0 space-y-6 lg:col-span-8">
           <HomeExamDirectory
             cycles={cycles}
             apiOnline={apiOnline}
             referenceNowMs={referenceNowMs}
           />
-          <HomeLatestExams items={latestExams} />
+          <HomeLatestExams items={latestExams} updatedItems={updatedExams} />
         </div>
 
-        <aside className="space-y-5 lg:col-span-4">
+        <aside className="min-w-0 space-y-5 lg:col-span-4">
           {/* Quick Tools */}
           <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
             <div className="flex items-center gap-2">
@@ -249,13 +255,13 @@ export default async function HomePage() {
 
       {/* Full-Width Balanced Guide Band (eliminates empty bottom-right gutter) */}
       <div className="grid items-stretch gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <VideoGuideCard
             id="video-guide"
             subtitle="Step-by-step guide to copying your TCS iON / Eduquity link or uploading your saved HTML."
           />
         </div>
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <HomeHowItWorks layout="vertical" />
         </div>
       </div>

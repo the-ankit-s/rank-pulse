@@ -1,5 +1,6 @@
 import {
   importDiscoveryUrlSchema,
+  latestExamBulkActionSchema,
   latestExamScanRequestSchema,
   updateLatestExamSchema,
   updateLatestExamsSettingsSchema,
@@ -18,7 +19,7 @@ import {
   stopLatestExamsScan,
   toLatestExamDetailDto,
 } from "../discovery/latest-exams-service";
-import { desc, eq, getDb, schema, sql } from "../lib/db";
+import { desc, eq, getDb, inArray, schema, sql } from "../lib/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
@@ -297,6 +298,65 @@ export const adminLatestExamsRouter = new Hono<{ Variables: AuthVariables }>()
       updateNote: res.updateNote ?? null,
     });
   })
+  .post("/:id/bump", requireRole("SUPER_ADMIN"), async (c) => {
+    const id = c.req.param("id");
+    if (!id || !uuidParamSchema.safeParse(id).success) {
+      return c.json({ error: "Valid latest exam UUID is required" }, 400);
+    }
+    const db = getDb();
+    if (!db) return c.json({ error: "Database is not configured" }, 503);
+    const actor = getAuthUser(c);
+    const requestId = c.res.headers.get("x-request-id") ?? null;
+    const now = new Date();
+
+    const bumped = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(schema.latestExams)
+        .where(eq(schema.latestExams.id, id))
+        .limit(1);
+      if (!existing) return null;
+
+      const [row] = await tx
+        .update(schema.latestExams)
+        .set({
+          publishedAtSource: now,
+          updatedBy: actor.id,
+          updatedAt: now,
+        })
+        .where(eq(schema.latestExams.id, id))
+        .returning();
+
+      if (!row) return null;
+
+      await tx.insert(schema.auditLogs).values({
+        actorUserId: actor.id,
+        actorRole: "SUPER_ADMIN",
+        action: "LATEST_EXAMS_BUMP_TOP",
+        targetType: "latest_exam",
+        targetId: id,
+        beforeJson: {
+          title: existing.title,
+          publishedAtSource: existing.publishedAtSource?.toISOString() ?? null,
+        },
+        afterJson: {
+          title: row.title,
+          publishedAtSource: row.publishedAtSource?.toISOString() ?? null,
+        },
+        requestId,
+      });
+
+      return row;
+    });
+
+    if (!bumped) return c.json({ error: "Latest exam not found" }, 404);
+    await publishCacheInvalidation(
+      CACHE_INVALIDATION_CHANNELS.analytics,
+      "latest-exams",
+    );
+    const cycleSlugMap = await getCycleSlugMap();
+    return c.json({ item: toLatestExamDetailDto(bumped, cycleSlugMap) });
+  })
   .patch(
     "/settings",
     requireRole("SUPER_ADMIN"),
@@ -502,4 +562,63 @@ export const adminLatestExamsRouter = new Hono<{ Variables: AuthVariables }>()
       "latest-exams",
     );
     return c.json({ deleted: true, id: deleted.id });
-  });
+  })
+  .post(
+    "/bulk-action",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: latestExamBulkActionSchema })(async (c, { json }) => {
+      const db = getDb();
+      if (!db) return c.json({ error: "Database is not configured" }, 503);
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+      const uniqueIds = [...new Set(json.ids)];
+
+      const affectedIds = await db.transaction(async (tx) => {
+        let rows: Array<{ id: string }> = [];
+        if (json.action === "DELETE") {
+          rows = await tx
+            .delete(schema.latestExams)
+            .where(inArray(schema.latestExams.id, uniqueIds))
+            .returning({ id: schema.latestExams.id });
+        } else {
+          const nextStatus = json.action === "PUBLISH" ? "PUBLISHED" : "HIDDEN";
+          rows = await tx
+            .update(schema.latestExams)
+            .set({
+              status: nextStatus,
+              updatedBy: actor.id,
+              updatedAt: new Date(),
+            })
+            .where(inArray(schema.latestExams.id, uniqueIds))
+            .returning({ id: schema.latestExams.id });
+        }
+
+        const ids = rows.map((r) => r.id);
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: "SUPER_ADMIN",
+          action: "LATEST_EXAMS_BULK_ACTION",
+          targetType: "latest_exams",
+          targetId: json.action.toLowerCase(),
+          beforeJson: { requestedIds: uniqueIds },
+          afterJson: {
+            action: json.action,
+            affectedCount: ids.length,
+            affectedIds: ids,
+          },
+          requestId,
+        });
+        return ids;
+      });
+
+      await publishCacheInvalidation(
+        CACHE_INVALIDATION_CHANNELS.analytics,
+        "latest-exams",
+      );
+      return c.json({
+        action: json.action,
+        affectedCount: affectedIds.length,
+        affectedIds,
+      });
+    }),
+  );

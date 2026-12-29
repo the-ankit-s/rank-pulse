@@ -149,6 +149,12 @@ export function LatestExamsDirectory({
   const [linkedOnly, setLinkedOnly] = useQueryState("calc", {
     defaultValue: "",
   });
+  const [updatedOnly, setUpdatedOnly] = useQueryState("updated", {
+    defaultValue: "",
+  });
+  const [admitCardOnly, setAdmitCardOnly] = useQueryState("admitCard", {
+    defaultValue: "",
+  });
 
   const selectedQuals = qualRaw
     ? (qualRaw.split(",").filter(Boolean) as LatestExamQualification[])
@@ -163,7 +169,9 @@ export function LatestExamsDirectory({
     (hasExamDate ? 1 : 0) +
     (hasBreakdown ? 1 : 0) +
     (liveOnly ? 1 : 0) +
-    (linkedOnly ? 1 : 0);
+    (linkedOnly ? 1 : 0) +
+    (updatedOnly ? 1 : 0) +
+    (admitCardOnly ? 1 : 0);
 
   const [showAdvanced, setShowAdvanced] = useState(advancedCount > 0);
 
@@ -191,6 +199,8 @@ export function LatestExamsDirectory({
       hasBreakdown,
       liveOnly,
       linkedOnly,
+      updatedOnly,
+      admitCardOnly,
     ],
     queryFn: () =>
       apiHttp<{
@@ -213,6 +223,8 @@ export function LatestExamsDirectory({
           ...(hasBreakdown ? { hasBreakdown: "1" } : {}),
           ...(liveOnly ? { liveOnly: "1" } : {}),
           ...(linkedOnly ? { linkedOnly: "1" } : {}),
+          ...(updatedOnly ? { recentlyUpdated: "1" } : {}),
+          ...(admitCardOnly ? { admitCard: "1" } : {}),
           limit: "150",
         },
         credentials: undefined,
@@ -252,6 +264,8 @@ export function LatestExamsDirectory({
     void setHasBreakdown(null);
     void setLiveOnly(null);
     void setLinkedOnly(null);
+    void setUpdatedOnly(null);
+    void setAdmitCardOnly(null);
   };
 
   const stateOptions = Object.keys(facets?.states ?? {}).sort((a, b) => {
@@ -264,55 +278,61 @@ export function LatestExamsDirectory({
     <div className="space-y-4">
       <Card className="space-y-3 p-4">
         {/* Search + Sort + More Filters */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[210px] flex-1">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative min-w-0 flex-1 sm:min-w-[210px]">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               aria-label="Search latest exams"
               placeholder="Search exam, board, qualification, state, or advt no..."
-              className="pl-9 text-sm"
+              className="h-10 pl-9 text-sm sm:h-9"
               value={q}
               onChange={(e) => void setQ(e.target.value || null)}
             />
           </div>
 
-          <Select value={sort} onValueChange={(v) => void setSort(v)}>
-            <SelectTrigger
-              aria-label="Sort exams"
-              className="h-9 w-[178px] text-xs font-medium"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.keys(SORT_LABELS) as LatestExamSortOption[]).map((k) => (
-                <SelectItem key={k} value={k}>
-                  {SORT_LABELS[k]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex items-center gap-2">
+            <Select value={sort} onValueChange={(v) => void setSort(v)}>
+              <SelectTrigger
+                aria-label="Sort exams"
+                className="h-10 min-w-0 flex-1 text-xs font-medium sm:h-9 sm:w-[178px] sm:flex-none"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(SORT_LABELS) as LatestExamSortOption[]).map(
+                  (k) => (
+                    <SelectItem key={k} value={k}>
+                      {SORT_LABELS[k]}
+                    </SelectItem>
+                  ),
+                )}
+              </SelectContent>
+            </Select>
 
-          <Button
-            type="button"
-            variant={showAdvanced || advancedCount > 0 ? "default" : "outline"}
-            size="sm"
-            className="h-9 gap-1.5 text-xs"
-            onClick={() => setShowAdvanced((prev) => !prev)}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            More Filters
-            {advancedCount > 0 && (
-              <span className="rounded-full bg-on-solid/20 px-1.5 py-0.5 text-[10px] font-bold">
-                {advancedCount}
-              </span>
-            )}
-            <ChevronDown
-              className={cn(
-                "h-3.5 w-3.5 transition-transform",
-                showAdvanced && "rotate-180",
+            <Button
+              type="button"
+              variant={
+                showAdvanced || advancedCount > 0 ? "default" : "outline"
+              }
+              size="sm"
+              className="h-10 shrink-0 gap-1.5 text-xs sm:h-9"
+              onClick={() => setShowAdvanced((prev) => !prev)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              More Filters
+              {advancedCount > 0 && (
+                <span className="rounded-full bg-on-solid/20 px-1.5 py-0.5 text-[10px] font-bold">
+                  {advancedCount}
+                </span>
               )}
-            />
-          </Button>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform",
+                  showAdvanced && "rotate-180",
+                )}
+              />
+            </Button>
+          </div>
         </div>
 
         {/* Board + Lifecycle Rows */}
@@ -351,6 +371,43 @@ export function LatestExamsDirectory({
                 {f.label}
               </button>
             ))}
+            <button
+              type="button"
+              aria-pressed={updatedOnly === "1"}
+              onClick={() => {
+                const next = updatedOnly === "1" ? null : "1";
+                void setUpdatedOnly(next);
+                void setSort(next ? "RECENTLY_UPDATED" : "NEWEST_PUBLISHED");
+              }}
+              className={cn(
+                "rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors",
+                updatedOnly === "1"
+                  ? "border-info-border bg-info-soft text-info-foreground"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Recently Updated
+              {facets?.recentlyUpdatedCount
+                ? ` (${facets.recentlyUpdatedCount})`
+                : ""}
+            </button>
+            {(facets?.admitCardReadyCount ?? 0) > 0 && (
+              <button
+                type="button"
+                aria-pressed={admitCardOnly === "1"}
+                onClick={() =>
+                  void setAdmitCardOnly(admitCardOnly === "1" ? null : "1")
+                }
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors",
+                  admitCardOnly === "1"
+                    ? "border-success-border bg-success-soft text-success-foreground"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Admit Card ({facets?.admitCardReadyCount})
+              </button>
+            )}
           </div>
         </div>
 
@@ -692,10 +749,40 @@ export function LatestExamsDirectory({
                           Exam Date
                         </Badge>
                       )}
+                      {item.resultInfo?.status === "LIVE_LINK" && (
+                        <Badge variant="safe" className="text-[10px]">
+                          {item.resultInfo.label} Live
+                        </Badge>
+                      )}
+                      {item.resultInfo?.status !== "LIVE_LINK" &&
+                        item.admitCard?.status === "LIVE_LINK" && (
+                          <Badge variant="safe" className="text-[10px]">
+                            Admit Card Live
+                          </Badge>
+                        )}
+                      {item.resultInfo?.status !== "LIVE_LINK" &&
+                        item.admitCard?.status === "DATED" &&
+                        item.admitCard.displayDate && (
+                          <Badge variant="info" className="text-[10px]">
+                            Admit · {item.admitCard.displayDate}
+                          </Badge>
+                        )}
+                      {item.resultInfo?.status !== "LIVE_LINK" &&
+                        item.admitCard?.status === "RELATIVE" &&
+                        item.admitCard.rawText && (
+                          <Badge variant="neutral" className="text-[10px]">
+                            Admit · {item.admitCard.rawText}
+                          </Badge>
+                        )}
                     </div>
                     <h3 className="text-sm font-bold leading-snug text-foreground group-hover:text-accent-text">
                       {item.title}
                     </h3>
+                    {item.isRecentlyUpdated && item.updateNote && (
+                      <p className="text-[11px] font-medium text-info-foreground">
+                        Updated: {item.updateNote}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground">
                       {pubLabel && <span>Published {pubLabel}</span>}
                       {item.qualifications.slice(0, 2).map((qCode) => (

@@ -1,7 +1,10 @@
 import {
   computeLatestExamExpiresAt,
   computeLatestExamLifecycle,
+  extractAdmitCardInfo,
   extractLatestExamFilterFacets,
+  extractResultInfo,
+  formatReadableNoticeDate,
   type LatestExamDetailDto,
   type LatestExamListItemDto,
   type LatestExamScanMode,
@@ -109,10 +112,10 @@ export function toLatestExamListItemDto(
       ? row.status
       : "PUBLISHED";
   const lastUpdateMs = row.lastSourceUpdateAt?.getTime() ?? 0;
-  const createdMs = row.createdAt.getTime();
   const isRecentlyUpdated =
     Boolean(row.updateNote) &&
-    lastUpdateMs > createdMs + 60_000 &&
+    !isNoiseUpdateNote(row.updateNote) &&
+    lastUpdateMs > 0 &&
     nowMs - lastUpdateMs <= RECENT_UPDATE_WINDOW_MS;
   const isExpiringSoon = Boolean(
     row.expiresAt &&
@@ -136,7 +139,9 @@ export function toLatestExamListItemDto(
     lastSourceUpdateAt: row.lastSourceUpdateAt
       ? row.lastSourceUpdateAt.toISOString()
       : null,
-    updateNote: row.updateNote ?? null,
+    updateNote: isNoiseUpdateNote(row.updateNote)
+      ? null
+      : (row.updateNote ?? null),
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     detailLoaded: row.detailLoaded,
     qualifications: row.qualifications ?? [],
@@ -153,6 +158,14 @@ export function toLatestExamListItemDto(
     hasLiveApplyLink: (row.officialLinks ?? []).some(
       (l) => l.kind === "APPLY" && Boolean(l.url),
     ),
+    admitCard: extractAdmitCardInfo({
+      importantDates: row.importantDates ?? [],
+      officialLinks: row.officialLinks ?? [],
+    }),
+    resultInfo: extractResultInfo({
+      importantDates: row.importantDates ?? [],
+      officialLinks: row.officialLinks ?? [],
+    }),
     isRecentlyUpdated,
     isExpiringSoon,
     lifecycle: computeLatestExamLifecycle(
@@ -238,6 +251,8 @@ export function computeLatestExamsFacetCounts(
   let liveApplyCount = 0;
   let linkedCalculatorCount = 0;
   let detailLoadedCount = 0;
+  let recentlyUpdatedCount = 0;
+  let admitCardReadyCount = 0;
 
   for (const item of items) {
     for (const q of item.qualifications) {
@@ -253,6 +268,15 @@ export function computeLatestExamsFacetCounts(
     if (item.hasLiveApplyLink) liveApplyCount++;
     if (item.linkedExamCycleSlug) linkedCalculatorCount++;
     if (item.detailLoaded) detailLoadedCount++;
+    if (item.isRecentlyUpdated) recentlyUpdatedCount++;
+    if (
+      item.admitCard &&
+      (item.admitCard.status === "LIVE_LINK" ||
+        item.admitCard.status === "DATED" ||
+        item.admitCard.status === "RELATIVE")
+    ) {
+      admitCardReadyCount++;
+    }
   }
 
   return {
@@ -265,6 +289,8 @@ export function computeLatestExamsFacetCounts(
     liveApplyCount,
     linkedCalculatorCount,
     detailLoadedCount,
+    recentlyUpdatedCount,
+    admitCardReadyCount,
   };
 }
 
@@ -338,25 +364,47 @@ function rowHasPendingPlaceholders(row: LatestExamRow): boolean {
   return row.extraTables.length === 0 && row.categoryVacancies.length === 0;
 }
 
-function buildUpdateNote(
-  before: LatestExamRow,
+export function isNoiseUpdateNote(note: string | null | undefined): boolean {
+  if (!note) return true;
+  return /breakdown\s+tables\s+added|refreshed\s+from\s+source/i.test(note);
+}
+
+/**
+ * Evaluates whether an upstream refresh contains a material, student-facing change.
+ * Cosmetic/HTML/table-only diffs return `isMaterial: false` so they never push
+ * or spam "Updated" badges.
+ */
+export function buildUpdateNote(
+  before: Pick<
+    LatestExamRow,
+    | "examDateIso"
+    | "lastDateApply"
+    | "applicationBeginAt"
+    | "totalVacancies"
+    | "officialLinks"
+  > & { importantDates?: LatestExamRow["importantDates"] },
   after: {
     examDateIso: string | null;
     lastDateApply: string | null;
+    applicationBeginAt?: string | null;
     totalVacancies: number | null;
     officialLinks: LatestExamRow["officialLinks"];
-    extraTables: LatestExamRow["extraTables"];
+    importantDates?: LatestExamRow["importantDates"];
   },
-): string {
+): { note: string | null; isMaterial: boolean } {
   const changes: string[] = [];
   if (!before.examDateIso && after.examDateIso) {
-    changes.push(`Exam date announced: ${after.examDateIso}`);
+    changes.push(
+      `Exam date announced: ${formatReadableNoticeDate(after.examDateIso)}`,
+    );
   } else if (
     before.examDateIso &&
     after.examDateIso &&
     before.examDateIso !== after.examDateIso
   ) {
-    changes.push(`Exam date updated: ${after.examDateIso}`);
+    changes.push(
+      `Exam date updated: ${formatReadableNoticeDate(after.examDateIso)}`,
+    );
   }
 
   if (
@@ -364,12 +412,27 @@ function buildUpdateNote(
     after.lastDateApply &&
     after.lastDateApply > before.lastDateApply
   ) {
-    changes.push(`Last date extended to ${after.lastDateApply}`);
+    changes.push(
+      `Last date extended to ${formatReadableNoticeDate(after.lastDateApply)}`,
+    );
   } else if (
-    before.lastDateApply !== after.lastDateApply &&
-    after.lastDateApply
+    before.lastDateApply &&
+    after.lastDateApply &&
+    before.lastDateApply !== after.lastDateApply
   ) {
-    changes.push(`Last date updated to ${after.lastDateApply}`);
+    changes.push(
+      `Last date updated to ${formatReadableNoticeDate(after.lastDateApply)}`,
+    );
+  }
+
+  if (
+    after.applicationBeginAt &&
+    before.applicationBeginAt &&
+    before.applicationBeginAt !== after.applicationBeginAt
+  ) {
+    changes.push(
+      `Start date updated to ${formatReadableNoticeDate(after.applicationBeginAt)}`,
+    );
   }
 
   const prevApplyLive = before.officialLinks.some(
@@ -392,6 +455,24 @@ function buildUpdateNote(
     changes.push("Official notification PDF live");
   }
 
+  const prevAdmit = extractAdmitCardInfo({
+    importantDates: before.importantDates ?? [],
+    officialLinks: before.officialLinks,
+  });
+  const nextAdmit = extractAdmitCardInfo({
+    importantDates: after.importantDates ?? [],
+    officialLinks: after.officialLinks,
+  });
+  if (prevAdmit.status !== "LIVE_LINK" && nextAdmit.status === "LIVE_LINK") {
+    changes.push("Admit card link is now live");
+  } else if (
+    nextAdmit.status === "DATED" &&
+    nextAdmit.isoDate &&
+    nextAdmit.isoDate !== prevAdmit.isoDate
+  ) {
+    changes.push(`Admit card: ${nextAdmit.displayDate}`);
+  }
+
   if (
     after.totalVacancies !== null &&
     before.totalVacancies !== after.totalVacancies
@@ -401,13 +482,10 @@ function buildUpdateNote(
     );
   }
 
-  if (before.extraTables.length === 0 && after.extraTables.length > 0) {
-    changes.push("Breakdown tables added");
+  if (changes.length === 0) {
+    return { note: null, isMaterial: false };
   }
-
-  return changes.length > 0
-    ? changes.slice(0, 2).join(" · ")
-    : "Notice details refreshed from source";
+  return { note: changes.slice(0, 2).join(" · "), isMaterial: true };
 }
 
 async function ensureUniqueSlug(baseSlug: string): Promise<string> {
@@ -605,7 +683,20 @@ export async function ingestLatestExamDetailUrl(params: {
       return { outcome: "UNCHANGED", row: touched ?? existing };
     }
 
-    const updateNote = wasLazy ? null : buildUpdateNote(existing, parsed);
+    // Write-once release date: NEVER overwrite existing.publishedAtSource on updates
+    // or lazy first-click loads so old edited notices never push down new releases.
+    const updateResult = wasLazy
+      ? { note: null, isMaterial: false }
+      : buildUpdateNote(existing, parsed);
+    const lockedPublishedAt =
+      existing.publishedAtSource ?? parsed.publishedAtSource ?? now;
+    const nextSourceUpdateAt = updateResult.isMaterial
+      ? (parsed.publishedAtSource ?? now)
+      : existing.lastSourceUpdateAt;
+    const nextUpdateNote = updateResult.isMaterial
+      ? updateResult.note
+      : existing.updateNote;
+
     const [updated] = await db
       .update(schema.latestExams)
       .set({
@@ -629,13 +720,10 @@ export async function ingestLatestExamDetailUrl(params: {
         femaleExempt: facets.femaleExempt,
         stateTags: facets.stateTags,
         contentSha256: parsed.contentSha256,
-        publishedAtSource:
-          parsed.publishedAtSource ?? existing.publishedAtSource,
-        lastSourceUpdateAt: wasLazy
-          ? existing.lastSourceUpdateAt
-          : (parsed.publishedAtSource ?? now),
+        publishedAtSource: lockedPublishedAt,
+        lastSourceUpdateAt: nextSourceUpdateAt,
         lastCheckedAt: now,
-        updateNote,
+        updateNote: nextUpdateNote,
         importantDates: parsed.importantDates,
         applicationFees: parsed.applicationFees,
         ageLimit: parsed.ageLimit,
@@ -652,7 +740,9 @@ export async function ingestLatestExamDetailUrl(params: {
     return {
       outcome: "UPDATED",
       row: updated ?? existing,
-      updateNote: updateNote ?? undefined,
+      updateNote: updateResult.isMaterial
+        ? (updateResult.note ?? undefined)
+        : undefined,
     };
   }
 
@@ -996,13 +1086,62 @@ export async function runLatestExamsFromRssXml(
   return { inserted, updated, skipped };
 }
 
+/**
+ * Appends a cache-busting query param for origin-fresh listing syncs because
+ * upstream CloudFront ignores `Cache-Control: no-cache` headers and can serve
+ * 16+ hour stale copies of `/latestjob/` to non-browser clients.
+ */
+export function buildFreshListingUrl(
+  listingUrl: string,
+  nowMs: number = Date.now(),
+): string {
+  try {
+    const parsed = new URL(listingUrl);
+    parsed.searchParams.set("_", String(nowMs));
+    return parsed.toString();
+  } catch {
+    const sep = listingUrl.includes("?") ? "&" : "?";
+    return `${listingUrl}${sep}_=${nowMs}`;
+  }
+}
+
+/**
+ * Detects Dec->Jan year-rollover typos in aggregator listing headlines
+ * (e.g., URL `/2026/hprca-afg-dec-2026/` showing "Last Date: 27/01/2026"
+ * when the real detail page deadline is `2027-01-27`).
+ */
+export function isLikelyListingYearTypo(
+  lastDateApply: string | null,
+  detailUrl: string,
+  istToday: string,
+): boolean {
+  if (!lastDateApply) return false;
+  const endMs = Date.parse(`${lastDateApply}T00:00:00Z`);
+  const todayMs = Date.parse(`${istToday}T00:00:00Z`);
+  if (!Number.isFinite(endMs) || !Number.isFinite(todayMs)) return false;
+  const daysAgo = Math.round((todayMs - endMs) / 86_400_000);
+  if (daysAgo < 250 || daysAgo > 410) return false;
+  const currentYear = Number.parseInt(istToday.slice(0, 4), 10);
+  const urlYearMatch = /\/(20\d{2})\//.exec(detailUrl);
+  if (!urlYearMatch?.[1]) return false;
+  const urlYear = Number.parseInt(urlYearMatch[1], 10);
+  return urlYear >= currentYear;
+}
+
 function isWithinBackfillWindow(
   lastDateApply: string | null,
   backfillClosedWindowDays: number,
   istToday: string,
+  detailUrl?: string,
 ): boolean {
   if (!lastDateApply) return true;
   if (lastDateApply >= istToday) return true;
+  if (
+    detailUrl &&
+    isLikelyListingYearTypo(lastDateApply, detailUrl, istToday)
+  ) {
+    return true;
+  }
   if (backfillClosedWindowDays <= 0) return false;
   const endMs = Date.parse(`${lastDateApply}T00:00:00Z`);
   const todayMs = Date.parse(`${istToday}T00:00:00Z`);
@@ -1099,8 +1238,13 @@ async function executeScanJob(
         scanStatus.skipped = res.skipped;
       }
     } else {
-      // FULL_ACTIVE (lazy): parses all ~100 active cards in ul[0] in a single HTTP request!
-      const listRes = await fetchPublicHtml(settings.listingUrl, {
+      // FULL_ACTIVE (lazy): parses all ~100 active cards in ul[0] in a single origin-fresh HTTP request!
+      const syncStartedAtMs = Date.now();
+      const freshListingUrl = buildFreshListingUrl(
+        settings.listingUrl,
+        syncStartedAtMs,
+      );
+      const listRes = await fetchPublicHtml(freshListingUrl, {
         signal: controller.signal,
       });
       if (listRes.kind !== "OK") {
@@ -1123,7 +1267,9 @@ async function executeScanJob(
           120,
         );
         scanStatus.total = entries.length;
-        for (const entry of entries) {
+        for (let entryIdx = 0; entryIdx < entries.length; entryIdx++) {
+          const entry = entries[entryIdx];
+          if (!entry) continue;
           if (controller.signal.aborted) break;
           scanStatus.processed++;
           if (
@@ -1131,6 +1277,7 @@ async function executeScanJob(
               entry.lastDateApply,
               settings.backfillClosedWindowDays,
               istToday,
+              entry.detailUrl,
             )
           ) {
             scanStatus.skipped++;
@@ -1162,12 +1309,21 @@ async function executeScanJob(
             continue;
           }
 
-          // Save lightweight card immediately (detail loads lazily on first click!).
+          // Clear suspicious year-typo deadlines so cards never show bogus "Closed" before lazy detail fetch.
+          const safeLastDateApply = isLikelyListingYearTypo(
+            entry.lastDateApply,
+            entry.detailUrl,
+            istToday,
+          )
+            ? null
+            : entry.lastDateApply;
+
+          // Save lightweight card preserving exact top-to-bottom release order (detail loads lazily on first click).
           const cardRes = await upsertLatestExamCardOnly({
             url: entry.detailUrl,
             rawTitle: entry.title,
-            lastDateApply: entry.lastDateApply,
-            publishedAtSource: null,
+            lastDateApply: safeLastDateApply,
+            publishedAtSource: new Date(syncStartedAtMs - entryIdx * 1000),
             autoPublish: settings.autoPublish,
             supportedOnly: settings.supportedOnly,
             awaitingExamGraceDays: settings.awaitingExamGraceDays,

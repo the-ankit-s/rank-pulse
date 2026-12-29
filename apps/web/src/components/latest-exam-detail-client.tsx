@@ -2,6 +2,9 @@
 
 import {
   detectApplicationMode,
+  extractAdmitCardInfo,
+  extractResultInfo,
+  formatAdmitCardDateValue,
   formatBoardDisplayLabel,
   formatPostCount,
   formatReadableNoticeDate,
@@ -16,9 +19,11 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   ArrowRight,
+  Award,
   CalendarDays,
   Clock,
   ExternalLink,
+  FileCheck2,
   FileText,
   Globe,
   IndianRupee,
@@ -27,6 +32,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Ticket,
   Users,
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
@@ -190,6 +196,18 @@ export function LatestExamDetailClient({
   const item = query.data.item;
   const related = query.data.related ?? [];
   const lc = lifecycleMeta(item.lifecycle);
+  const admitCard =
+    item.admitCard ??
+    extractAdmitCardInfo({
+      importantDates: item.importantDates,
+      officialLinks: item.officialLinks,
+    });
+  const resultInfo =
+    item.resultInfo ??
+    extractResultInfo({
+      importantDates: item.importantDates,
+      officialLinks: item.officialLinks,
+    });
   const countdown = computeCountdownLabel(item);
   const postedTimestamp = item.lastSourceUpdateAt ?? item.publishedAtSource;
   const applicationMode = detectApplicationMode(item);
@@ -213,7 +231,7 @@ export function LatestExamDetailClient({
   const locationLabel =
     item.stateTags.length === 0
       ? "Check Notice"
-      : item.stateTags.includes("ALL_INDIA")
+      : item.stateTags.includes("ALL_INDIA") || item.stateTags.length >= 6
         ? "All India"
         : item.stateTags
             .slice(0, 2)
@@ -335,6 +353,27 @@ export function LatestExamDetailClient({
                   Zero Fee
                 </span>
               )}
+              {resultInfo.status === "LIVE_LINK" && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/25 px-2.5 py-0.5 text-on-solid">
+                  <Award className="h-3 w-3" />
+                  {resultInfo.label} Live
+                </span>
+              )}
+              {resultInfo.status !== "LIVE_LINK" &&
+                admitCard.status === "LIVE_LINK" && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/25 px-2.5 py-0.5 text-on-solid">
+                    <Ticket className="h-3 w-3" />
+                    Admit Card Live
+                  </span>
+                )}
+              {resultInfo.status !== "LIVE_LINK" &&
+                admitCard.status === "DATED" &&
+                admitCard.displayDate && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-on-solid/25 bg-on-solid/14 px-2.5 py-0.5 text-on-solid">
+                    <Ticket className="h-3 w-3" />
+                    Admit Card · {admitCard.displayDate}
+                  </span>
+                )}
               {(!item.totalVacancies || item.totalVacancies <= 0) &&
                 countdown && (
                   <span className="rounded-full bg-success/25 px-2.5 py-0.5 text-[10.5px] font-bold text-on-solid ring-1 ring-success/40">
@@ -421,7 +460,7 @@ export function LatestExamDetailClient({
       {/* Balanced 8 / 4 Content Grid */}
       <div className="grid items-start gap-5 lg:grid-cols-12">
         {/* Left Main Column */}
-        <div className="space-y-5 lg:col-span-8">
+        <div className="min-w-0 space-y-5 lg:col-span-8">
           {/* Overview + 4-Tile Quick Facts + Chronological Connected Timeline */}
           <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -461,6 +500,7 @@ export function LatestExamDetailClient({
               lastDateApply={item.lastDateApply}
               examDateIso={item.examDateIso}
               importantDates={item.importantDates}
+              officialLinks={item.officialLinks}
               lifecycle={item.lifecycle}
               applicationMode={applicationMode}
             />
@@ -482,7 +522,7 @@ export function LatestExamDetailClient({
         </div>
 
         {/* Right Calm Sticky Sidebar */}
-        <aside className="space-y-4 lg:sticky lg:top-20 lg:col-span-4">
+        <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-4">
           {/* Official Links */}
           <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
             <div className="flex items-center justify-between gap-2">
@@ -510,13 +550,23 @@ export function LatestExamDetailClient({
                       rel="noopener noreferrer"
                       className={cn(
                         "group flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors",
-                        lnk.kind === "APPLY"
-                          ? "border-accent bg-accent text-accent-foreground shadow-xs hover:opacity-95"
-                          : "border-border bg-background/60 text-foreground hover:border-accent-border hover:bg-accent-soft/40",
+                        lnk.kind === "SCORE_CARD" ||
+                          lnk.kind === "RESULT" ||
+                          lnk.kind === "ADMIT_CARD"
+                          ? "border-success bg-success text-on-solid shadow-xs hover:opacity-95"
+                          : lnk.kind === "APPLY"
+                            ? "border-accent bg-accent text-accent-foreground shadow-xs hover:opacity-95"
+                            : "border-border bg-background/60 text-foreground hover:border-accent-border hover:bg-accent-soft/40",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        {lnk.kind === "NOTIFICATION" ? (
+                        {lnk.kind === "SCORE_CARD" ? (
+                          <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
+                        ) : lnk.kind === "RESULT" ? (
+                          <Award className="h-3.5 w-3.5 shrink-0" />
+                        ) : lnk.kind === "ADMIT_CARD" ? (
+                          <Ticket className="h-3.5 w-3.5 shrink-0" />
+                        ) : lnk.kind === "NOTIFICATION" ? (
                           <FileText className="h-3.5 w-3.5 shrink-0 text-accent-text" />
                         ) : lnk.kind === "WEBSITE" ? (
                           <Globe className="h-3.5 w-3.5 shrink-0 text-accent-text" />
@@ -567,6 +617,7 @@ export function LatestExamDetailClient({
               <dl className="divide-y divide-border/60 text-xs">
                 {item.importantDates.map((d) => {
                   const isDeadline = /last\s+date/i.test(d.label);
+                  const isAdmit = /admit\s*card|hall\s*ticket/i.test(d.label);
                   return (
                     <div
                       key={`${d.label}::${d.value}`}
@@ -581,7 +632,9 @@ export function LatestExamDetailClient({
                             : "text-foreground",
                         )}
                       >
-                        {formatReadableNoticeDate(d.value)}
+                        {isAdmit
+                          ? formatAdmitCardDateValue(d.value)
+                          : formatReadableNoticeDate(d.value)}
                       </dd>
                     </div>
                   );
