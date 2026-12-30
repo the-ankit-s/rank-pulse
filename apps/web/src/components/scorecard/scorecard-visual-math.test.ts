@@ -3,7 +3,9 @@ import { extractShareToken } from "../../lib/public-api";
 import {
   buildSmoothCurvePath,
   computeCategoryCutoffBand,
+  computeCumulativeDistributionSeries,
   computeHistogramMean,
+  computePercentileScoreBand,
   computeShiftDisplaySummary,
   computeSubjectEdgeInsights,
   dedupeExamSubtitle,
@@ -208,5 +210,35 @@ describe("scorecard-visual-math", () => {
 
     const easiest = computeShiftDisplaySummary(shifts, "11 Nov|S2");
     expect(easiest.subtitle).toBe("Your shift is the easiest of 5 (4 harder)");
+  });
+
+  test("computePercentileScoreBand returns exact Top 10% / Top 25% / Median bands", () => {
+    const buckets = [
+      { start: 10, count: 10 },
+      { start: 20, count: 15 },
+      { start: 30, count: 25 },
+      { start: 40, count: 25 },
+      { start: 50, count: 15 },
+      { start: 60, count: 10 },
+    ];
+    expect(computePercentileScoreBand([], 0, 0.5)).toBeNull();
+    expect(computePercentileScoreBand(buckets, 100, 0.1)).toBe(60);
+    expect(computePercentileScoreBand(buckets, 100, 0.25)).toBe(50);
+    expect(computePercentileScoreBand(buckets, 100, 0.5)).toBe(40);
+  });
+
+  test("computeCumulativeDistributionSeries builds monotonic 0..100% CDF points", () => {
+    expect(computeCumulativeDistributionSeries([], 0)).toEqual([]);
+    const cdf = computeCumulativeDistributionSeries(
+      [
+        { start: 20, count: 20 },
+        { start: 10, count: 10 },
+        { start: 30, count: 20 },
+      ],
+      50,
+    );
+    expect(cdf.map((p) => p.start)).toEqual([10, 20, 30]);
+    expect(cdf.map((p) => p.cumCount)).toEqual([10, 30, 50]);
+    expect(cdf.map((p) => p.cumPct)).toEqual([20, 60, 100]);
   });
 });

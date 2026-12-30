@@ -903,6 +903,8 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               exactOverallAtOrAbove={data.exactOverallAtOrAbove}
               exactOverallBelow={data.exactOverallBelow}
               exactOverallBand={data.exactOverallBand}
+              cutoffBand={cutoffBand}
+              userCategory={submission.verticalCategory}
               activeCategory={histCategory}
               activeGender={histGender}
               snapshotBuiltAt={data.snapshotBuiltAt}

@@ -6,15 +6,26 @@ import {
   VERTICAL_CATEGORIES,
   type VerticalCategory,
 } from "@repo/shared";
-import { Lightbulb, Minus, Plus } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Lightbulb,
+  Minus,
+  Plus,
+  RotateCcw,
+  TrendingUp,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import {
   buildSmoothCurvePath,
+  type CategoryCutoffBand,
+  computeCumulativeDistributionSeries,
   computeHistogramMean,
+  computePercentileScoreBand,
   computeShiftDisplaySummary,
   computeSubjectEdgeInsights,
   smoothHistogramForCurve,
@@ -62,6 +73,18 @@ function computeNiceTicks(
   return ticks;
 }
 
+type DistributionViewMode = "curve" | "bars" | "cdf";
+
+const DIST_VIEW_MODES: Array<{
+  key: DistributionViewMode;
+  label: string;
+  icon: typeof Activity;
+}> = [
+  { key: "curve", label: "Curve", icon: Activity },
+  { key: "bars", label: "Bars", icon: BarChart3 },
+  { key: "cdf", label: "CDF %", icon: TrendingUp },
+];
+
 export function DistributionCurveCard({
   buckets,
   stepSize,
@@ -71,6 +94,8 @@ export function DistributionCurveCard({
   exactOverallAtOrAbove,
   exactOverallBelow,
   exactOverallBand,
+  cutoffBand,
+  userCategory,
   activeCategory,
   activeGender,
   snapshotBuiltAt,
@@ -85,6 +110,8 @@ export function DistributionCurveCard({
   exactOverallAtOrAbove?: number;
   exactOverallBelow?: number;
   exactOverallBand?: number;
+  cutoffBand?: CategoryCutoffBand | null;
+  userCategory?: VerticalCategory;
   activeCategory: string;
   activeGender: "ALL" | "MALE" | "FEMALE";
   snapshotBuiltAt?: string;
@@ -94,10 +121,23 @@ export function DistributionCurveCard({
   const clipTailId = useId();
   const baseFillGradId = useId();
   const tailFillGradId = useId();
+  const cdfFillGradId = useId();
+  const dragPointerRef = useRef<number | null>(null);
+  const didDragMoveRef = useRef(false);
+  const dragOriginXRef = useRef(0);
+  const dragOriginYRef = useRef(0);
+  const touchLockRef = useRef<"none" | "x" | "y">("none");
+
   const numericUserScore = Number(userScore) || 0;
   const userBucket = Math.floor(numericUserScore / stepSize) * stepSize;
   const [selectedStart, setSelectedStart] = useState<number | null>(null);
-  const activeStart = selectedStart ?? userBucket;
+  const [hoveredStart, setHoveredStart] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<DistributionViewMode>("curve");
+
+  const isHovering = hoveredStart !== null;
+  const isPinned = selectedStart !== null;
+  // Live hover previews immediately; leaving smoothly returns to pinned band or You.
+  const activeStart = hoveredStart ?? selectedStart ?? userBucket;
 
   const minBucket =
     buckets.length > 0 ? Math.min(buckets[0]?.start ?? 0, userBucket) : 0;
@@ -106,8 +146,15 @@ export function DistributionCurveCard({
       ? Math.max(buckets[buckets.length - 1]?.start ?? 100, userBucket)
       : Math.max(100, userBucket);
 
+  const clampBucket = (val: number) =>
+    Math.max(
+      minBucket,
+      Math.min(maxBucket, Math.floor(val / stepSize) * stepSize),
+    );
+
   const clampedStart = Math.max(minBucket, Math.min(maxBucket, activeStart));
   const useExactUserCounts =
+    hoveredStart === null &&
     selectedStart === null &&
     activeCategory === "ALL" &&
     activeGender === "ALL" &&
@@ -133,6 +180,41 @@ export function DistributionCurveCard({
     totalCandidates > 0 ? (exactBucketCount / totalCandidates) * 100 : 0;
   const belowSharePct =
     totalCandidates > 0 ? (below / totalCandidates) * 100 : 0;
+  const cdfAtBandPct =
+    totalCandidates > 0
+      ? Math.min(100, ((below + exactBucketCount) / totalCandidates) * 100)
+      : 0;
+
+  // Baseline counts for the user's real standing so other bands show crisp delta vs You.
+  const userBandAtOrAbove = useMemo(() => {
+    if (
+      activeCategory === "ALL" &&
+      activeGender === "ALL" &&
+      exactOverallAtOrAbove !== undefined
+    ) {
+      return exactOverallAtOrAbove;
+    }
+    return buckets
+      .filter((b) => b.start >= userBucket)
+      .reduce((acc, b) => acc + b.count, 0);
+  }, [
+    activeCategory,
+    activeGender,
+    exactOverallAtOrAbove,
+    buckets,
+    userBucket,
+  ]);
+  const userBandTopPct =
+    totalCandidates > 0 ? (userBandAtOrAbove / totalCandidates) * 100 : null;
+  const estRankAtBand =
+    totalCandidates > 0 ? Math.max(1, Math.min(totalCandidates, atOrAbove)) : 0;
+  const isViewingCustom = hoveredStart !== null || selectedStart !== null;
+  const bandMidScore = clampedStart + stepSize / 2;
+  const markDeltaVsUser = isViewingCustom ? bandMidScore - numericUserScore : 0;
+  const rankDeltaVsUser =
+    isViewingCustom && totalCandidates > 0
+      ? userBandAtOrAbove - estRankAtBand
+      : 0;
 
   // Prefer exact DB/BigInt mean when available so this matches Shift Difficulty identically.
   const meanScore = useMemo(() => {
@@ -151,6 +233,26 @@ export function DistributionCurveCard({
   const { curveBuckets, isSmoothed } = useMemo(
     () => smoothHistogramForCurve(buckets, stepSize, totalCandidates),
     [buckets, stepSize, totalCandidates],
+  );
+
+  // Ascending CDF points for percentile curve mode.
+  const cdfSeries = useMemo(
+    () => computeCumulativeDistributionSeries(buckets, totalCandidates),
+    [buckets, totalCandidates],
+  );
+
+  // Quick-jump milestone bands computed strictly from real histogram counts.
+  const top10Band = useMemo(
+    () => computePercentileScoreBand(buckets, totalCandidates, 0.1),
+    [buckets, totalCandidates],
+  );
+  const top25Band = useMemo(
+    () => computePercentileScoreBand(buckets, totalCandidates, 0.25),
+    [buckets, totalCandidates],
+  );
+  const medianBand = useMemo(
+    () => computePercentileScoreBand(buckets, totalCandidates, 0.5),
+    [buckets, totalCandidates],
   );
 
   // Softly pad curve domain so both ends taper cleanly to 0 (no vertical cliff wall).
@@ -200,13 +302,45 @@ export function DistributionCurveCard({
     plotH,
   ]);
 
-  const markerScore =
-    selectedStart !== null ? clampedStart + stepSize / 2 : numericUserScore;
+  const cdfCurveData = useMemo(() => {
+    if (cdfSeries.length === 0) return null;
+    const toX = (val: number) =>
+      Math.max(0, Math.min(1, (val - domainMin) / span)) * W;
+    const pts = cdfSeries.map((pt) => ({
+      x: toX(pt.start + stepSize / 2),
+      y: baselineY - (pt.cumPct / 100) * plotH,
+      pt,
+    }));
+    const paths = buildSmoothCurvePath(pts, baselineY);
+    return { pts, ...paths };
+  }, [cdfSeries, domainMin, span, stepSize, plotH]);
+
+  const markerScore = isViewingCustom
+    ? clampedStart + stepSize / 2
+    : numericUserScore;
   const markerPct = pctForScore(markerScore);
   const markerX = (markerPct / 100) * W;
+  const userPct = pctForScore(numericUserScore);
   const avgPct = meanScore !== null ? pctForScore(meanScore) : null;
+  const showCutoffLine =
+    Boolean(cutoffBand) &&
+    (activeCategory === "ALL" || activeCategory === userCategory) &&
+    cutoffBand !== null &&
+    cutoffBand !== undefined &&
+    cutoffBand.mid >= domainMin &&
+    cutoffBand.mid <= domainMax;
+  const cutoffPct =
+    showCutoffLine && cutoffBand ? pctForScore(cutoffBand.mid) : null;
 
   const markerYPct = useMemo(() => {
+    if (viewMode === "bars") {
+      const cnt = buckets.find((b) => b.start === clampedStart)?.count ?? 0;
+      const barH = (cnt / rawMaxCount) * (plotH * 0.9);
+      return ((baselineY - barH) / H) * 100;
+    }
+    if (viewMode === "cdf") {
+      return ((baselineY - (cdfAtBandPct / 100) * plotH) / H) * 100;
+    }
     if (!curveData || curveData.pts.length === 0) return 100;
     let best = curveData.pts[0];
     let bestDist = Infinity;
@@ -218,7 +352,16 @@ export function DistributionCurveCard({
       }
     }
     return best ? (best.y / H) * 100 : 100;
-  }, [curveData, markerX]);
+  }, [
+    viewMode,
+    buckets,
+    clampedStart,
+    rawMaxCount,
+    plotH,
+    cdfAtBandPct,
+    curveData,
+    markerX,
+  ]);
 
   const desktopTicks = useMemo(
     () => computeNiceTicks(domainMin, domainMax, 7),
@@ -231,196 +374,358 @@ export function DistributionCurveCard({
 
   const markerSpring = {
     type: "spring" as const,
-    stiffness: 260,
-    damping: 30,
-    mass: 0.7,
+    stiffness: 320,
+    damping: 32,
+    mass: 0.65,
   };
-  const isViewingCustom = selectedStart !== null;
   const activeLabel = isViewingCustom
     ? `Band: ${clampedStart}–${clampedStart + stepSize}`
     : `You: ${numericUserScore.toFixed(2)}`;
-  const avgCloseToMarker = avgPct !== null && Math.abs(avgPct - markerPct) < 16;
+  const tooltipLeftPct = Math.max(15, Math.min(85, markerPct));
+  const showTooltipBelow = markerYPct < 34;
 
-  // Map click/tap coordinates cleanly back to the exact score band.
-  const selectBucketFromClientX = (el: HTMLElement, clientX: number) => {
-    if (buckets.length === 0) return;
+  // Map click/hover/drag coordinates cleanly back to the exact score band.
+  const bucketFromClientX = (
+    el: HTMLElement,
+    clientX: number,
+  ): number | null => {
+    if (buckets.length === 0) return null;
     const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    if (rect.width <= 0) return null;
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const targetScore = domainMin + ratio * span;
-    const snapped = Math.floor(targetScore / stepSize) * stepSize;
-    const clamped = Math.max(minBucket, Math.min(maxBucket, snapped));
-    setSelectedStart(clamped);
+    return clampBucket(domainMin + ratio * span);
   };
+
+  const quickJumps = useMemo(() => {
+    const snap = (val: number) =>
+      Math.max(
+        minBucket,
+        Math.min(maxBucket, Math.floor(val / stepSize) * stepSize),
+      );
+    const items: Array<{
+      id: string;
+      label: string;
+      target: number | null;
+      isUser?: boolean;
+      isCutoff?: boolean;
+    }> = [
+      {
+        id: "you",
+        label: `You (${numericUserScore.toFixed(2)})`,
+        target: null,
+        isUser: true,
+      },
+    ];
+    if (meanScore !== null) {
+      items.push({
+        id: "avg",
+        label: `Avg (${meanScore.toFixed(1)})`,
+        target: snap(meanScore),
+      });
+    }
+    if (medianBand !== null) {
+      items.push({
+        id: "median",
+        label: `Median (${medianBand})`,
+        target: medianBand,
+      });
+    }
+    if (top25Band !== null) {
+      items.push({
+        id: "top25",
+        label: `Top 25% (${top25Band}+)`,
+        target: top25Band,
+      });
+    }
+    if (top10Band !== null) {
+      items.push({
+        id: "top10",
+        label: `Top 10% (${top10Band}+)`,
+        target: top10Band,
+      });
+    }
+    if (showCutoffLine && cutoffBand) {
+      items.push({
+        id: "cutoff",
+        label: `${userCategory ?? "Cutoff"} (~${cutoffBand.mid.toFixed(1)})`,
+        target: snap(cutoffBand.mid),
+        isCutoff: true,
+      });
+    }
+    return items;
+  }, [
+    numericUserScore,
+    meanScore,
+    medianBand,
+    top25Band,
+    top10Band,
+    showCutoffLine,
+    cutoffBand,
+    userCategory,
+    minBucket,
+    maxBucket,
+    stepSize,
+  ]);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-surface p-3.5 shadow-xs sm:p-5">
-      <div className="mb-3.5 flex flex-col gap-3 sm:mb-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
+      {/* Row 1: Calm Title + View Mode Switcher */}
+      <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h2 className="text-sm font-bold text-foreground">
             Where everyone scored
           </h2>
-          <p className="mt-0.5 text-[11.5px] text-muted-foreground tabular-nums sm:text-[11px]">
+          <p className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
             Distribution of {totalCandidates.toLocaleString()} checked
             candidates
-            {topPct !== null && (
+            {userBandTopPct !== null && (
               <>
                 {" "}
                 — you are in the{" "}
                 <strong className="text-success-foreground">
-                  Top {topPct.toFixed(2)}%
+                  Top {userBandTopPct.toFixed(2)}%
                 </strong>
               </>
             )}
           </p>
         </div>
 
-        {/* Filter Controls */}
-        <div className="flex w-full min-w-0 flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-          <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5">
-            <span className="shrink-0 text-[10.5px] font-semibold text-muted-foreground">
-              Category
-              <span className="hidden sm:inline">:</span>
-            </span>
-            <div className="flex flex-wrap items-center gap-1">
-              {CATEGORY_PILLS.map((cat) => {
-                const active = activeCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => onCategoryChange(cat)}
-                    className={cn(
-                      "relative shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors sm:py-0.5",
-                      active
-                        ? "border-transparent text-accent-foreground"
-                        : "border-border bg-background text-muted-foreground hover:bg-surface-muted hover:text-foreground",
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="dist-category-pill"
-                        transition={{
-                          type: "spring",
-                          stiffness: 380,
-                          damping: 30,
-                        }}
-                        className="absolute inset-0 rounded-full bg-accent shadow-2xs"
-                      />
-                    )}
-                    <span className="relative z-10">
-                      {cat === "ALL" ? "All" : cat}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        <div
+          role="tablist"
+          aria-label="Chart view mode"
+          className="grid w-full shrink-0 grid-cols-3 rounded-full border border-border bg-background p-0.5 text-[11px] font-semibold sm:inline-flex sm:w-auto"
+        >
+          {DIST_VIEW_MODES.map((m) => {
+            const Icon = m.icon;
+            const active = viewMode === m.key;
+            return (
+              <button
+                key={m.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setViewMode(m.key)}
+                className={cn(
+                  "relative inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 transition-colors sm:py-1",
+                  active
+                    ? "text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="dist-view-mode-pill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 400,
+                      damping: 32,
+                    }}
+                    className="absolute inset-0 rounded-full bg-surface shadow-2xs ring-1 ring-border/70"
+                  />
+                )}
+                <Icon className="relative z-10 h-3 w-3 shrink-0" />
+                <span className="relative z-10">{m.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-          <div className="flex items-center gap-2 sm:gap-1.5">
-            <span className="shrink-0 text-[10.5px] font-semibold text-muted-foreground">
-              Gender
-              <span className="hidden sm:inline">:</span>
-            </span>
-            <div className="inline-flex rounded-full border border-border bg-background p-0.5 text-[11px] font-semibold">
-              {GENDER_OPTIONS.map((opt) => {
-                const active = activeGender === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => onGenderChange(opt.key)}
-                    className={cn(
-                      "relative rounded-full px-3 py-1 transition-colors sm:px-2.5 sm:py-0.5",
-                      active
-                        ? "text-accent-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="dist-gender-pill"
-                        transition={{
-                          type: "spring",
-                          stiffness: 380,
-                          damping: 30,
-                        }}
-                        className="absolute inset-0 rounded-full bg-accent shadow-2xs"
-                      />
-                    )}
-                    <span className="relative z-10">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+      {/* Row 2: Single Balanced Filter Strip (scrollable single-line on mobile) */}
+      <div className="mb-3 flex flex-col gap-2 border-y border-border/65 py-2.5 sm:mb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5">
+        <div className="flex w-full items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:w-auto sm:flex-wrap sm:overflow-visible [&::-webkit-scrollbar]:hidden">
+          <span className="mr-0.5 shrink-0 text-[10.5px] font-semibold text-muted-foreground">
+            Category
+          </span>
+          {CATEGORY_PILLS.map((cat) => {
+            const active = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => onCategoryChange(cat)}
+                className={cn(
+                  "relative shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors sm:px-2.5 sm:py-0.5",
+                  active
+                    ? "border-transparent text-accent-foreground"
+                    : "border-border bg-background text-muted-foreground hover:bg-surface-muted hover:text-foreground",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="dist-category-pill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 380,
+                      damping: 30,
+                    }}
+                    className="absolute inset-0 rounded-full bg-accent shadow-2xs"
+                  />
+                )}
+                <span className="relative z-10">
+                  {cat === "ALL" ? "All" : cat}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-1.5">
+          <span className="shrink-0 text-[10.5px] font-semibold text-muted-foreground">
+            Gender
+          </span>
+          <div className="grid flex-1 grid-cols-3 rounded-full border border-border bg-background p-0.5 text-[11px] font-semibold sm:inline-flex sm:flex-none">
+            {GENDER_OPTIONS.map((opt) => {
+              const active = activeGender === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => onGenderChange(opt.key)}
+                  className={cn(
+                    "relative flex items-center justify-center rounded-full px-2.5 py-1.5 transition-colors sm:py-0.5",
+                    active
+                      ? "text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="dist-gender-pill"
+                      transition={{
+                        type: "spring",
+                        stiffness: 380,
+                        damping: 30,
+                      }}
+                      className="absolute inset-0 rounded-full bg-accent shadow-2xs"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
 
-      <div className="grid items-stretch gap-3.5 sm:gap-4 lg:grid-cols-12">
-        {/* Left: Elevated Dual-Tone Density Curve + Subtle Exact Bars + Gridlines */}
-        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-background/55 p-3 sm:p-4 lg:col-span-9">
+      <div className="grid items-stretch gap-3 sm:gap-3.5 lg:grid-cols-12">
+        {/* Left: Interactive Density Curve / Bars / Cumulative CDF */}
+        <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-background/55 p-3 sm:px-4 sm:py-3.5 lg:col-span-9">
           {buckets.length === 0 || !curveData ? (
-            <div className="flex h-48 items-center justify-center text-center text-xs text-muted-foreground sm:h-56">
+            <div className="flex h-48 items-center justify-center text-center text-xs text-muted-foreground sm:h-52">
               No candidates match{" "}
               {activeCategory === "ALL" ? "this view" : activeCategory}
               {activeGender !== "ALL" ? ` · ${activeGender.toLowerCase()}` : ""}{" "}
               yet.
             </div>
           ) : (
-            <div className="space-y-2">
-              {/* Subtle Chart Legend (desktop) / Live Pill Header (mobile) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-2 py-0.5 font-mono text-[10.5px] font-bold text-success-foreground tabular-nums sm:hidden">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+            <div className="space-y-1.5">
+              {/* Quiet Legend (mobile gets compact single-row live readout; desktop avoids duplicate Avg!) */}
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-bold tabular-nums sm:hidden",
+                      viewMode === "cdf"
+                        ? "border-accent-border bg-accent-soft/70 text-accent-text"
+                        : "border-success-border bg-success-soft text-success-foreground",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        viewMode === "cdf" ? "bg-accent" : "bg-success",
+                      )}
+                    />
                     {activeLabel}
                   </span>
-                  <span className="hidden items-center gap-1.5 sm:inline-flex">
-                    <span className="h-2 w-2 rounded-full bg-accent" />
-                    Behind band
-                  </span>
-                  <span className="hidden items-center gap-1.5 sm:inline-flex">
-                    <span className="h-2 w-2 rounded-full bg-success" />
-                    At or ahead
-                  </span>
-                  <span className="hidden items-center gap-1.5 sm:inline-flex">
-                    <span className="h-2 w-2 rounded-xs bg-foreground/15" />
-                    Exact bands
-                  </span>
+                  {isViewingCustom && (
+                    <span
+                      className={cn(
+                        "shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums sm:hidden",
+                        markDeltaVsUser >= 0
+                          ? "bg-success-soft text-success-foreground"
+                          : "bg-danger-soft text-danger-foreground",
+                      )}
+                    >
+                      {markDeltaVsUser >= 0 ? "+" : ""}
+                      {markDeltaVsUser.toFixed(1)}
+                    </span>
+                  )}
+                  {!isViewingCustom && viewMode === "cdf" && (
+                    <span className="shrink-0 font-mono text-[10px] font-semibold text-accent-text tabular-nums sm:hidden">
+                      {cdfAtBandPct.toFixed(0)}%ile
+                    </span>
+                  )}
+                  {viewMode === "cdf" ? (
+                    <span className="hidden items-center gap-1.5 sm:inline-flex">
+                      <span className="h-2 w-2 rounded-full bg-accent" />
+                      Cumulative % of candidates at or below mark
+                    </span>
+                  ) : (
+                    <>
+                      <span className="hidden items-center gap-1.5 sm:inline-flex">
+                        <span className="h-2 w-2 rounded-full bg-accent" />
+                        Behind band
+                      </span>
+                      <span className="hidden items-center gap-1.5 sm:inline-flex">
+                        <span className="h-2 w-2 rounded-full bg-success" />
+                        At or ahead
+                      </span>
+                    </>
+                  )}
                 </div>
-                {meanScore !== null && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-foreground tabular-nums sm:border-0 sm:bg-transparent sm:px-0">
-                    <span className="h-0 w-2.5 border-t border-dashed border-muted-foreground" />
-                    Avg {meanScore.toFixed(2)}
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {meanScore !== null && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums sm:hidden">
+                      Avg {meanScore.toFixed(2)}
+                    </span>
+                  )}
+                  {showCutoffLine && cutoffBand && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-warning-border bg-warning-soft px-2 py-0.5 font-mono text-[10px] font-bold text-warning-foreground tabular-nums">
+                      Cutoff ~{cutoffBand.mid.toFixed(1)}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Plot Area */}
               <div className="relative px-0.5 pt-1 sm:px-1 sm:pt-7">
-                <div className="relative h-[176px] w-full border-b border-border sm:h-[212px]">
-                  {/* Crisp horizontal hairline gridlines (never stretched) */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-[25%] border-t border-dashed border-border/65"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-[50%] border-t border-dashed border-border/65"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-[75%] border-t border-dashed border-border/65"
-                  />
+                <div className="relative h-[180px] w-full border-b border-border sm:h-[208px]">
+                  {/* Horizontal hairline gridlines aligned to exact SVG coordinates */}
+                  {viewMode === "cdf"
+                    ? [100, 75, 50, 25].map((lvl) => {
+                        const topPctLine =
+                          ((baselineY - (lvl / 100) * plotH) / H) * 100;
+                        return (
+                          <div
+                            key={`cdf-grid-${lvl}`}
+                            aria-hidden="true"
+                            style={{ top: `${topPctLine}%` }}
+                            className="pointer-events-none absolute inset-x-0 border-t border-dashed border-border/65"
+                          >
+                            <span className="absolute -top-2.5 left-0 rounded bg-background/90 px-1 font-mono text-[9.5px] font-semibold text-muted-foreground tabular-nums">
+                              {lvl}%
+                            </span>
+                          </div>
+                        );
+                      })
+                    : [25, 50, 75].map((pct) => (
+                        <div
+                          key={`grid-${pct}`}
+                          aria-hidden="true"
+                          style={{ top: `${pct}%` }}
+                          className="pointer-events-none absolute inset-x-0 border-t border-dashed border-border/65"
+                        />
+                      ))}
 
-                  {/* SVG: faint raw histogram bars + dual-tone tapered smooth curve */}
+                  {/* SVG Canvas: Curve / Bars / Cumulative CDF */}
                   <svg
                     viewBox={`0 0 ${W} ${H}`}
                     preserveAspectRatio="none"
                     className="h-full w-full overflow-visible select-none"
                     role="img"
-                    aria-label="Smooth score distribution curve"
+                    aria-label="Interactive score distribution chart"
                   >
                     <defs>
                       <linearGradient
@@ -434,7 +739,7 @@ export function DistributionCurveCard({
                         <stop
                           offset="0%"
                           stopColor="var(--accent)"
-                          stopOpacity="0.14"
+                          stopOpacity="0.15"
                         />
                         <stop
                           offset="100%"
@@ -453,12 +758,31 @@ export function DistributionCurveCard({
                         <stop
                           offset="0%"
                           stopColor="var(--success)"
-                          stopOpacity="0.30"
+                          stopOpacity="0.32"
                         />
                         <stop
                           offset="100%"
                           stopColor="var(--success)"
-                          stopOpacity="0.03"
+                          stopOpacity="0.04"
+                        />
+                      </linearGradient>
+                      <linearGradient
+                        id={cdfFillGradId}
+                        x1="0"
+                        y1={padT}
+                        x2="0"
+                        y2={baselineY}
+                        gradientUnits="userSpaceOnUse"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="var(--accent)"
+                          stopOpacity="0.22"
+                        />
+                        <stop
+                          offset="100%"
+                          stopColor="var(--accent)"
+                          stopOpacity="0.02"
                         />
                       </linearGradient>
                       <clipPath id={clipTailId}>
@@ -475,110 +799,276 @@ export function DistributionCurveCard({
                       </clipPath>
                     </defs>
 
-                    {/* Faint real histogram bars underneath curve */}
-                    {buckets.map((b) => {
-                      if (b.count <= 0) return null;
-                      const barX = ((b.start - domainMin) / span) * W;
-                      const barW = Math.max(2, (stepSize / span) * W * 0.78);
-                      const barH = (b.count / rawMaxCount) * (plotH * 0.85);
-                      const isSelected = b.start === clampedStart;
-                      return (
-                        <rect
-                          key={`bar-${b.start}`}
-                          x={barX + ((stepSize / span) * W - barW) / 2}
-                          y={baselineY - barH}
-                          width={barW}
-                          height={barH}
-                          rx={2}
-                          fill={
-                            isSelected ? "var(--success)" : "var(--foreground)"
-                          }
-                          fillOpacity={isSelected ? 0.28 : 0.055}
+                    {viewMode === "curve" && (
+                      <>
+                        {/* Faint exact histogram bars underneath curve; active band glows */}
+                        {buckets.map((b) => {
+                          if (b.count <= 0) return null;
+                          const barX = ((b.start - domainMin) / span) * W;
+                          const barW = Math.max(
+                            2,
+                            (stepSize / span) * W * 0.78,
+                          );
+                          const barH = (b.count / rawMaxCount) * (plotH * 0.85);
+                          const isSelected = b.start === clampedStart;
+                          return (
+                            <rect
+                              key={`bar-${b.start}`}
+                              x={barX + ((stepSize / span) * W - barW) / 2}
+                              y={baselineY - barH}
+                              width={barW}
+                              height={barH}
+                              rx={2}
+                              fill={
+                                isSelected
+                                  ? "var(--success)"
+                                  : "var(--foreground)"
+                              }
+                              fillOpacity={isSelected ? 0.32 : 0.06}
+                            />
+                          );
+                        })}
+
+                        <motion.path
+                          key={`base-${activeCategory}-${activeGender}`}
+                          d={curveData.areaPath}
+                          fill={`url(#${baseFillGradId})`}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.35 }}
                         />
-                      );
-                    })}
+                        <motion.path
+                          key={`tail-${activeCategory}-${activeGender}`}
+                          d={curveData.areaPath}
+                          fill={`url(#${tailFillGradId})`}
+                          clipPath={`url(#${clipTailId})`}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.4, delay: 0.05 }}
+                        />
+                        <motion.path
+                          key={`line-base-${activeCategory}-${activeGender}`}
+                          d={curveData.linePath}
+                          fill="none"
+                          stroke="var(--accent)"
+                          strokeWidth="2.3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          vectorEffect="non-scaling-stroke"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{
+                            duration: 0.65,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                        />
+                        <motion.path
+                          key={`line-tail-${activeCategory}-${activeGender}`}
+                          d={curveData.linePath}
+                          fill="none"
+                          stroke="var(--success)"
+                          strokeWidth="2.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          vectorEffect="non-scaling-stroke"
+                          clipPath={`url(#${clipTailId})`}
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{
+                            duration: 0.65,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                        />
+                      </>
+                    )}
 
-                    {/* Behind-band subtle cobalt area */}
-                    <motion.path
-                      key={`base-${activeCategory}-${activeGender}`}
-                      d={curveData.areaPath}
-                      fill={`url(#${baseFillGradId})`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 0.4 }}
-                    />
+                    {viewMode === "bars" &&
+                      buckets.map((b) => {
+                        if (b.count <= 0) return null;
+                        const slotW = (stepSize / span) * W;
+                        const barW = Math.max(3, slotW * 0.8);
+                        const barX =
+                          ((b.start - domainMin) / span) * W +
+                          (slotW - barW) / 2;
+                        const barH = Math.max(
+                          3,
+                          (b.count / rawMaxCount) * (plotH * 0.9),
+                        );
+                        const isSelected = b.start === clampedStart;
+                        const isAhead = b.start >= clampedStart;
+                        return (
+                          <rect
+                            key={`hist-bar-${b.start}`}
+                            x={barX}
+                            y={baselineY - barH}
+                            width={barW}
+                            height={barH}
+                            rx={3}
+                            fill={
+                              isSelected || isAhead
+                                ? "var(--success)"
+                                : "var(--accent)"
+                            }
+                            fillOpacity={
+                              isSelected ? 0.92 : isAhead ? 0.58 : 0.36
+                            }
+                            stroke={isSelected ? "var(--foreground)" : "none"}
+                            strokeOpacity={isSelected ? 0.35 : 0}
+                            strokeWidth={1.2}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        );
+                      })}
 
-                    {/* At-or-ahead rich emerald highlight area */}
-                    <motion.path
-                      key={`tail-${activeCategory}-${activeGender}`}
-                      d={curveData.areaPath}
-                      fill={`url(#${tailFillGradId})`}
-                      clipPath={`url(#${clipTailId})`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 0.45, delay: 0.1 }}
-                    />
-
-                    {/* Dual-tone smooth curve stroke (cobalt left, emerald right) */}
-                    <motion.path
-                      key={`line-base-${activeCategory}-${activeGender}`}
-                      d={curveData.linePath}
-                      fill="none"
-                      stroke="var(--accent)"
-                      strokeWidth="2.3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
-                      initial={{ pathLength: 0 }}
-                      animate={{ pathLength: 1 }}
-                      transition={{
-                        duration: 0.75,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    />
-                    <motion.path
-                      key={`line-tail-${activeCategory}-${activeGender}`}
-                      d={curveData.linePath}
-                      fill="none"
-                      stroke="var(--success)"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      vectorEffect="non-scaling-stroke"
-                      clipPath={`url(#${clipTailId})`}
-                      initial={{ pathLength: 0 }}
-                      animate={{ pathLength: 1 }}
-                      transition={{
-                        duration: 0.75,
-                        ease: [0.22, 1, 0.36, 1],
-                      }}
-                    />
+                    {viewMode === "cdf" && cdfCurveData && (
+                      <>
+                        <motion.path
+                          key={`cdf-area-${activeCategory}-${activeGender}`}
+                          d={cdfCurveData.areaPath}
+                          fill={`url(#${cdfFillGradId})`}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.35 }}
+                        />
+                        <motion.path
+                          key={`cdf-line-${activeCategory}-${activeGender}`}
+                          d={cdfCurveData.linePath}
+                          fill="none"
+                          stroke="var(--accent)"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          vectorEffect="non-scaling-stroke"
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{
+                            duration: 0.65,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                        />
+                      </>
+                    )}
                   </svg>
 
-                  {/* Full-surface tap/click button to jump directly to any mark band (arrows step bands too) */}
+                  {/* Interactive Hover / Drag-Scrub / Click-to-Pin Surface */}
                   <button
                     type="button"
-                    aria-label={`Select marks band on distribution chart. Currently ${clampedStart} to ${clampedStart + stepSize}`}
-                    onClick={(e) =>
-                      selectBucketFromClientX(e.currentTarget, e.clientX)
-                    }
+                    aria-label={`Interactive distribution chart. Band ${clampedStart} to ${clampedStart + stepSize}. Use left or right arrows to step, Shift+Arrow to jump 5 bands, Escape to reset to your marks.`}
+                    onPointerMove={(e) => {
+                      const next = bucketFromClientX(
+                        e.currentTarget,
+                        e.clientX,
+                      );
+                      if (next === null) return;
+                      if (dragPointerRef.current === e.pointerId) {
+                        const dx = Math.abs(e.clientX - dragOriginXRef.current);
+                        const dy = Math.abs(e.clientY - dragOriginYRef.current);
+                        if (e.pointerType === "touch") {
+                          if (touchLockRef.current === "none") {
+                            if (dx > 8 && dx > dy * 1.2) {
+                              touchLockRef.current = "x";
+                            } else if (dy > 8) {
+                              touchLockRef.current = "y";
+                              return;
+                            } else {
+                              return;
+                            }
+                          } else if (touchLockRef.current === "y") {
+                            return;
+                          }
+                        }
+                        if (dx > 4) didDragMoveRef.current = true;
+                        setHoveredStart(next);
+                        setSelectedStart(next);
+                      } else if (e.pointerType === "mouse") {
+                        setHoveredStart(next);
+                      }
+                    }}
+                    onPointerDown={(e) => {
+                      dragPointerRef.current = e.pointerId;
+                      dragOriginXRef.current = e.clientX;
+                      dragOriginYRef.current = e.clientY;
+                      didDragMoveRef.current = false;
+                      touchLockRef.current = "none";
+                      if (e.pointerType === "mouse") {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (dragPointerRef.current === e.pointerId) {
+                        if (e.pointerType === "mouse") {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                        dragPointerRef.current = null;
+                        touchLockRef.current = "none";
+                        if (e.pointerType !== "mouse") {
+                          setHoveredStart(null);
+                        }
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      dragPointerRef.current = null;
+                      touchLockRef.current = "none";
+                      setHoveredStart(null);
+                    }}
+                    onPointerLeave={(e) => {
+                      if (e.pointerType === "mouse") {
+                        setHoveredStart(null);
+                      }
+                    }}
+                    onClick={(e) => {
+                      if (didDragMoveRef.current) {
+                        didDragMoveRef.current = false;
+                        return;
+                      }
+                      const next = bucketFromClientX(
+                        e.currentTarget,
+                        e.clientX,
+                      );
+                      if (next === null) return;
+                      setSelectedStart((prev) => (prev === next ? null : next));
+                    }}
                     onKeyDown={(e) => {
+                      const step = e.shiftKey ? stepSize * 5 : stepSize;
                       if (e.key === "ArrowLeft") {
                         e.preventDefault();
                         setSelectedStart(
-                          Math.max(minBucket, clampedStart - stepSize),
+                          Math.max(minBucket, clampedStart - step),
                         );
                       } else if (e.key === "ArrowRight") {
                         e.preventDefault();
                         setSelectedStart(
-                          Math.min(maxBucket, clampedStart + stepSize),
+                          Math.min(maxBucket, clampedStart + step),
                         );
+                      } else if (e.key === "Home") {
+                        e.preventDefault();
+                        setSelectedStart(minBucket);
+                      } else if (e.key === "End") {
+                        e.preventDefault();
+                        setSelectedStart(maxBucket);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setSelectedStart(null);
+                        setHoveredStart(null);
                       }
                     }}
-                    className="absolute inset-0 cursor-pointer touch-pan-y bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                    className="absolute inset-0 cursor-crosshair touch-pan-y bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
                   />
 
-                  {/* Crisp HTML Avg Reference Line & Desktop Floating Pill */}
+                  {/* Subtle "You" Reference Pin when inspecting a different band */}
+                  {isViewingCustom && (
+                    <div
+                      className="pointer-events-none absolute inset-y-0"
+                      style={{ left: `${userPct}%` }}
+                    >
+                      <div className="h-full border-l border-dotted border-success/60" />
+                      <span className="absolute bottom-1 -translate-x-1/2 whitespace-nowrap rounded bg-success-soft px-1 py-0.5 font-mono text-[9px] font-bold text-success-foreground">
+                        You
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Crisp HTML Avg Reference Line */}
                   {avgPct !== null && meanScore !== null && (
                     <div
                       className="pointer-events-none absolute inset-y-0"
@@ -597,7 +1087,33 @@ export function DistributionCurveCard({
                     </div>
                   )}
 
-                  {/* Grounded Active Marker Vertical Stem (stops cleanly at the dot, never pokes above!) */}
+                  {/* Cutoff Overlay Marker (when real DB cutoff lies inside visible domain) */}
+                  {cutoffPct !== null && cutoffBand && (
+                    <div
+                      className="pointer-events-none absolute inset-y-0"
+                      style={{ left: `${cutoffPct}%` }}
+                    >
+                      <div className="h-full border-l border-dashed border-warning-foreground/60" />
+                      <span className="absolute top-1 hidden -translate-x-1/2 whitespace-nowrap rounded border border-warning-border bg-warning-soft px-1.5 py-0.5 font-mono text-[9px] font-bold text-warning-foreground sm:inline-flex">
+                        Cutoff {cutoffBand.mid.toFixed(1)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* CDF Horizontal Projection Hairline */}
+                  {viewMode === "cdf" && (
+                    <motion.div
+                      initial={false}
+                      animate={{
+                        top: `${markerYPct}%`,
+                        width: `${markerPct}%`,
+                      }}
+                      transition={markerSpring}
+                      className="pointer-events-none absolute left-0 border-t border-dashed border-accent/70"
+                    />
+                  )}
+
+                  {/* Grounded Active Marker Vertical Stem */}
                   <motion.div
                     initial={false}
                     animate={{
@@ -605,10 +1121,13 @@ export function DistributionCurveCard({
                       top: `${markerYPct}%`,
                     }}
                     transition={markerSpring}
-                    className="pointer-events-none absolute bottom-0 w-0.5 -translate-x-1/2 bg-success"
+                    className={cn(
+                      "pointer-events-none absolute bottom-0 w-0.5 -translate-x-1/2",
+                      viewMode === "cdf" ? "bg-accent" : "bg-success",
+                    )}
                   />
 
-                  {/* Crisp HTML Pulsing Dot */}
+                  {/* Active Crosshair Dot */}
                   <motion.div
                     initial={false}
                     animate={{
@@ -633,26 +1152,111 @@ export function DistributionCurveCard({
                         }}
                       />
                     )}
-                    <span className="relative block h-3 w-3 rounded-full border-2 border-surface bg-success shadow-xs ring-2 ring-success/25" />
+                    <span
+                      className={cn(
+                        "relative block h-3 w-3 rounded-full border-2 border-surface shadow-xs ring-2",
+                        viewMode === "cdf"
+                          ? "bg-accent ring-accent/25"
+                          : "bg-success ring-success/25",
+                      )}
+                    />
                   </motion.div>
 
-                  {/* Desktop Floating Active Pill */}
-                  <motion.div
-                    initial={false}
-                    animate={{
-                      left: `${Math.max(8, Math.min(92, markerPct))}%`,
-                      top: `${avgCloseToMarker ? Math.max(18, markerYPct) : Math.max(4, markerYPct)}%`,
-                    }}
-                    transition={markerSpring}
-                    className="pointer-events-none absolute hidden -translate-x-1/2 -translate-y-[calc(100%+12px)] sm:block"
-                  >
-                    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-success-border bg-surface px-2.5 py-0.5 font-mono text-[10.5px] font-extrabold text-success-foreground shadow-xs tabular-nums">
-                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                      {isViewingCustom
-                        ? `Band: ${clampedStart}–${clampedStart + stepSize}`
-                        : `You: ${numericUserScore.toFixed(2)}`}
-                    </span>
-                  </motion.div>
+                  {/* Hover-only compact tooltip (never obscures the chart when pinned!) */}
+                  <AnimatePresence>
+                    {isHovering && (
+                      <motion.div
+                        key="chart-tooltip"
+                        initial={{ opacity: 0, y: 4, scale: 0.97 }}
+                        animate={{
+                          opacity: 1,
+                          y: 0,
+                          scale: 1,
+                          left: `${tooltipLeftPct}%`,
+                          top: showTooltipBelow
+                            ? `${Math.min(64, markerYPct + 9)}%`
+                            : `${Math.max(4, markerYPct - 6)}%`,
+                        }}
+                        exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                        transition={{
+                          duration: 0.12,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        className={cn(
+                          "pointer-events-none absolute z-20 hidden w-[168px] -translate-x-1/2 rounded-xl border border-border bg-surface/95 px-2.5 py-2 text-[10.5px] shadow-md backdrop-blur-sm sm:block",
+                          !showTooltipBelow && "-translate-y-full",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-1 font-mono font-bold text-foreground tabular-nums">
+                          <span>
+                            {clampedStart}–{clampedStart + stepSize}
+                          </span>
+                          <span
+                            className={cn(
+                              "text-[10px]",
+                              markDeltaVsUser >= 0
+                                ? "text-success-foreground"
+                                : "text-danger-foreground",
+                            )}
+                          >
+                            {markDeltaVsUser >= 0 ? "+" : ""}
+                            {markDeltaVsUser.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="mt-1 space-y-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                          <div className="flex justify-between">
+                            <span className="font-sans">In band</span>
+                            <span className="font-semibold text-foreground">
+                              {exactBucketCount.toLocaleString()} (
+                              {bandSharePct.toFixed(1)}%)
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="font-sans">
+                              {viewMode === "cdf" ? "CDF" : "Standing"}
+                            </span>
+                            <span className="font-semibold text-success-foreground">
+                              {viewMode === "cdf"
+                                ? `${cdfAtBandPct.toFixed(1)}%`
+                                : `~#${estRankAtBand.toLocaleString()}`}
+                            </span>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Sleek single-line floating pill when NOT actively hovering */}
+                  {!isHovering && (
+                    <motion.div
+                      initial={false}
+                      animate={{
+                        left: `${Math.max(9, Math.min(91, markerPct))}%`,
+                        top: `${avgPct !== null && Math.abs(avgPct - markerPct) < 16 ? Math.max(18, markerYPct) : Math.max(4, markerYPct)}%`,
+                      }}
+                      transition={markerSpring}
+                      className="pointer-events-none absolute hidden -translate-x-1/2 -translate-y-[calc(100%+12px)] sm:block"
+                    >
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-surface px-2.5 py-0.5 font-mono text-[10.5px] font-extrabold shadow-xs tabular-nums",
+                          viewMode === "cdf"
+                            ? "border-accent-border text-accent-text"
+                            : "border-success-border text-success-foreground",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            viewMode === "cdf" ? "bg-accent" : "bg-success",
+                          )}
+                        />
+                        {isPinned
+                          ? `${clampedStart}–${clampedStart + stepSize} · ${viewMode === "cdf" ? `${cdfAtBandPct.toFixed(1)}%` : `${markDeltaVsUser >= 0 ? "+" : ""}${markDeltaVsUser.toFixed(1)} vs You`}`
+                          : `You: ${numericUserScore.toFixed(2)}${viewMode === "cdf" ? ` · ${cdfAtBandPct.toFixed(1)}%` : ""}`}
+                      </span>
+                    </motion.div>
+                  )}
                 </div>
 
                 {/* Clean Uniform X-Axis Tick Labels */}
@@ -683,8 +1287,9 @@ export function DistributionCurveCard({
           )}
 
           {buckets.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2.5 border-t border-border/60 pt-3 sm:mt-2.5 sm:flex-row sm:items-center sm:gap-2">
-              <div className="flex flex-1 items-center gap-2.5 sm:gap-2">
+            <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+              {/* Constant-width scrubber row so the thumb stays aligned with the chart dot */}
+              <div className="flex items-center gap-2">
                 <motion.button
                   type="button"
                   aria-label="Decrease selected marks"
@@ -696,7 +1301,7 @@ export function DistributionCurveCard({
                       Math.max(minBucket, clampedStart - stepSize),
                     )
                   }
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
                 >
                   <Minus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 </motion.button>
@@ -706,7 +1311,10 @@ export function DistributionCurveCard({
                   max={Math.max(minBucket + stepSize, maxBucket)}
                   step={stepSize}
                   onValueChange={(vals) => {
-                    if (typeof vals[0] === "number") setSelectedStart(vals[0]);
+                    if (typeof vals[0] === "number") {
+                      setHoveredStart(null);
+                      setSelectedStart(vals[0]);
+                    }
                   }}
                   aria-label="Select marks range"
                   className="min-w-0 flex-1"
@@ -722,44 +1330,54 @@ export function DistributionCurveCard({
                       Math.min(maxBucket, clampedStart + stepSize),
                     )
                   }
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 sm:h-7 sm:w-7 sm:rounded-md"
                 >
                   <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 </motion.button>
               </div>
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.96 }}
-                animate={
-                  isViewingCustom ? { scale: [1, 1.025, 1] } : { scale: 1 }
-                }
-                transition={
-                  isViewingCustom
-                    ? {
-                        duration: 1.6,
-                        repeat: Number.POSITIVE_INFINITY,
-                        ease: "easeInOut",
-                      }
-                    : { duration: 0.15 }
-                }
-                onClick={() => setSelectedStart(null)}
-                className={cn(
-                  "h-9 w-full shrink-0 rounded-lg border px-3 text-xs font-bold transition-all sm:ml-auto sm:h-auto sm:w-auto sm:rounded-md sm:px-2.5 sm:py-1 sm:text-[11px]",
-                  isViewingCustom
-                    ? "border-success bg-success-soft text-success-foreground shadow-xs ring-2 ring-success-border/60"
-                    : "border-success-border bg-success-soft text-success-foreground hover:opacity-90",
-                )}
-              >
-                Go To My Marks ({numericUserScore.toFixed(2)})
-              </motion.button>
+
+              {/* Single clean milestone chip strip (You doubles as Reset when pinned) */}
+              <div className="flex snap-x items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {quickJumps.map((chip) => {
+                  const isActive = chip.isUser
+                    ? !isPinned
+                    : selectedStart === chip.target;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => {
+                        setHoveredStart(null);
+                        setSelectedStart(chip.target);
+                      }}
+                      className={cn(
+                        "inline-flex shrink-0 snap-start items-center gap-1 rounded-full border px-3 py-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors sm:px-2.5 sm:py-0.5 sm:text-[10.5px]",
+                        isActive
+                          ? chip.isCutoff
+                            ? "border-warning-border bg-warning-soft text-warning-foreground"
+                            : "border-success-border bg-success-soft text-success-foreground"
+                          : chip.isUser && isPinned
+                            ? "border-success-border/80 bg-background text-success-foreground hover:bg-success-soft/60"
+                            : chip.isCutoff
+                              ? "border-warning-border/70 bg-background text-warning-foreground hover:bg-warning-soft/50"
+                              : "border-border bg-background text-muted-foreground hover:bg-surface-muted hover:text-foreground",
+                      )}
+                    >
+                      {chip.isUser && isPinned && (
+                        <RotateCcw className="h-2.5 w-2.5" />
+                      )}
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
 
-        {/* Right: 3 Color-Matched Proportion Cards */}
-        <div className="grid grid-cols-3 items-stretch gap-2 lg:col-span-3 lg:flex lg:flex-col lg:justify-between lg:gap-2.5">
-          <div className="flex flex-col justify-between rounded-xl border border-border bg-background/60 px-2.5 py-2.5 text-center sm:p-3.5 sm:text-left">
+        {/* Right: 3 Compact Proportion Cards */}
+        <div className="grid grid-cols-3 items-stretch gap-1.5 sm:gap-2 lg:col-span-3 lg:flex lg:flex-col lg:justify-between lg:gap-2.5">
+          <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-background/60 px-2 py-2.5 text-center sm:px-3.5 sm:py-3 sm:text-left">
             <div>
               <p className="truncate text-[10px] font-medium text-muted-foreground tabular-nums sm:text-[11px]">
                 <span className="sm:hidden">
@@ -804,7 +1422,7 @@ export function DistributionCurveCard({
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-success-border/75 bg-success-soft/40 px-2.5 py-2.5 text-center sm:p-3.5 sm:text-left">
+          <div className="flex min-w-0 flex-col justify-between rounded-xl border border-success-border/75 bg-success-soft/40 px-2 py-2.5 text-center sm:px-3.5 sm:py-3 sm:text-left">
             <div>
               <p className="truncate text-[10px] font-medium text-success-foreground/85 tabular-nums sm:text-[11px]">
                 <span className="sm:hidden">
@@ -845,16 +1463,22 @@ export function DistributionCurveCard({
               </div>
               <p className="font-mono text-[9.5px] leading-none font-semibold text-success-foreground tabular-nums sm:font-sans sm:text-[10.5px] sm:font-normal sm:text-muted-foreground">
                 <span className="sm:hidden">
-                  {topPct !== null ? `Top ${topPct.toFixed(1)}%` : "ahead"}
+                  {isViewingCustom && rankDeltaVsUser !== 0
+                    ? `${rankDeltaVsUser > 0 ? "↑" : "↓"}${Math.abs(rankDeltaVsUser).toLocaleString()}`
+                    : topPct !== null
+                      ? `Top ${topPct.toFixed(1)}%`
+                      : "ahead"}
                 </span>
                 <span className="hidden sm:inline">
-                  At or ahead of this band
+                  {isViewingCustom && rankDeltaVsUser !== 0
+                    ? `${rankDeltaVsUser > 0 ? "↑" : "↓"} ${Math.abs(rankDeltaVsUser).toLocaleString()} ranks vs You`
+                    : "At or ahead of this band"}
                 </span>
               </p>
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-border bg-background/60 px-2.5 py-2.5 text-center sm:p-3.5 sm:text-left">
+          <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border bg-background/60 px-2 py-2.5 text-center sm:px-3.5 sm:py-3 sm:text-left">
             <div>
               <p className="truncate text-[10px] font-medium text-muted-foreground tabular-nums sm:text-[11px]">
                 <span className="sm:hidden">

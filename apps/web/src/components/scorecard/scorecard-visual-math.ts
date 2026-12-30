@@ -425,3 +425,54 @@ export function computeShiftDisplaySummary(
     subtitle,
   };
 }
+
+export interface CumulativeBandPoint {
+  start: number;
+  count: number;
+  cumCount: number;
+  /** Fraction of candidates strictly below or within this band (0..100). */
+  cumPct: number;
+}
+
+/**
+ * Finds the highest score band where at least `topFraction` (e.g. 0.1 for Top 10%,
+ * 0.25 for Top 25%, 0.5 for Median) of candidates sit at or above that band.
+ */
+export function computePercentileScoreBand(
+  buckets: HistogramBucketItem[],
+  totalCandidates: number,
+  topFraction: number,
+): number | null {
+  if (buckets.length === 0 || totalCandidates <= 0) return null;
+  const targetCount = totalCandidates * topFraction;
+  let running = 0;
+  for (let i = buckets.length - 1; i >= 0; i--) {
+    const b = buckets[i];
+    if (!b) continue;
+    running += b.count;
+    if (running >= targetCount) return b.start;
+  }
+  return buckets[0]?.start ?? null;
+}
+
+/**
+ * Builds an ascending cumulative distribution (CDF) series for the interactive
+ * percentile view ("At mark X, what % of candidates are at or below X?").
+ */
+export function computeCumulativeDistributionSeries(
+  buckets: HistogramBucketItem[],
+  totalCandidates: number,
+): CumulativeBandPoint[] {
+  if (buckets.length === 0 || totalCandidates <= 0) return [];
+  const sorted = [...buckets].sort((a, b) => a.start - b.start);
+  let cum = 0;
+  return sorted.map((b) => {
+    cum += b.count;
+    return {
+      start: b.start,
+      count: b.count,
+      cumCount: cum,
+      cumPct: Math.max(0, Math.min(100, (cum / totalCandidates) * 100)),
+    };
+  });
+}
