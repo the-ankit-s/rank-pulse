@@ -2,12 +2,14 @@ import { describe, expect, it } from "bun:test";
 import {
   claimSubmissionInputSchema,
   finalKeyRefreshRequestSchema,
+  meProfileDtoSchema,
   resetPasscodeByUrlSchema,
   rollNumberLoginSchema,
 } from "@repo/shared";
 import { app } from "../../app";
 import { computeCandidateKey } from "../../lib/security/candidate-key";
 import { storage } from "../../lib/storage/cache";
+import { extractUrlEncKey, normalizeEncKeyInput } from "../me";
 import {
   getRemainingRefreshCooldownMs,
   REFRESH_COOLDOWN_MS,
@@ -35,12 +37,55 @@ describe("account-gated refresh-final-key, claiming, and recovery contracts", ()
     ).toBe(true);
     expect(
       claimSubmissionInputSchema.safeParse({
+        enckey: "1NkhnqSVJ4Pzudrwqas",
+      }).success,
+    ).toBe(true);
+    expect(
+      claimSubmissionInputSchema.safeParse({
+        examCycleId: "00000000-0000-4000-8000-000000000001",
+        rollNumber: "226130049110",
+        password: "MyPassword1",
+      }).success,
+    ).toBe(true);
+    expect(
+      claimSubmissionInputSchema.safeParse({
         examCycleId: "00000000-0000-4000-8000-000000000001",
         rollNumber: "226130049110",
         dob: "2000-01-15",
       }).success,
     ).toBe(true);
     expect(claimSubmissionInputSchema.safeParse({}).success).toBe(false);
+
+    expect(
+      extractUrlEncKey(
+        "https://sscexams.cbexams.com/ViewCandResponse.aspx?enckey=1NkhnqSVJ4Pzudrwqas",
+      ),
+    ).toBe("1NkhnqSVJ4Pzudrwqas");
+    expect(normalizeEncKeyInput("enckey=1NkhnqSVJ4Pzudrwqas")).toBe(
+      "1NkhnqSVJ4Pzudrwqas",
+    );
+    expect(
+      extractUrlEncKey("https://ssc.digialm.com/sheet.html?foo=bar"),
+    ).toBeNull();
+
+    expect(
+      meProfileDtoSchema.safeParse({
+        id: "u1",
+        name: "Ankit",
+        email: "ankit@example.com",
+        image: "https://lh3.googleusercontent.com/photo.jpg",
+        role: "USER",
+        emailVerified: true,
+        providers: ["google"],
+        hasPasswordAccount: false,
+        createdAt: "2026-12-30T00:00:00.000Z",
+        stats: {
+          submissionsCount: 1,
+          verifiedCount: 1,
+          pendingChangesCount: 0,
+        },
+      }).success,
+    ).toBe(true);
 
     expect(
       rollNumberLoginSchema.safeParse({
@@ -127,6 +172,14 @@ describe("account-gated refresh-final-key, claiming, and recovery contracts", ()
           body: JSON.stringify({}),
         },
       ),
+      app.request("/api/submissions/reset-passcode", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          examCycleId: "00000000-0000-4000-8000-000000000001",
+          sourceUrl: "https://sscexams.cbexams.com/sheet.aspx?enckey=abc",
+        }),
+      }),
     ]) {
       const res = await req;
       expect([401, 503]).toContain(res.status);

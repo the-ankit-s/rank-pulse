@@ -48,16 +48,26 @@ const AUDIT_MODERATION_SQL = sql`(
 
 const AUDIT_EXPORTS_SQL = sql`(upper(${schema.auditLogs.action}) like '%EXPORT%')`;
 
+const AUDIT_SECURITY_SQL = sql`(
+  upper(${schema.auditLogs.action}) like '%CLAIM%'
+  or upper(${schema.auditLogs.action}) like '%PASSCODE%'
+  or upper(${schema.auditLogs.action}) like '%UNCLAIM%'
+  or upper(${schema.auditLogs.action}) like '%AUTH%'
+)`;
+
 function buildAuditCategorySql(category: AuditLogCategory) {
   if (category === "EXPORTS") return AUDIT_EXPORTS_SQL;
+  if (category === "SECURITY") {
+    return sql`not ${AUDIT_EXPORTS_SQL} and ${AUDIT_SECURITY_SQL}`;
+  }
   if (category === "DESTRUCTIVE") {
-    return sql`not ${AUDIT_EXPORTS_SQL} and ${AUDIT_DESTRUCTIVE_SQL}`;
+    return sql`not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and ${AUDIT_DESTRUCTIVE_SQL}`;
   }
   if (category === "MODERATION") {
-    return sql`not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and ${AUDIT_MODERATION_SQL}`;
+    return sql`not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and ${AUDIT_MODERATION_SQL}`;
   }
   if (category === "CONFIG") {
-    return sql`not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and not ${AUDIT_MODERATION_SQL}`;
+    return sql`not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and not ${AUDIT_MODERATION_SQL}`;
   }
   return undefined;
 }
@@ -104,6 +114,8 @@ function buildAuditLogWhereClause(query: AuditLogQuery) {
         ilike(schema.user.email, pattern),
         ilike(schema.user.name, pattern),
         sql`coalesce(${schema.auditLogs.afterJson}->>'reason', '') ilike ${pattern}`,
+        sql`coalesce(${schema.auditLogs.afterJson}->>'claimMethod', '') ilike ${pattern}`,
+        sql`coalesce(${schema.auditLogs.afterJson}->'riskSignals', '[]'::jsonb)::text ilike ${pattern}`,
       ),
     );
   }
@@ -157,11 +169,13 @@ export const adminAuditLogsRouter = new Hono<{ Variables: AuthVariables }>()
             last24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.createdAt} >= ${cutoffIso}::timestamptz)::int`,
             destructive24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.createdAt} >= ${cutoffIso}::timestamptz and not ${AUDIT_EXPORTS_SQL} and ${AUDIT_DESTRUCTIVE_SQL})::int`,
             exports24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.createdAt} >= ${cutoffIso}::timestamptz and ${AUDIT_EXPORTS_SQL})::int`,
+            blockedClaims24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.createdAt} >= ${cutoffIso}::timestamptz and ${schema.auditLogs.action} = 'USER_CLAIM_BLOCKED_SUSPICIOUS')::int`,
             activeActors24hCount: sql<number>`count(distinct ${schema.auditLogs.actorUserId}) filter (where ${schema.auditLogs.createdAt} >= ${cutoffIso}::timestamptz)::int`,
             exportsTotal: sql<number>`count(*) filter (where ${AUDIT_EXPORTS_SQL})::int`,
-            destructiveTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and ${AUDIT_DESTRUCTIVE_SQL})::int`,
-            moderationTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and ${AUDIT_MODERATION_SQL})::int`,
-            configTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and not ${AUDIT_MODERATION_SQL})::int`,
+            securityTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and ${AUDIT_SECURITY_SQL})::int`,
+            destructiveTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and ${AUDIT_DESTRUCTIVE_SQL})::int`,
+            moderationTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and ${AUDIT_MODERATION_SQL})::int`,
+            configTotal: sql<number>`count(*) filter (where not ${AUDIT_EXPORTS_SQL} and not ${AUDIT_SECURITY_SQL} and not ${AUDIT_DESTRUCTIVE_SQL} and not ${AUDIT_MODERATION_SQL})::int`,
           })
           .from(schema.auditLogs),
       ]);
@@ -180,12 +194,14 @@ export const adminAuditLogsRouter = new Hono<{ Variables: AuthVariables }>()
         last24hCount: kpi?.last24hCount ?? 0,
         destructive24hCount: kpi?.destructive24hCount ?? 0,
         exports24hCount: kpi?.exports24hCount ?? 0,
+        blockedClaims24hCount: kpi?.blockedClaims24hCount ?? 0,
         activeActors24hCount: kpi?.activeActors24hCount ?? 0,
         categoryCounts: {
           ALL: kpi?.totalAll ?? 0,
           CONFIG: kpi?.configTotal ?? 0,
           DESTRUCTIVE: kpi?.destructiveTotal ?? 0,
           MODERATION: kpi?.moderationTotal ?? 0,
+          SECURITY: kpi?.securityTotal ?? 0,
           EXPORTS: kpi?.exportsTotal ?? 0,
         },
       });

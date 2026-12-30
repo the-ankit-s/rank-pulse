@@ -17,6 +17,11 @@ import { logger } from "../../logger";
 import { parseMultiPartResponseSheets } from "../../parser";
 import { getActiveExamCycleContext } from "../../parser/profile-cache";
 import { canonicalizeSheetUrl } from "../fetch/url-canonical";
+import {
+  checkExamIdentityMatch,
+  findMatchingActiveCycle,
+  type SuggestedExamCycle,
+} from "../scoring/exam-identity";
 import { hostController, requestWakeWorker } from "./controller";
 import { persistParsedSubmission } from "./persist";
 import {
@@ -29,9 +34,10 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
   | { kind: "completed_local"; outcome: SubmissionOutcome }
   | {
       kind: "rejected";
-      status: 403;
-      code: "CANDIDATE_MISMATCH";
+      status: 403 | 422;
+      code: "CANDIDATE_MISMATCH" | "EXAM_MISMATCH";
       error: string;
+      suggestedCycle?: SuggestedExamCycle | null;
     }
   | {
       kind: "enqueued";
@@ -84,6 +90,26 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
           [storedHtml],
           context.profile,
         );
+        const identityCheck = checkExamIdentityMatch({
+          cycleSlug: context.slug,
+          cycleName: context.name,
+          url: existing.canonicalUrl,
+          examSubject: parsed.metadata.examSubject,
+          examMatch: context.profile.integrity?.examMatch,
+        });
+        if (!identityCheck.ok) {
+          const suggestedCycle = await findMatchingActiveCycle(
+            identityCheck.detectedFamily,
+            meta.examCycleId,
+          );
+          return {
+            kind: "rejected",
+            status: 422,
+            code: identityCheck.code,
+            error: identityCheck.reason,
+            suggestedCycle,
+          };
+        }
         if (
           meta.expectedCandidateKey &&
           computeCandidateKey(parsed.metadata.rollNumber) !==

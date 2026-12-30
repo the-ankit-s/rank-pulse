@@ -19,6 +19,10 @@ import {
   validateOutboundUrl,
 } from "../../ingestion/fetch/ssrf";
 import { canonicalizeSheetUrl } from "../../ingestion/fetch/url-canonical";
+import {
+  checkExamIdentityMatch,
+  findMatchingActiveCycle,
+} from "../../ingestion/scoring/exam-identity";
 import { calculateGenericScore } from "../../ingestion/scoring/scoring";
 import {
   enqueueUrlFetchJob,
@@ -36,6 +40,7 @@ import {
   hashPasswordArgon2id,
   verifyPasswordArgon2id,
 } from "../../lib/security/password";
+import { signShareToken } from "../../lib/security/share-token";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
@@ -135,6 +140,30 @@ export const submissionsRouter = new Hono()
         );
       }
 
+      // Fail fast with 422 before DNS lookup or queuing when URL clearly belongs to a different exam family.
+      const urlIdentity = checkExamIdentityMatch({
+        cycleSlug: context.slug,
+        cycleName: context.name,
+        url: json.url,
+        examMatch: context.profile.integrity?.examMatch,
+      });
+      if (!urlIdentity.ok) {
+        const suggestedCycle = await findMatchingActiveCycle(
+          urlIdentity.detectedFamily,
+          context.examCycleId,
+        );
+        return c.json(
+          {
+            error: urlIdentity.reason,
+            code: urlIdentity.code,
+            detectedFamily: urlIdentity.detectedFamily,
+            expectedFamily: urlIdentity.expectedFamily,
+            suggestedCycle,
+          },
+          422,
+        );
+      }
+
       const allowedHosts = getEffectiveAllowedHosts(
         context.allowedHosts,
         context.profile.fetch.allowedHosts,
@@ -192,7 +221,13 @@ export const submissionsRouter = new Hono()
           if (enqueued.kind === "rejected") {
             return {
               status: enqueued.status,
-              body: { error: enqueued.error, code: enqueued.code },
+              body: {
+                error: enqueued.error,
+                code: enqueued.code,
+                ...(enqueued.suggestedCycle
+                  ? { suggestedCycle: enqueued.suggestedCycle }
+                  : {}),
+              },
             };
           }
 
@@ -408,51 +443,66 @@ export const submissionsRouter = new Hono()
         return c.json({ error: "Submission not found" }, 404);
       }
 
-      let passwordVerified = false;
-      if (submission.passwordHash) {
-        if (!json.password) {
+      const viewer = await getOptionalSessionUser(c);
+      const isSignedInOwner = Boolean(
+        viewer && submission.userId && viewer.id === submission.userId,
+      );
+
+      if (!isSignedInOwner) {
+        if (submission.passwordHash) {
+          if (!json.password) {
+            return c.json(
+              {
+                error: "Passcode required for this scorecard",
+                code: "PASSCODE_REQUIRED",
+              },
+              401,
+            );
+          }
+          const valid = await verifyPasswordArgon2id(
+            json.password,
+            submission.passwordHash,
+          );
+          if (!valid) {
+            return c.json({ error: "Invalid credentials" }, 401);
+          }
+        } else {
+          // No passcode set and viewer is not the signed-in owner: return a privacy-safe
+          // guest preview token (/s/[token]) instead of blocking on missing DOB.
+          if (submission.isQuarantined) {
+            return c.json(
+              {
+                error:
+                  "This scorecard is currently under quarantine review. Sign in and claim it using your official link to check status.",
+                code: "QUARANTINED_PREVIEW_UNAVAILABLE",
+              },
+              403,
+            );
+          }
+          const {
+            passwordHash: _omitted,
+            dob: _omittedDob,
+            userId: _omittedUser,
+            ...publicRecord
+          } = submission;
           return c.json(
             {
-              error: "Passcode required for this scorecard",
-              code: "PASSCODE_REQUIRED",
+              accessMode: "guest_preview" as const,
+              shareToken: signShareToken(submission.id),
+              submission: {
+                ...publicRecord,
+                candidateName: maskPublicCandidateName(
+                  publicRecord.candidateName,
+                ),
+                rollNumber: maskPublicRollNumber(publicRecord.rollNumber),
+              },
             },
-            401,
+            200,
           );
-        }
-        const valid = await verifyPasswordArgon2id(
-          json.password,
-          submission.passwordHash,
-        );
-        if (!valid) {
-          return c.json({ error: "Invalid credentials" }, 401);
-        }
-        passwordVerified = true;
-      } else {
-        // When no passcode was set, require Roll No. + DOB match (no bare roll lookups).
-        const savedDob = submission.dob
-          ? submission.dob.toISOString().slice(0, 10)
-          : null;
-        if (!json.dob) {
-          return c.json(
-            {
-              error:
-                "Date of Birth (YYYY-MM-DD) is required when no passcode is set",
-              code: "DOB_REQUIRED",
-            },
-            401,
-          );
-        }
-        if (!savedDob || savedDob !== json.dob) {
-          return c.json({ error: "Invalid credentials" }, 401);
         }
       }
 
-      const viewer = await getOptionalSessionUser(c);
-      const isOwnerOrVerifiedPasscode =
-        passwordVerified ||
-        Boolean(viewer && submission.userId && viewer.id === submission.userId);
-
-      // Never return passwordHash, raw HTML, or unmasked PII to unauthenticated DOB-only lookups.
+      // Signed-in owner or passcode-verified lookup: grant full scorecard access.
       const {
         passwordHash: _omitted,
         dob: _omittedDob,
@@ -461,15 +511,11 @@ export const submissionsRouter = new Hono()
       } = submission;
       return c.json(
         {
-          submission: isOwnerOrVerifiedPasscode
-            ? publicRecord
-            : {
-                ...publicRecord,
-                candidateName: maskPublicCandidateName(
-                  publicRecord.candidateName,
-                ),
-                rollNumber: maskPublicRollNumber(publicRecord.rollNumber),
-              },
+          accessMode: "full" as const,
+          shareToken: submission.isQuarantined
+            ? null
+            : signShareToken(submission.id),
+          submission: publicRecord,
         },
         200,
       );
@@ -477,8 +523,10 @@ export const submissionsRouter = new Hono()
   )
   .post(
     "/reset-passcode",
+    requireSession,
     loginRateLimiter,
     defineHandler({ json: resetPasscodeByUrlSchema })(async (c, { json }) => {
+      const authUser = getAuthUser(c);
       const db = getDb();
       if (!db) {
         return c.json({ error: "Database is not configured" }, 503);
@@ -494,6 +542,7 @@ export const submissionsRouter = new Hono()
       const candidates = await db
         .select({
           id: schema.submissions.id,
+          userId: schema.submissions.userId,
           sourceUrl: schema.submissions.sourceUrl,
           isQuarantined: schema.submissions.isQuarantined,
         })
@@ -522,10 +571,32 @@ export const submissionsRouter = new Hono()
         return c.json(
           {
             error:
-              "No verified URL submission matches that exact official link. Contact support if your link expired.",
+              "No verified URL submission matches that exact official link.",
             code: "URL_NOT_FOUND",
           },
           404,
+        );
+      }
+
+      if (!matched.userId) {
+        return c.json(
+          {
+            error:
+              "Claim this scorecard with your signed-in account first before resetting or clearing its passcode.",
+            code: "CLAIM_REQUIRED",
+          },
+          403,
+        );
+      }
+
+      if (matched.userId !== authUser.id) {
+        return c.json(
+          {
+            error:
+              "This scorecard is owned by another account. Only the owner can change its passcode.",
+            code: "NOT_SUBMISSION_OWNER",
+          },
+          403,
         );
       }
 
@@ -544,7 +615,7 @@ export const submissionsRouter = new Hono()
           .where(eq(schema.submissions.id, matched.id));
 
         await tx.insert(schema.auditLogs).values({
-          actorUserId: "self:url-passcode-reset",
+          actorUserId: authUser.id,
           actorRole: "SUPPORT",
           action: "CANDIDATE_PASSCODE_RESET_BY_URL",
           targetType: "submission",

@@ -55,7 +55,7 @@ export function buildExplorerWhereSql(filter: CandidateExplorerFilter) {
   if (filter.q && filter.q.trim().length > 0) {
     const pattern = `%${escapeLikePattern(filter.q.trim())}%`;
     parts.push(
-      sql`(s.roll_number ILIKE ${pattern} ESCAPE '\\' OR s.candidate_name ILIKE ${pattern} ESCAPE '\\' OR COALESCE(s.venue, '') ILIKE ${pattern} ESCAPE '\\' OR s.id::text ILIKE ${pattern} ESCAPE '\\')`,
+      sql`(s.roll_number ILIKE ${pattern} ESCAPE '\\' OR s.candidate_name ILIKE ${pattern} ESCAPE '\\' OR COALESCE(s.venue, '') ILIKE ${pattern} ESCAPE '\\' OR s.id::text ILIKE ${pattern} ESCAPE '\\' OR COALESCE(u.email, '') ILIKE ${pattern} ESCAPE '\\' OR COALESCE(u.name, '') ILIKE ${pattern} ESCAPE '\\')`,
     );
   }
   if (filter.shiftKey) {
@@ -82,6 +82,11 @@ export function buildExplorerWhereSql(filter: CandidateExplorerFilter) {
     parts.push(sql`s.is_partial = true`);
   } else if (filter.status === "QUARANTINED") {
     parts.push(sql`s.is_quarantined = true`);
+  }
+  if (filter.claimStatus === "CLAIMED") {
+    parts.push(sql`s.user_id IS NOT NULL`);
+  } else if (filter.claimStatus === "UNCLAIMED") {
+    parts.push(sql`s.user_id IS NULL`);
   }
   if (filter.sourceType) {
     parts.push(sql`s.source_type = ${filter.sourceType}`);
@@ -177,6 +182,10 @@ interface RawExplorerDbRow {
   } | null;
   has_passcode: boolean;
   has_html_capture: boolean;
+  owner_user_id: string | null;
+  owner_email: string | null;
+  owner_name: string | null;
+  owner_role: string | null;
   matched_strategy_type: string;
   parser_version: number | null;
   parser_variant_key: string | null;
@@ -225,6 +234,10 @@ export function mapExplorerRow(row: RawExplorerDbRow): CandidateExplorerRow {
     partialProgress: row.partial_progress ?? null,
     hasPasscode: row.has_passcode,
     hasHtmlCapture: row.has_html_capture,
+    ownerUserId: row.owner_user_id ?? null,
+    ownerEmail: row.owner_email ?? null,
+    ownerName: row.owner_name ?? null,
+    ownerRole: row.owner_role ?? null,
     matchedStrategyType: row.matched_strategy_type,
     parserVersion: row.parser_version,
     parserVariantKey: row.parser_variant_key,
@@ -307,6 +320,10 @@ export async function queryExplorerRows(params: {
         s.partial_progress,
         (s.password_hash IS NOT NULL) AS has_passcode,
         (s.raw_html_storage_key IS NOT NULL) AS has_html_capture,
+        u.id AS owner_user_id,
+        u.email AS owner_email,
+        u.name AS owner_name,
+        u.role AS owner_role,
         s.matched_strategy_type,
         pp.version AS parser_version,
         pp.variant_key AS parser_variant_key,
@@ -330,10 +347,12 @@ export async function queryExplorerRows(params: {
       FROM (
         SELECT s.*
         FROM submissions s
+        LEFT JOIN "user" u ON u.id = s.user_id
         WHERE ${whereSql} AND ${cursorSql}
         ORDER BY s.created_at DESC, s.id DESC
         LIMIT ${params.limit}
       ) s
+      LEFT JOIN "user" u ON u.id = s.user_id
       LEFT JOIN LATERAL (
         SELECT
           version,
@@ -416,6 +435,10 @@ export async function queryExplorerRows(params: {
       s.partial_progress,
       (s.password_hash IS NOT NULL) AS has_passcode,
       (s.raw_html_storage_key IS NOT NULL) AS has_html_capture,
+      u.id AS owner_user_id,
+      u.email AS owner_email,
+      u.name AS owner_name,
+      u.role AS owner_role,
       s.matched_strategy_type,
       pp.version AS parser_version,
       pp.variant_key AS parser_variant_key,
@@ -437,6 +460,7 @@ export async function queryExplorerRows(params: {
       s.updated_at,
       to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor
     FROM submissions s
+    LEFT JOIN "user" u ON u.id = s.user_id
     LEFT JOIN latest_snap ls ON ls.submission_id = s.id
     LEFT JOIN tent_snap ts ON ts.submission_id = s.id
     LEFT JOIN parser_profiles pp ON pp.id = COALESCE(s.matched_parser_profile_id, s.parser_profile_id)
@@ -468,6 +492,7 @@ export async function queryExplorerSummary(
     Boolean(filter.regionCode) ||
     Boolean(filter.paperLanguage) ||
     Boolean(filter.status) ||
+    Boolean(filter.claimStatus) ||
     Boolean(filter.sourceType);
 
   // Fast path: skip scanning 300k+ score_snapshots when no score/diff filters are active.
@@ -479,6 +504,8 @@ export async function queryExplorerSummary(
           count(*) FILTER (WHERE s.is_quarantined = false AND s.is_partial = false)::int AS active_count,
           count(*) FILTER (WHERE s.is_partial = true)::int AS partial_count,
           count(*) FILTER (WHERE s.is_quarantined = true)::int AS quarantined_count,
+          count(*) FILTER (WHERE s.user_id IS NOT NULL)::int AS claimed_count,
+          count(*) FILTER (WHERE s.user_id IS NULL)::int AS unclaimed_count,
           count(*) FILTER (WHERE s.source_type = 'URL')::int AS url_count,
           count(*) FILTER (WHERE s.source_type = 'HTML_UPLOAD')::int AS html_count
         FROM submissions s
@@ -492,6 +519,8 @@ export async function queryExplorerSummary(
       activeCount: Number(r.active_count ?? 0),
       partialCount: Number(r.partial_count ?? 0),
       quarantinedCount: Number(r.quarantined_count ?? 0),
+      claimedCount: Number(r.claimed_count ?? 0),
+      unclaimedCount: Number(r.unclaimed_count ?? 0),
       urlCount: Number(r.url_count ?? 0),
       htmlCount: Number(r.html_count ?? 0),
       avgRawScore: snap.overallAvgRaw,
@@ -523,10 +552,13 @@ export async function queryExplorerSummary(
           count(*) FILTER (WHERE s.is_quarantined = false AND s.is_partial = false)::int AS active_count,
           count(*) FILTER (WHERE s.is_partial = true)::int AS partial_count,
           count(*) FILTER (WHERE s.is_quarantined = true)::int AS quarantined_count,
+          count(*) FILTER (WHERE s.user_id IS NOT NULL)::int AS claimed_count,
+          count(*) FILTER (WHERE s.user_id IS NULL)::int AS unclaimed_count,
           count(*) FILTER (WHERE s.source_type = 'URL')::int AS url_count,
           count(*) FILTER (WHERE s.source_type = 'HTML_UPLOAD')::int AS html_count,
           AVG(ls.raw_score) FILTER (WHERE s.is_partial = false)::numeric(12,5)::text AS avg_raw_score
         FROM submissions s
+        LEFT JOIN "user" u ON u.id = s.user_id
         LEFT JOIN latest_snap ls ON ls.submission_id = s.id
         LEFT JOIN tent_snap ts ON ts.submission_id = s.id
         WHERE ${whereSql}
@@ -545,10 +577,13 @@ export async function queryExplorerSummary(
           count(*) FILTER (WHERE s.is_quarantined = false AND s.is_partial = false)::int AS active_count,
           count(*) FILTER (WHERE s.is_partial = true)::int AS partial_count,
           count(*) FILTER (WHERE s.is_quarantined = true)::int AS quarantined_count,
+          count(*) FILTER (WHERE s.user_id IS NOT NULL)::int AS claimed_count,
+          count(*) FILTER (WHERE s.user_id IS NULL)::int AS unclaimed_count,
           count(*) FILTER (WHERE s.source_type = 'URL')::int AS url_count,
           count(*) FILTER (WHERE s.source_type = 'HTML_UPLOAD')::int AS html_count,
           AVG(ls.raw_score) FILTER (WHERE s.is_partial = false)::numeric(12,5)::text AS avg_raw_score
         FROM submissions s
+        LEFT JOIN "user" u ON u.id = s.user_id
         LEFT JOIN latest_snap ls ON ls.submission_id = s.id
         WHERE ${whereSql}
       `);
@@ -559,6 +594,8 @@ export async function queryExplorerSummary(
     activeCount: Number(r.active_count ?? 0),
     partialCount: Number(r.partial_count ?? 0),
     quarantinedCount: Number(r.quarantined_count ?? 0),
+    claimedCount: Number(r.claimed_count ?? 0),
+    unclaimedCount: Number(r.unclaimed_count ?? 0),
     urlCount: Number(r.url_count ?? 0),
     htmlCount: Number(r.html_count ?? 0),
     avgRawScore: typeof r.avg_raw_score === "string" ? r.avg_raw_score : null,
@@ -594,6 +631,7 @@ export async function queryMatchingSubmissionIds(
     )
     SELECT s.id
     FROM submissions s
+    LEFT JOIN "user" u ON u.id = s.user_id
     LEFT JOIN latest_snap ls ON ls.submission_id = s.id
     LEFT JOIN tent_snap ts ON ts.submission_id = s.id
     WHERE ${whereSql}

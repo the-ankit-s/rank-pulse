@@ -298,6 +298,8 @@ export interface AdminOverviewResponse {
     activeCount: number;
     partialCount: number;
     quarantinedCount: number;
+    claimedCount?: number;
+    unclaimedCount?: number;
     totalCount: number;
   };
   velocity?: {
@@ -348,6 +350,9 @@ export interface AdminOverviewResponse {
     discoveryPendingCount?: number;
     discoveryNewCount?: number;
     openBreakersCount: number;
+    registeredUsersCount?: number;
+    claims24hCount?: number;
+    blockedClaims24hCount?: number;
   };
   needsAttention: {
     quarantine: {
@@ -377,6 +382,15 @@ export interface AdminOverviewResponse {
       submissionId: string;
       rollNumber: string;
       reasonNote: string | null;
+      createdAt: string;
+    }[];
+    blockedClaims?: {
+      id: string;
+      actorEmail: string | null;
+      targetId: string;
+      riskScore: number | null;
+      riskSignals: string[];
+      source: string | null;
       createdAt: string;
     }[];
   };

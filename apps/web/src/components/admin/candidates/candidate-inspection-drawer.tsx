@@ -19,6 +19,8 @@ import {
   ShieldCheck,
   Tag,
   Trash2,
+  UserCheck,
+  UserMinus,
   Wrench,
 } from "lucide-react";
 import Link from "next/link";
@@ -57,11 +59,18 @@ export interface CandidateInspectionDrawerProps {
   positionLabel: string | null;
   canEdit: boolean;
   canModerate: boolean;
+  canUnclaim?: boolean;
   onEditProfile: (candidate: CandidateLookupRow) => void;
   onResetPasscode: (target: {
     id: string;
     rollNumber: string;
     candidateName: string;
+  }) => void;
+  onUnclaim?: (target: {
+    id: string;
+    rollNumber: string;
+    candidateName: string;
+    ownerEmail: string;
   }) => void;
   onToggleQuarantine: (target: {
     id: string;
@@ -106,8 +115,10 @@ export function CandidateInspectionDrawer({
   positionLabel,
   canEdit,
   canModerate,
+  canUnclaim = false,
   onEditProfile,
   onResetPasscode,
+  onUnclaim,
   onToggleQuarantine,
   onRescore,
   rescoring,
@@ -384,6 +395,79 @@ export function CandidateInspectionDrawer({
                   <Trash2 className="h-3.5 w-3.5" />
                   Delete
                 </Button>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-border bg-background p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                  <UserCheck className="h-3.5 w-3.5 text-accent" />
+                  Account Owner
+                </h3>
+                {candidate.owner ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[11px]"
+                    >
+                      <Link
+                        href={`/admin/users?selected=${encodeURIComponent(candidate.owner.id)}`}
+                      >
+                        Open User
+                      </Link>
+                    </Button>
+                    {canUnclaim && onUnclaim && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px] text-warning-foreground hover:border-warning"
+                        onClick={() =>
+                          onUnclaim({
+                            id: candidate.id,
+                            rollNumber: candidate.rollNumber,
+                            candidateName: candidate.candidateName,
+                            ownerEmail: candidate.owner?.email ?? "",
+                          })
+                        }
+                      >
+                        <UserMinus className="h-3 w-3" />
+                        Unclaim
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <Badge variant="neutral" className="text-[10px]">
+                    Unclaimed Guest
+                  </Badge>
+                )}
+              </div>
+              {candidate.owner ? (
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold text-foreground">
+                    {candidate.owner.name}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {candidate.owner.email}
+                  </span>
+                  <Badge variant="info" className="text-[10px]">
+                    {candidate.owner.role}
+                  </Badge>
+                  {candidate.owner.providers.map((p) => (
+                    <Badge
+                      key={p}
+                      variant="neutral"
+                      className="text-[10px] capitalize"
+                    >
+                      {p === "credential" ? "Email" : p}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  No registered student account has claimed this scorecard yet.
+                </p>
               )}
             </div>
 

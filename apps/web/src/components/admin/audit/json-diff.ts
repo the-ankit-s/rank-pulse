@@ -28,6 +28,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditLogCategory, string> = {
   CONFIG: "Settings & Config",
   DESTRUCTIVE: "Destructive / Rollbacks",
   MODERATION: "Moderation",
+  SECURITY: "Claims & Security",
   EXPORTS: "Exports",
 };
 
@@ -195,6 +196,14 @@ export function classifyAuditCategory(
   const upper = action.toUpperCase();
   if (upper.includes("EXPORT")) return "EXPORTS";
   if (
+    upper.includes("CLAIM") ||
+    upper.includes("PASSCODE") ||
+    upper.includes("UNCLAIM") ||
+    upper.includes("AUTH")
+  ) {
+    return "SECURITY";
+  }
+  if (
     upper.includes("DELETE") ||
     upper.includes("ROLLBACK") ||
     upper.includes("PURGE") ||
@@ -235,10 +244,43 @@ export function extractAuditReason(
 }
 
 export function summarizeAuditChange(
-  _action: string,
+  action: string,
   beforeJson: Record<string, unknown> | null | undefined,
   afterJson: Record<string, unknown> | null | undefined,
 ): string {
+  const upperAction = action.toUpperCase();
+  if (upperAction === "USER_CLAIM_BLOCKED_SUSPICIOUS" && afterJson) {
+    const score =
+      typeof afterJson.riskScore === "number"
+        ? `risk ${afterJson.riskScore}`
+        : null;
+    const signals = Array.isArray(afterJson.riskSignals)
+      ? afterJson.riskSignals
+          .filter((s): s is string => typeof s === "string")
+          .slice(0, 2)
+          .join(", ")
+      : null;
+    return ["Blocked", score, signals].filter(Boolean).join(" · ");
+  }
+  if (
+    (upperAction === "USER_CLAIMED_SUBMISSION" ||
+      upperAction === "USER_AUTO_CLAIMED_SUBMISSION") &&
+    afterJson
+  ) {
+    const method =
+      typeof afterJson.claimMethod === "string"
+        ? `via ${afterJson.claimMethod}`
+        : typeof afterJson.source === "string"
+          ? `via ${afterJson.source}`
+          : "linked";
+    return upperAction === "USER_AUTO_CLAIMED_SUBMISSION"
+      ? `Auto-linked ${method}`
+      : `Claimed ${method}`;
+  }
+  if (upperAction === "ADMIN_UNCLAIMED_SUBMISSION") {
+    const reason = extractAuditReason(afterJson);
+    return reason ? `Unclaimed · ${reason}` : "Owner unlinked";
+  }
   if (!beforeJson && afterJson && typeof afterJson.exportedRows === "number") {
     return `Exported ${afterJson.exportedRows.toLocaleString()} row(s)`;
   }
@@ -330,6 +372,7 @@ export function getActionBadgeVariant(
     return "safe";
   }
   if (
+    upper.includes("BLOCKED") ||
     upper.includes("ROLLBACK") ||
     upper.includes("DELETE") ||
     upper.includes("REJECT") ||
@@ -338,6 +381,12 @@ export function getActionBadgeVariant(
     upper.includes("CANCEL")
   ) {
     return "reach";
+  }
+  if (upper.includes("UNCLAIM")) {
+    return "warning";
+  }
+  if (upper.includes("AUTO_CLAIMED") || upper.includes("CLAIMED")) {
+    return "safe";
   }
   if (
     upper.includes("QUARANTINE") ||

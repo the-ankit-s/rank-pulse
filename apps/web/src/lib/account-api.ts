@@ -15,12 +15,17 @@ export const accountApi = {
     apiHttp<{ requests: MeProfileChangeRequestDto[] }>(
       "/api/me/profile-change-requests",
     ),
+  checkLocalUnclaimed: (ids: string[]) =>
+    apiHttp<{ unclaimedIds: string[] }>(
+      `/api/me/local-claim-check?ids=${encodeURIComponent(ids.slice(0, 10).join(","))}`,
+    ),
   claimSubmission: (input: ClaimSubmissionInput) =>
     apiHttp<{
       claimed: boolean;
       alreadyOwned: boolean;
       submissionId: string;
       claimMethod?: string;
+      warning?: string;
     }>("/api/me/claim-submission", {
       method: "POST",
       body: input,
@@ -64,6 +69,7 @@ export function useClaimSubmissionMutation() {
     mutationFn: accountApi.claimSubmission,
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ queryKey: ["public", "shared-scorecard"] });
       if (res.submissionId) {
         void qc.invalidateQueries({
           queryKey: ["public", "scorecard", res.submissionId],

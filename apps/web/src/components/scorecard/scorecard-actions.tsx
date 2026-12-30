@@ -1,7 +1,7 @@
 "use client";
 
 import type { SubmissionOutcome } from "@repo/shared";
-import { Check, Download, Link2 } from "lucide-react";
+import { Check, Download, Share2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -760,11 +760,34 @@ export function ScorecardActions({
     };
   }, []);
 
-  async function handleCopyLink() {
+  async function handleShareLink() {
+    if (!shareToken) {
+      toast.error(
+        "Share link is unavailable while this scorecard is under review.",
+      );
+      return;
+    }
+    const shareUrl = `${window.location.origin}/s/${shareToken}`;
+    const isTouchDevice =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(pointer: coarse)").matches;
+    if (
+      isTouchDevice &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
+      try {
+        await navigator.share({
+          title: `${examName} — RankPulse Scorecard`,
+          text: "Check out my provisional scorecard on RankPulse (privacy-safe — no roll no., DOB, or venue).",
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+      }
+    }
     try {
-      const shareUrl = shareToken
-        ? `${window.location.origin}/s/${shareToken}`
-        : window.location.href;
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       if (copiedTimerRef.current !== null) {
@@ -772,12 +795,10 @@ export function ScorecardActions({
       }
       copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
       toast.success(
-        shareToken
-          ? "Privacy-safe share link copied (hides roll no., DOB & venue)"
-          : "Scorecard link copied to clipboard",
+        "Privacy-safe share link copied (hides roll no., DOB & venue)",
       );
     } catch {
-      toast.error("Could not copy link");
+      toast.error("Could not copy share link");
     }
   }
 
@@ -835,8 +856,8 @@ export function ScorecardActions({
                 ? "border-success-border bg-success-soft/80 text-success-foreground"
                 : "hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text",
             )}
-            tooltip="Copy a privacy-safe link showing only scores, ranks & sections (no roll no., DOB, or venue)"
-            onClick={() => void handleCopyLink()}
+            tooltip="Share a privacy-safe link showing only scores, ranks & sections (no roll no., DOB, or venue)"
+            onClick={() => void handleShareLink()}
           >
             <AnimatePresence mode="wait" initial={false}>
               {copied ? (
@@ -849,7 +870,7 @@ export function ScorecardActions({
                   className="inline-flex items-center gap-1.5"
                 >
                   <Check className="h-3.5 w-3.5 text-success" />
-                  <span>Copied!</span>
+                  <span>Link Copied</span>
                 </motion.span>
               ) : (
                 <motion.span
@@ -860,8 +881,8 @@ export function ScorecardActions({
                   transition={{ duration: 0.14 }}
                   className="inline-flex items-center gap-1.5"
                 >
-                  <Link2 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110" />
-                  <span>Copy link</span>
+                  <Share2 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110" />
+                  <span>Share</span>
                 </motion.span>
               )}
             </AnimatePresence>
@@ -937,17 +958,17 @@ export function ScorecardActions({
               ? "border-success-border bg-success-soft/80 text-success-foreground"
               : "border-accent-border text-accent-text hover:bg-accent-soft",
           )}
-          onClick={() => void handleCopyLink()}
+          onClick={() => void handleShareLink()}
         >
           {copied ? (
             <>
               <Check className="h-3.5 w-3.5 text-success" />
-              Copied!
+              Link Copied!
             </>
           ) : (
             <>
-              <Link2 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110" />
-              Copy Scorecard Link
+              <Share2 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:scale-110" />
+              Share Scorecard
             </>
           )}
         </Button>

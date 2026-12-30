@@ -10,6 +10,7 @@ import { adminNormalizationRouter } from "./normalization";
 import { adminObjectionsRouter } from "./objections";
 import { adminOperationsRouter } from "./operations";
 import { adminParserRouter } from "./parser";
+import { adminUsersRouter } from "./users";
 
 export const adminRouter = new Hono<{ Variables: AuthVariables }>()
   .route("/exam-cycles", adminExamCyclesRouter)
@@ -21,4 +22,5 @@ export const adminRouter = new Hono<{ Variables: AuthVariables }>()
   .route("/final-key", adminFinalKeyRouter)
   .route("/objections", adminObjectionsRouter)
   .route("/candidates", adminCandidatesRouter)
+  .route("/users", adminUsersRouter)
   .route("/", adminOperationsRouter);

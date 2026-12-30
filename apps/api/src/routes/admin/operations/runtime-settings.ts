@@ -1,6 +1,11 @@
-import { runtimeSettingsUpdateSchema } from "@repo/shared";
+import {
+  ADMIN_ROLES,
+  PUBLIC_HTML_UPLOAD_ENABLED,
+  runtimeSettingsUpdateSchema,
+} from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
+import { env } from "../../../env";
 import { and, eq, getDb, schema, sql } from "../../../lib/infra/db";
 import {
   getRuntimeSettings,
@@ -52,7 +57,22 @@ export const adminRuntimeSettingsRouter = new Hono<{
   .get(
     "/runtime-settings",
     requireRole("SUPER_ADMIN", "KEY_MODERATOR"),
-    async (c) => c.json({ settings: await getRuntimeSettings() }),
+    async (c) =>
+      c.json({
+        settings: await getRuntimeSettings(),
+        securityPosture: {
+          googleOAuthConfigured: Boolean(
+            env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET,
+          ),
+          googleCallbackUrl: `${env.BETTER_AUTH_URL.replace(/\/$/, "")}/api/auth/callback/google`,
+          publicHtmlUploadEnabled: PUBLIC_HTML_UPLOAD_ENABLED,
+          claimRateLimit: "10 / 15 min",
+          localClaimCheckRateLimit: "30 / min",
+          riskThresholds: { warn: 20, block: 60 },
+          adminMultiRollExempt: true,
+          adminRoleValues: ADMIN_ROLES,
+        },
+      }),
   )
   .patch(
     "/runtime-settings",

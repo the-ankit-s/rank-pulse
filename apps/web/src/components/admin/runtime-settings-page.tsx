@@ -366,6 +366,7 @@ export function RuntimeSettingsPage() {
   });
 
   const serverSettings = settingsQuery.data?.settings;
+  const securityPosture = settingsQuery.data?.securityPosture;
   const [draft, setDraft] = useState<EditableSettings | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -1452,6 +1453,85 @@ export function RuntimeSettingsPage() {
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </Button>
+              </Card>
+
+              <Card className="space-y-2.5 p-4 sm:p-5">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-accent" />
+                  <h3 className="text-sm font-semibold">
+                    Auth &amp; Claim Security Posture (Read-Only)
+                  </h3>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Live status of student authentication, fake-claim risk guards,
+                  and claim endpoints. Secret credentials are never returned to
+                  the browser.
+                </p>
+                {securityPosture ? (
+                  <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="rounded-xl border border-border bg-background/70 p-3">
+                      <p className="text-[10.5px] font-medium text-muted-foreground">
+                        Google 1-Click OAuth
+                      </p>
+                      <div className="mt-1 flex items-center gap-2">
+                        <Badge
+                          variant={
+                            securityPosture.googleOAuthConfigured
+                              ? "safe"
+                              : "warning"
+                          }
+                          className="text-[10px]"
+                        >
+                          {securityPosture.googleOAuthConfigured
+                            ? "Configured"
+                            : "Not Configured"}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
+                        {securityPosture.googleCallbackUrl}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-background/70 p-3">
+                      <p className="text-[10.5px] font-medium text-muted-foreground">
+                        Public HTML Upload
+                      </p>
+                      <div className="mt-1">
+                        <Badge
+                          variant={
+                            securityPosture.publicHtmlUploadEnabled
+                              ? "warning"
+                              : "safe"
+                          }
+                          className="text-[10px]"
+                        >
+                          {securityPosture.publicHtmlUploadEnabled
+                            ? "Enabled"
+                            : "Hidden (URL Only)"}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        Controlled via shared flag
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-background/70 p-3">
+                      <p className="text-[10.5px] font-medium text-muted-foreground">
+                        Fake-Claim Risk Thresholds
+                      </p>
+                      <p className="mt-1 font-mono text-xs font-bold text-foreground tabular-nums">
+                        WARN ≥ {securityPosture.riskThresholds.warn} · BLOCK ≥{" "}
+                        {securityPosture.riskThresholds.block}
+                      </p>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        Claim: {securityPosture.claimRateLimit} · Check:{" "}
+                        {securityPosture.localClaimCheckRateLimit}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    Restart the API server to populate live security posture.
+                  </p>
+                )}
               </Card>
 
               <Card className="space-y-2.5 p-4 sm:p-5">

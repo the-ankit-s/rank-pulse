@@ -154,6 +154,18 @@ export function IncidentBanner({
     });
   }
 
+  const blockedClaims = overview?.counts.blockedClaims24hCount ?? 0;
+  if (blockedClaims > 0) {
+    incidents.push({
+      id: `blocked-claims-${blockedClaims}`,
+      severity: "warning",
+      title: `${blockedClaims} suspicious claim${blockedClaims > 1 ? "s" : ""} blocked (24h)`,
+      detail: "Fake-claim guard intercepted high-risk ownership attempts.",
+      href: "/admin/audit?cat=SECURITY&range=24H",
+      cta: "Inspect Logs",
+    });
+  }
+
   const firingAlerts = alerts?.activeAlerts ?? [];
   if (
     firingAlerts.length > 0 &&

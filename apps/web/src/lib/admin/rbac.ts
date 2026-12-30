@@ -11,6 +11,7 @@ export type AdminSection =
   | "objections"
   | "quarantine"
   | "candidates"
+  | "users"
   | "data"
   | "broadcasts"
   | "settings"
@@ -33,6 +34,7 @@ export const SECTION_ROLES: Record<AdminSection, readonly AdminRole[]> = {
   objections: ["SUPER_ADMIN", "KEY_MODERATOR"],
   quarantine: ["SUPER_ADMIN", "KEY_MODERATOR"],
   candidates: ["SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"],
+  users: ["SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"],
   data: ["SUPER_ADMIN"],
   broadcasts: ["SUPER_ADMIN"],
   settings: ["SUPER_ADMIN"],

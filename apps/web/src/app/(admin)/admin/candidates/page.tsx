@@ -25,6 +25,7 @@ import {
   Tag,
   Trash2,
   TrendingUp,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
@@ -106,6 +107,7 @@ function CandidatesContent() {
 
   const canEdit = canManageCandidates(user.role);
   const canModerate = canModerateCandidates(user.role);
+  const canUnclaim = isSuperAdmin(user.role);
   const canExport = isSuperAdmin(user.role);
 
   const [params, setParams] = useQueryStates({
@@ -118,6 +120,7 @@ function CandidatesContent() {
     regionCode: parseAsString.withDefault(""),
     paperLanguage: parseAsString.withDefault(""),
     status: parseAsString.withDefault(""),
+    claimStatus: parseAsString.withDefault(""),
     sourceType: parseAsString.withDefault(""),
     minRawScore: parseAsString.withDefault(""),
     maxRawScore: parseAsString.withDefault(""),
@@ -151,6 +154,12 @@ function CandidatesContent() {
     id: string;
     rollNumber: string;
     candidateName: string;
+  } | null>(null);
+  const [unclaimTarget, setUnclaimTarget] = useState<{
+    id: string;
+    rollNumber: string;
+    candidateName: string;
+    ownerEmail: string;
   } | null>(null);
   const [quarantineTarget, setQuarantineTarget] = useState<{
     id: string;
@@ -199,6 +208,7 @@ function CandidatesContent() {
     regionCode: params.regionCode,
     paperLanguage: params.paperLanguage,
     status: params.status,
+    claimStatus: params.claimStatus,
     sourceType: params.sourceType,
     minRawScore: params.minRawScore,
     maxRawScore: params.maxRawScore,
@@ -240,6 +250,8 @@ function CandidatesContent() {
       params.status === "QUARANTINED"
     )
       f.status = params.status;
+    if (params.claimStatus === "CLAIMED" || params.claimStatus === "UNCLAIMED")
+      f.claimStatus = params.claimStatus;
     if (params.sourceType === "URL" || params.sourceType === "HTML_UPLOAD")
       f.sourceType = params.sourceType;
     if (/^-?\d+(\.\d{1,5})?$/.test(params.minRawScore.trim()))
@@ -327,6 +339,21 @@ function CandidatesContent() {
       toast.success("Candidate login passcode cleared & audited");
       setPasscodeTarget(null);
       invalidateExplorer();
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const unclaimMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      adminApi.unclaimCandidate(id, reason),
+    onSuccess: () => {
+      toast.success("Scorecard unclaimed & audited");
+      setUnclaimTarget(null);
+      invalidateExplorer();
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "candidates", "inspect"],
+      });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
@@ -459,6 +486,7 @@ function CandidatesContent() {
     regionCode: params.regionCode,
     paperLanguage: params.paperLanguage,
     status: params.status,
+    claimStatus: params.claimStatus,
     sourceType: params.sourceType,
     minRawScore: params.minRawScore,
     maxRawScore: params.maxRawScore,
@@ -537,7 +565,7 @@ function CandidatesContent() {
             <button
               type="button"
               onClick={() => void setParams({ status: "", sourceType: "" })}
-              className={`rounded-xl border border-t-2 border-t-accent bg-surface p-3.5 text-left shadow-2xs transition hover:border-accent-border ${
+              className={`rounded-xl border bg-surface p-3.5 text-left shadow-2xs transition hover:border-accent-border ${
                 !params.status && !params.sourceType
                   ? "border-accent-border ring-1 ring-accent/20"
                   : "border-border"
@@ -567,7 +595,7 @@ function CandidatesContent() {
                         : "ACTIVE",
                 })
               }
-              className={`rounded-xl border border-t-2 border-t-success bg-surface p-3.5 text-left shadow-2xs transition hover:border-success-border ${
+              className={`rounded-xl border bg-surface p-3.5 text-left shadow-2xs transition hover:border-success-border ${
                 params.status
                   ? "border-success-border ring-1 ring-success/20"
                   : "border-border"
@@ -606,7 +634,7 @@ function CandidatesContent() {
                         : "URL",
                 })
               }
-              className={`rounded-xl border border-t-2 border-t-info bg-surface p-3.5 text-left shadow-2xs transition hover:border-info-border ${
+              className={`rounded-xl border bg-surface p-3.5 text-left shadow-2xs transition hover:border-info-border ${
                 params.sourceType
                   ? "border-info-border ring-1 ring-info/20"
                   : "border-border"
@@ -633,7 +661,7 @@ function CandidatesContent() {
 
             {(() => {
               const avgCard = (
-                <Card className="h-full border-t-2 border-t-warning p-3.5 shadow-2xs">
+                <Card className="h-full p-3.5 shadow-2xs">
                   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                     <span>Average Raw Score</span>
                     <TrendingUp className="h-3.5 w-3.5 text-warning" />
@@ -676,6 +704,7 @@ function CandidatesContent() {
                 regionCode: "",
                 paperLanguage: "",
                 status: "",
+                claimStatus: "",
                 sourceType: "",
                 minRawScore: "",
                 maxRawScore: "",
@@ -793,9 +822,20 @@ function CandidatesContent() {
                               </span>
                             </ActionTooltip>
                           )}
+                          {r.ownerEmail && (
+                            <ActionTooltip
+                              content={`Claimed by ${r.ownerName ?? ""} (${r.ownerEmail})`}
+                            >
+                              <span className="inline-flex items-center gap-0.5 rounded bg-accent-soft px-1 py-0.5 text-[9px] font-semibold text-accent-text">
+                                <UserCheck className="h-2.5 w-2.5 shrink-0" />
+                                Claimed
+                              </span>
+                            </ActionTooltip>
+                          )}
                         </div>
                         <p className="truncate text-[11px] font-medium text-muted-foreground">
                           {r.candidateName}
+                          {r.ownerEmail ? ` · ${r.ownerEmail}` : ""}
                         </p>
                       </div>
                     </div>
@@ -1215,8 +1255,10 @@ function CandidatesContent() {
             }
             canEdit={canEdit}
             canModerate={canModerate}
+            canUnclaim={canUnclaim}
             onEditProfile={(c) => setEditTarget(c)}
             onResetPasscode={(t) => setPasscodeTarget(t)}
+            onUnclaim={(t) => setUnclaimTarget(t)}
             onToggleQuarantine={(t) => setQuarantineTarget(t)}
             onRescore={(id) => rescoreMutation.mutate(id)}
             rescoring={rescoreMutation.isPending}
@@ -1244,6 +1286,20 @@ function CandidatesContent() {
             onConfirm={(reason) =>
               passcodeTarget &&
               passcodeMutation.mutate({ id: passcodeTarget.id, reason })
+            }
+          />
+
+          <ReasonActionDialog
+            open={Boolean(unclaimTarget)}
+            title="Unclaim Scorecard Ownership"
+            description={`Unlink ${unclaimTarget?.candidateName ?? ""} (Roll ${unclaimTarget?.rollNumber ?? ""}) from ${unclaimTarget?.ownerEmail ?? "the owner account"}. All scorecard data stays intact.`}
+            confirmLabel="Unclaim Scorecard"
+            placeholder="e.g., Wrong roll claimed by user / QA cleanup"
+            pending={unclaimMutation.isPending}
+            onClose={() => setUnclaimTarget(null)}
+            onConfirm={(reason) =>
+              unclaimTarget &&
+              unclaimMutation.mutate({ id: unclaimTarget.id, reason })
             }
           />
 

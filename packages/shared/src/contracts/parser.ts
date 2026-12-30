@@ -144,6 +144,13 @@ const parserProfileBaseSchema = z.object({
       checksumSelector: selectorEntrySchema.optional(),
       expectedChecksumRegex: z.string().min(1).max(200).optional(),
       rejectScriptTags: z.boolean().default(false),
+      examMatch: z
+        .object({
+          urlPathRegex: z.string().min(1).max(200).optional(),
+          examSubjectKeywords: z.array(z.string().min(2).max(120)).default([]),
+          forbiddenKeywords: z.array(z.string().min(2).max(120)).default([]),
+        })
+        .optional(),
     })
     .default({ requiredMarkers: [], rejectScriptTags: false }),
   expectedQuestionCount: z.number().int().positive().optional(),

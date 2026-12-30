@@ -69,6 +69,7 @@ export const candidateExplorerFilterSchema = z.object({
   regionCode: z.string().trim().min(1).max(64).optional(),
   paperLanguage: paperLanguageSchema.optional(),
   status: candidateStatusFilterSchema.optional(),
+  claimStatus: z.enum(["CLAIMED", "UNCLAIMED"]).optional(),
   sourceType: submissionSourceSchema.optional(),
   minRawScore: numericStringSchema.optional(),
   maxRawScore: numericStringSchema.optional(),
@@ -110,6 +111,11 @@ export const candidatePasscodeResetSchema = z.object({
 export type CandidatePasscodeResetInput = z.infer<
   typeof candidatePasscodeResetSchema
 >;
+
+export const candidateUnclaimSchema = z.object({
+  reason: z.string().trim().min(1).max(500),
+});
+export type CandidateUnclaimInput = z.infer<typeof candidateUnclaimSchema>;
 
 export const candidateQuarantineToggleSchema = z.object({
   action: z.enum(["QUARANTINE", "RESTORE"]),
@@ -167,6 +173,10 @@ export interface CandidateExplorerRow {
   } | null;
   hasPasscode: boolean;
   hasHtmlCapture: boolean;
+  ownerUserId?: string | null;
+  ownerEmail?: string | null;
+  ownerName?: string | null;
+  ownerRole?: string | null;
   matchedStrategyType: string;
   parserVersion: number | null;
   parserVariantKey: string | null;
@@ -189,6 +199,8 @@ export interface CandidateExplorerSummary {
   activeCount: number;
   partialCount: number;
   quarantinedCount: number;
+  claimedCount?: number;
+  unclaimedCount?: number;
   urlCount: number;
   htmlCount: number;
   avgRawScore: string | null;
@@ -291,6 +303,13 @@ export interface CandidateInspectResponse {
     hasPasscode: boolean;
     hasHtmlCapture: boolean;
     linkedQuarantineId: string | null;
+    owner?: {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      providers: string[];
+    } | null;
     createdAt: string;
     updatedAt: string;
   };

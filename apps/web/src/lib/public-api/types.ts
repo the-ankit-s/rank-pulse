@@ -214,6 +214,11 @@ export interface LiveScorecardResponse {
 
 export interface SharedScorecardSummary {
   token: string;
+  viewerAccess?: {
+    isClaimed: boolean;
+    isOwner: boolean;
+    ownerSubmissionId: string | null;
+  };
   examCycle: {
     id: string;
     slug: string;

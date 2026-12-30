@@ -4,9 +4,9 @@ import type { FetchJobStatusResponse } from "@repo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Lock, RefreshCw, ShieldAlert } from "lucide-react";
 import { motion } from "motion/react";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ClaimScorecardDialog } from "@/components/auth/claim-scorecard-dialog";
 import { QuickAuthModal } from "@/components/auth/quick-auth-modal";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,14 +29,19 @@ export interface ScorecardViewerAccess {
 
 export function ScorecardRefreshKeyButton({
   submissionId,
+  examCycleId,
+  examName,
   viewerAccess,
 }: {
   submissionId: string;
+  examCycleId?: string;
+  examName?: string;
   viewerAccess?: ScorecardViewerAccess;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
 
@@ -165,23 +170,29 @@ export function ScorecardRefreshKeyButton({
 
           <div className="mt-4 space-y-3">
             {isAuthenticated && !isClaimed && (
-              <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-xs text-warning-text">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-1">
-                  <p className="font-semibold">Claim this scorecard first</p>
-                  <p className="opacity-90">
-                    This scorecard was submitted as a guest. Link it to your
-                    account on{" "}
-                    <Link
-                      href="/profile#claim"
-                      className="font-semibold underline underline-offset-2"
-                      onClick={() => setOpen(false)}
-                    >
-                      your profile page
-                    </Link>{" "}
-                    to unlock key updates and edits.
-                  </p>
+              <div className="flex flex-wrap items-start justify-between gap-2.5 rounded-xl border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-foreground">
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold">Claim this scorecard first</p>
+                    <p className="text-[11px] opacity-90">
+                      Link this guest scorecard to your account right here to
+                      unlock final key updates and edits.
+                    </p>
+                  </div>
                 </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0 bg-surface"
+                  onClick={() => {
+                    setOpen(false);
+                    setClaimModalOpen(true);
+                  }}
+                >
+                  Claim Now
+                </Button>
               </div>
             )}
 
@@ -252,6 +263,20 @@ export function ScorecardRefreshKeyButton({
           </div>
         </DialogContent>
       </Dialog>
+
+      <ClaimScorecardDialog
+        open={claimModalOpen}
+        onOpenChange={setClaimModalOpen}
+        examCycleId={examCycleId}
+        examName={examName}
+        lockExamCycle={Boolean(examCycleId)}
+        onClaimed={() => {
+          void queryClient.invalidateQueries({
+            queryKey: ["public", "scorecard", submissionId],
+          });
+          setOpen(true);
+        }}
+      />
     </>
   );
 }

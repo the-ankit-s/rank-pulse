@@ -268,7 +268,8 @@ export function dedupeExamSubtitle(
   const shiftIncludesDate =
     Boolean(normalizedDate) &&
     prettyShift.toLowerCase().includes(normalizedDate.toLowerCase());
-  const parts = [`Roll ${rollNumber || "—"}`];
+  const trimmedRoll = rollNumber.trim();
+  const parts: string[] = trimmedRoll ? [`Roll ${trimmedRoll}`] : [];
   if (normalizedDate && !shiftIncludesDate) {
     parts.push(normalizedDate);
   }

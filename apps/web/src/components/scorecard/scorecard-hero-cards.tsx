@@ -329,13 +329,19 @@ export function CandidateHeroBentoCard({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 line-clamp-2 font-mono text-[11px] leading-snug text-muted-foreground tabular-nums sm:truncate">
-                {dedupeExamSubtitle(
-                  metadata.rollNumber,
-                  metadata.examDate,
-                  shiftKey,
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-snug text-muted-foreground tabular-nums">
+                {metadata.rollNumber && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-muted/70 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold whitespace-nowrap text-foreground">
+                    <span className="font-sans text-[10px] font-normal text-muted-foreground">
+                      Roll
+                    </span>
+                    {metadata.rollNumber}
+                  </span>
                 )}
-              </p>
+                <span className="min-w-0 truncate">
+                  {dedupeExamSubtitle("", metadata.examDate, shiftKey)}
+                </span>
+              </div>
               <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-2.5 py-0.5 text-[10.5px] font-bold text-success-foreground tabular-nums sm:hidden">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" />
                 {totalChecked.toLocaleString()} checked here
@@ -807,30 +813,36 @@ export function CandidateMetadataStrip({
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[11px] sm:grid-cols-3 sm:gap-x-5 sm:gap-y-2 lg:grid-cols-5">
-        {fields.map(([label, value, wideOnMobile]) => (
-          <div
-            key={label}
-            className={cn(
-              "min-w-0",
-              wideOnMobile && "col-span-2 sm:col-span-1",
-            )}
-          >
-            <dt className="text-[10px] font-medium text-muted-foreground">
-              {label}
-            </dt>
-            <dd
+        {fields.map(([label, value, wideOnMobile]) => {
+          const isRoll = label === "Roll Number";
+          const isEmptyDob = label === "Date of Birth" && !value;
+          return (
+            <div
+              key={label}
               className={cn(
-                "font-semibold text-foreground tabular-nums",
-                wideOnMobile
-                  ? "line-clamp-2 leading-snug sm:truncate"
-                  : "truncate",
+                "min-w-0",
+                wideOnMobile && "col-span-2 sm:col-span-1",
               )}
-              title={value || "—"}
             >
-              {value || "—"}
-            </dd>
-          </div>
-        ))}
+              <dt className="text-[10px] font-medium text-muted-foreground">
+                {label}
+              </dt>
+              <dd
+                className={cn(
+                  "leading-snug font-semibold text-foreground tabular-nums",
+                  isRoll && "font-mono tracking-tight",
+                  isEmptyDob && "font-normal text-muted-foreground",
+                  wideOnMobile ? "line-clamp-2 sm:truncate" : "truncate",
+                )}
+                title={
+                  isEmptyDob ? "Not included in this answer key" : value || "—"
+                }
+              >
+                {isEmptyDob ? "Not in sheet" : value || "—"}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
     </section>
   );

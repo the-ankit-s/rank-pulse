@@ -217,5 +217,14 @@ export const submissionOutcomeSchema = z.object({
   detailsUnchanged: z.boolean().optional(),
   savedDetails: profileDetailsSnapshotSchema.optional(),
   requestedDetails: profileDetailsSnapshotSchema.optional(),
+  autoLinkStatus: z
+    .enum([
+      "LINKED",
+      "ALREADY_OWNED",
+      "SKIPPED_OTHER_OWNER",
+      "SKIPPED_PASSCODE",
+      "SKIPPED_SUSPICIOUS",
+    ])
+    .optional(),
 });
 export type SubmissionOutcome = z.infer<typeof submissionOutcomeSchema>;

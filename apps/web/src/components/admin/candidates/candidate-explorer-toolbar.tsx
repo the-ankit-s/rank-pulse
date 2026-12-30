@@ -43,6 +43,7 @@ export interface CandidateFilterState {
   regionCode: string;
   paperLanguage: string;
   status: string;
+  claimStatus: string;
   sourceType: string;
   minRawScore: string;
   maxRawScore: string;
@@ -108,6 +109,7 @@ export function CandidateExplorerToolbar({
     filters.regionCode,
     filters.paperLanguage,
     filters.status,
+    filters.claimStatus,
     filters.sourceType,
     filters.minRawScore,
     filters.maxRawScore,
@@ -196,10 +198,14 @@ export function CandidateExplorerToolbar({
               key: "all",
               label: "All",
               active:
-                !filters.status && !filters.sourceType && !filters.hasFinalDiff,
+                !filters.status &&
+                !filters.claimStatus &&
+                !filters.sourceType &&
+                !filters.hasFinalDiff,
               onClick: () =>
                 onFilterChange({
                   status: "",
+                  claimStatus: "",
                   sourceType: "",
                   hasFinalDiff: "",
                 }),
@@ -248,6 +254,26 @@ export function CandidateExplorerToolbar({
                 onFilterChange({
                   sourceType:
                     filters.sourceType === "HTML_UPLOAD" ? "" : "HTML_UPLOAD",
+                }),
+            },
+            {
+              key: "claimed",
+              label: "Claimed",
+              active: filters.claimStatus === "CLAIMED",
+              onClick: () =>
+                onFilterChange({
+                  claimStatus:
+                    filters.claimStatus === "CLAIMED" ? "" : "CLAIMED",
+                }),
+            },
+            {
+              key: "unclaimed",
+              label: "Unclaimed",
+              active: filters.claimStatus === "UNCLAIMED",
+              onClick: () =>
+                onFilterChange({
+                  claimStatus:
+                    filters.claimStatus === "UNCLAIMED" ? "" : "UNCLAIMED",
                 }),
             },
           ] as const

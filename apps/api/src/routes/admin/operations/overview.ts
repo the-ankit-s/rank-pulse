@@ -67,6 +67,9 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
         objectionsPreviewRows,
         failedCapturesPreviewRows,
         profileChangesPreviewRows,
+        registeredUsersCountRows,
+        claims24hRows,
+        blockedClaimsPreviewRows,
         recentAuditRows,
         parseWindow,
       ] = await Promise.all([
@@ -75,6 +78,8 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
             activeCount: sql<number>`count(*) filter (where ${schema.submissions.isQuarantined} = false and ${schema.submissions.isPartial} = false)::int`,
             partialCount: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = true)::int`,
             quarantinedCount: sql<number>`count(*) filter (where ${schema.submissions.isQuarantined} = true)::int`,
+            claimedCount: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = false and ${schema.submissions.userId} is not null)::int`,
+            unclaimedCount: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = false and ${schema.submissions.userId} is null)::int`,
             totalCount: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = false)::int`,
             last5m: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = false and ${schema.submissions.createdAt} >= now() - interval '5 minutes')::int`,
             last15m: sql<number>`count(*) filter (where ${schema.submissions.isPartial} = false and ${schema.submissions.createdAt} >= now() - interval '15 minutes')::int`,
@@ -294,6 +299,32 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
               .orderBy(desc(schema.profileChangeRequests.createdAt))
               .limit(5)
           : Promise.resolve([]),
+        db.select({ count: sql<number>`count(*)::int` }).from(schema.user),
+        db
+          .select({
+            claims24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.action} in ('USER_CLAIMED_SUBMISSION', 'USER_AUTO_CLAIMED_SUBMISSION'))::int`,
+            blockedClaims24hCount: sql<number>`count(*) filter (where ${schema.auditLogs.action} = 'USER_CLAIM_BLOCKED_SUSPICIOUS')::int`,
+          })
+          .from(schema.auditLogs)
+          .where(
+            sql`${schema.auditLogs.createdAt} >= now() - interval '24 hours'`,
+          ),
+        db
+          .select({
+            id: schema.auditLogs.id,
+            actorEmail: schema.user.email,
+            targetId: schema.auditLogs.targetId,
+            afterJson: schema.auditLogs.afterJson,
+            createdAt: schema.auditLogs.createdAt,
+          })
+          .from(schema.auditLogs)
+          .leftJoin(
+            schema.user,
+            eq(schema.auditLogs.actorUserId, schema.user.id),
+          )
+          .where(eq(schema.auditLogs.action, "USER_CLAIM_BLOCKED_SUSPICIOUS"))
+          .orderBy(desc(schema.auditLogs.createdAt))
+          .limit(5),
         db
           .select({
             id: schema.auditLogs.id,
@@ -317,6 +348,8 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
         activeCount: 0,
         partialCount: 0,
         quarantinedCount: 0,
+        claimedCount: 0,
+        unclaimedCount: 0,
         totalCount: 0,
         last5m: 0,
         last15m: 0,
@@ -325,8 +358,36 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
         activeCount: rawCounts.activeCount,
         partialCount: rawCounts.partialCount,
         quarantinedCount: rawCounts.quarantinedCount,
+        claimedCount: rawCounts.claimedCount,
+        unclaimedCount: rawCounts.unclaimedCount,
         totalCount: rawCounts.totalCount,
       };
+      const registeredUsersCount = registeredUsersCountRows[0]?.count ?? 0;
+      const claims24hCount = claims24hRows[0]?.claims24hCount ?? 0;
+      const blockedClaims24hCount =
+        claims24hRows[0]?.blockedClaims24hCount ?? 0;
+      const blockedClaimsPreview = blockedClaimsPreviewRows.map((row) => {
+        const after = (row.afterJson ?? {}) as Record<string, unknown>;
+        return {
+          id: row.id,
+          actorEmail: row.actorEmail ?? null,
+          targetId: row.targetId,
+          riskScore:
+            typeof after.riskScore === "number" ? after.riskScore : null,
+          riskSignals: Array.isArray(after.riskSignals)
+            ? after.riskSignals.filter(
+                (s): s is string => typeof s === "string",
+              )
+            : [],
+          source:
+            typeof after.source === "string"
+              ? after.source
+              : typeof after.claimMethod === "string"
+                ? after.claimMethod
+                : null,
+          createdAt: row.createdAt.toISOString(),
+        };
+      });
       const velocityBuckets = fillHourlyVelocityBuckets(
         velocityBucketsRows,
         Date.now(),
@@ -383,12 +444,16 @@ export const adminOverviewRouter = new Hono<{ Variables: AuthVariables }>()
           discoveryPendingCount,
           discoveryNewCount,
           openBreakersCount,
+          registeredUsersCount,
+          claims24hCount,
+          blockedClaims24hCount,
         },
         needsAttention: {
           quarantine: quarantinePreviewRows,
           objections: objectionsPreviewRows,
           failedCaptures: failedCapturesPreviewRows,
           profileChanges: profileChangesPreviewRows,
+          blockedClaims: blockedClaimsPreview,
         },
         recentAuditLogs: recentAuditRows,
       });

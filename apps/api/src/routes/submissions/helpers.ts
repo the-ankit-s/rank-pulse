@@ -7,6 +7,10 @@ import type {
   VerticalCategory,
 } from "@repo/shared";
 import { env } from "../../env";
+import {
+  checkExamIdentityMatch,
+  findMatchingActiveCycle,
+} from "../../ingestion/scoring/exam-identity";
 import { recordParseAttempt } from "../../ingestion/scoring/failure-tracker";
 import { persistParsedSubmission } from "../../ingestion/worker/persist";
 import { getDb, schema } from "../../lib/infra/db";
@@ -243,6 +247,29 @@ export async function ingestHtml(
     failed: false,
     thresholdPct: context.parseFailureThresholdPct,
   });
+
+  const identityCheck = checkExamIdentityMatch({
+    cycleSlug: context.slug,
+    cycleName: context.name,
+    url: meta.sourceUrl ?? null,
+    examSubject: parsed.metadata.examSubject,
+    examMatch: matchedProfile.integrity?.examMatch,
+  });
+  if (!identityCheck.ok) {
+    const suggestedCycle = await findMatchingActiveCycle(
+      identityCheck.detectedFamily,
+      meta.examCycleId,
+    );
+    return {
+      ok: false,
+      status: 422,
+      body: {
+        error: identityCheck.reason,
+        code: identityCheck.code,
+        suggestedCycle,
+      },
+    };
+  }
 
   const fullRawHtml =
     additionalHtmlPages.length > 0

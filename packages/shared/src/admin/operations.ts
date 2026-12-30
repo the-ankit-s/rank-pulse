@@ -27,6 +27,7 @@ export const AUDIT_LOG_CATEGORIES = [
   "CONFIG",
   "DESTRUCTIVE",
   "MODERATION",
+  "SECURITY",
   "EXPORTS",
 ] as const;
 export const auditLogCategorySchema = z.enum(AUDIT_LOG_CATEGORIES);
@@ -64,6 +65,7 @@ export interface AuditLogFacetsResponse {
   last24hCount: number;
   destructive24hCount: number;
   exports24hCount: number;
+  blockedClaims24hCount: number;
   activeActors24hCount: number;
   categoryCounts: Record<AuditLogCategory, number>;
 }

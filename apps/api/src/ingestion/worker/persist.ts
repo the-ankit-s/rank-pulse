@@ -12,6 +12,12 @@ import { env } from "../../env";
 import { profileDetailsDiffer } from "../../lib/domain/histogram-shift";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
 import { computeCandidateKey } from "../../lib/security/candidate-key";
+import {
+  evaluateClaimRisk,
+  getFailedClaimAttempts,
+  getRecentSuccessfulClaims,
+  recordSuccessfulClaim,
+} from "../../lib/security/claim-risk";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
@@ -27,6 +33,168 @@ import { getParseFailureWindowStats } from "../scoring/failure-tracker";
 import { evaluateQuarantine } from "../scoring/quarantine";
 import { parseDobToDate } from "../scoring/retry-parse";
 import { scoreParsedQuestions } from "../scoring/scoring";
+
+type DbTx = Parameters<
+  Parameters<NonNullable<ReturnType<typeof getDb>>["transaction"]>[0]
+>[0];
+
+function toAuditActorRole(
+  role: string | null | undefined,
+): "SUPER_ADMIN" | "KEY_MODERATOR" | "SUPPORT" {
+  if (role === "SUPER_ADMIN") return "SUPER_ADMIN";
+  if (role === "KEY_MODERATOR") return "KEY_MODERATOR";
+  return "SUPPORT";
+}
+
+function dateToIso(d: Date | null | undefined): string | null {
+  return d ? d.toISOString().slice(0, 10) : null;
+}
+
+async function loadPastOwnedSummaries(tx: DbTx, userId: string) {
+  const rows = await tx
+    .select({
+      examCycleId: schema.submissions.examCycleId,
+      candidateKey: schema.submissions.candidateKey,
+      candidateName: schema.submissions.candidateName,
+      dob: schema.submissions.dob,
+      gender: schema.submissions.gender,
+      verticalCategory: schema.submissions.verticalCategory,
+    })
+    .from(schema.submissions)
+    .where(
+      and(
+        eq(schema.submissions.userId, userId),
+        eq(schema.submissions.isVerified, true),
+        eq(schema.submissions.isQuarantined, false),
+      ),
+    );
+  return rows.map((r) => ({
+    examCycleId: r.examCycleId,
+    candidateKey: r.candidateKey,
+    candidateName: r.candidateName,
+    dobIso: dateToIso(r.dob),
+    gender: r.gender,
+    verticalCategory: r.verticalCategory,
+  }));
+}
+
+async function trySafeAutoLinkInTx(params: {
+  tx: DbTx;
+  submissionId: string;
+  examCycleId: string;
+  candidateKey: string | null;
+  userId: string | null | undefined;
+  candidateName: string;
+  dobIso: string | null;
+  gender: string;
+  verticalCategory: string;
+  existingUserId: string | null;
+  existingPasswordHash: string | null;
+  providedPasswordMatches?: boolean;
+  recentFailedAttempts: number;
+  recentSuccessfulClaims: number;
+}): Promise<{
+  status: NonNullable<SubmissionOutcome["autoLinkStatus"]> | undefined;
+  recordSuccessForUserId?: string;
+}> {
+  if (!params.userId) return { status: undefined };
+  if (params.existingUserId === params.userId) {
+    return { status: "ALREADY_OWNED" };
+  }
+  if (params.existingUserId && params.existingUserId !== params.userId) {
+    return { status: "SKIPPED_OTHER_OWNER" };
+  }
+
+  const [userRow] = await params.tx
+    .select({ name: schema.user.name, role: schema.user.role })
+    .from(schema.user)
+    .where(eq(schema.user.id, params.userId))
+    .limit(1);
+  if (!userRow) return { status: undefined };
+
+  const pastOwned = await loadPastOwnedSummaries(params.tx, params.userId);
+  const risk = evaluateClaimRisk({
+    isAdminBypass: userRow.role === "SUPER_ADMIN",
+    accountName: userRow.name,
+    target: {
+      examCycleId: params.examCycleId,
+      candidateKey: params.candidateKey,
+      candidateName: params.candidateName,
+      dobIso: params.dobIso,
+      gender: params.gender,
+      verticalCategory: params.verticalCategory,
+      hasExistingPasscode: Boolean(params.existingPasswordHash),
+    },
+    providedPasscodeVerified: params.providedPasswordMatches ?? false,
+    pastOwned,
+    recentFailedAttempts: params.recentFailedAttempts,
+    recentSuccessfulClaims: params.recentSuccessfulClaims,
+  });
+
+  if (risk.verdict === "BLOCK") {
+    await params.tx.insert(schema.auditLogs).values({
+      actorUserId: params.userId,
+      actorRole: toAuditActorRole(userRow.role),
+      action: "USER_CLAIM_BLOCKED_SUSPICIOUS",
+      targetType: "submission",
+      targetId: params.submissionId,
+      beforeJson: { userId: null },
+      afterJson: {
+        userId: params.userId,
+        source: "auto-link",
+        riskScore: risk.score,
+        riskSignals: risk.signals,
+      },
+    });
+    return {
+      status: risk.signals.includes("EXISTING_PASSCODE_SET")
+        ? "SKIPPED_PASSCODE"
+        : "SKIPPED_SUSPICIOUS",
+    };
+  }
+
+  const updated = await params.tx
+    .update(schema.submissions)
+    .set({ userId: params.userId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.submissions.id, params.submissionId),
+        sql`${schema.submissions.userId} IS NULL`,
+      ),
+    )
+    .returning({ id: schema.submissions.id });
+
+  if (updated.length === 0) {
+    const [current] = await params.tx
+      .select({ userId: schema.submissions.userId })
+      .from(schema.submissions)
+      .where(eq(schema.submissions.id, params.submissionId))
+      .limit(1);
+    return {
+      status:
+        current?.userId === params.userId
+          ? "ALREADY_OWNED"
+          : "SKIPPED_OTHER_OWNER",
+    };
+  }
+
+  await params.tx.insert(schema.auditLogs).values({
+    actorUserId: params.userId,
+    actorRole: toAuditActorRole(userRow.role),
+    action: "USER_AUTO_CLAIMED_SUBMISSION",
+    targetType: "submission",
+    targetId: params.submissionId,
+    beforeJson: { userId: null },
+    afterJson: {
+      userId: params.userId,
+      source: "auto-link",
+      riskScore: risk.score,
+      riskSignals: risk.signals,
+    },
+  });
+
+  return { status: "LINKED", recordSuccessForUserId: params.userId };
+}
 
 export async function persistParsedSubmission(params: {
   examCycleId: string;
@@ -107,6 +275,8 @@ export async function persistParsedSubmission(params: {
   let quarantineId: string | null = null;
   let histogramIncremented = false;
   let detailsUnchanged = false;
+  let autoLinkStatus: SubmissionOutcome["autoLinkStatus"];
+  let recordSuccessForUserId: string | undefined;
   let savedDetails:
     | {
         verticalCategory: VerticalCategory;
@@ -157,6 +327,15 @@ export async function persistParsedSubmission(params: {
   }
 
   if (db) {
+    const [recentFailedAttempts, recentSuccessfulClaims] = params.userId
+      ? await Promise.all([
+          getFailedClaimAttempts(params.userId),
+          getRecentSuccessfulClaims(params.userId),
+        ])
+      : [0, 0];
+    const targetDobDate = parseDobToDate(params.parsed.metadata.dob);
+    const targetDobIso = dateToIso(targetDobDate);
+
     await db.transaction(async (tx) => {
       let targetSubId: string | null = null;
       let isUpgrade = false;
@@ -164,7 +343,15 @@ export async function persistParsedSubmission(params: {
       if (params.upgradeSubmissionId) {
         // Guard against duplicate verified-complete row for the same candidateKey.
         const [existingVerified] = await tx
-          .select({ id: schema.submissions.id })
+          .select({
+            id: schema.submissions.id,
+            userId: schema.submissions.userId,
+            passwordHash: schema.submissions.passwordHash,
+            candidateName: schema.submissions.candidateName,
+            dob: schema.submissions.dob,
+            gender: schema.submissions.gender,
+            verticalCategory: schema.submissions.verticalCategory,
+          })
           .from(schema.submissions)
           .where(
             and(
@@ -181,8 +368,34 @@ export async function persistParsedSubmission(params: {
           existingVerified.id !== params.upgradeSubmissionId
         ) {
           submissionId = existingVerified.id;
+          const linkRes = await trySafeAutoLinkInTx({
+            tx,
+            submissionId: existingVerified.id,
+            examCycleId: params.examCycleId,
+            candidateKey,
+            userId: params.userId,
+            candidateName: existingVerified.candidateName,
+            dobIso: dateToIso(existingVerified.dob),
+            gender: existingVerified.gender,
+            verticalCategory: existingVerified.verticalCategory,
+            existingUserId: existingVerified.userId,
+            existingPasswordHash: existingVerified.passwordHash,
+            recentFailedAttempts,
+            recentSuccessfulClaims,
+          });
+          autoLinkStatus = linkRes.status;
+          recordSuccessForUserId = linkRes.recordSuccessForUserId;
           return;
         }
+
+        const [preUpgrade] = await tx
+          .select({
+            userId: schema.submissions.userId,
+            passwordHash: schema.submissions.passwordHash,
+          })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.id, params.upgradeSubmissionId))
+          .limit(1);
 
         const [upgraded] = await tx
           .update(schema.submissions)
@@ -191,7 +404,7 @@ export async function persistParsedSubmission(params: {
             candidateKey,
             passwordHash: params.passwordHash ?? undefined,
             candidateName: params.parsed.metadata.candidateName,
-            dob: parseDobToDate(params.parsed.metadata.dob),
+            dob: targetDobDate,
             examDate: parseDobToDate(params.parsed.metadata.examDate),
             examTime: params.parsed.metadata.examTime,
             shiftKey,
@@ -218,6 +431,25 @@ export async function persistParsedSubmission(params: {
         if (upgraded?.id) {
           targetSubId = upgraded.id;
           isUpgrade = true;
+          if (!quarantineEval.quarantined) {
+            const linkRes = await trySafeAutoLinkInTx({
+              tx,
+              submissionId: upgraded.id,
+              examCycleId: params.examCycleId,
+              candidateKey,
+              userId: params.userId,
+              candidateName: params.parsed.metadata.candidateName,
+              dobIso: targetDobIso,
+              gender: params.gender,
+              verticalCategory: params.verticalCategory,
+              existingUserId: preUpgrade?.userId ?? null,
+              existingPasswordHash: preUpgrade?.passwordHash ?? null,
+              recentFailedAttempts,
+              recentSuccessfulClaims,
+            });
+            autoLinkStatus = linkRes.status;
+            recordSuccessForUserId = linkRes.recordSuccessForUserId;
+          }
         }
       }
 
@@ -228,7 +460,15 @@ export async function persistParsedSubmission(params: {
         // - Completing a verified URL when only an unverified HTML fallback exists upgrades it in place.
         if (!quarantineEval.quarantined && !params.isVerified) {
           const [existingVerified] = await tx
-            .select({ id: schema.submissions.id })
+            .select({
+              id: schema.submissions.id,
+              userId: schema.submissions.userId,
+              passwordHash: schema.submissions.passwordHash,
+              candidateName: schema.submissions.candidateName,
+              dob: schema.submissions.dob,
+              gender: schema.submissions.gender,
+              verticalCategory: schema.submissions.verticalCategory,
+            })
             .from(schema.submissions)
             .where(
               and(
@@ -241,11 +481,32 @@ export async function persistParsedSubmission(params: {
             .limit(1);
           if (existingVerified?.id) {
             submissionId = existingVerified.id;
+            const linkRes = await trySafeAutoLinkInTx({
+              tx,
+              submissionId: existingVerified.id,
+              examCycleId: params.examCycleId,
+              candidateKey,
+              userId: params.userId,
+              candidateName: existingVerified.candidateName,
+              dobIso: dateToIso(existingVerified.dob),
+              gender: existingVerified.gender,
+              verticalCategory: existingVerified.verticalCategory,
+              existingUserId: existingVerified.userId,
+              existingPasswordHash: existingVerified.passwordHash,
+              recentFailedAttempts,
+              recentSuccessfulClaims,
+            });
+            autoLinkStatus = linkRes.status;
+            recordSuccessForUserId = linkRes.recordSuccessForUserId;
             return;
           }
 
           const [existingUnverified] = await tx
-            .select({ id: schema.submissions.id })
+            .select({
+              id: schema.submissions.id,
+              userId: schema.submissions.userId,
+              passwordHash: schema.submissions.passwordHash,
+            })
             .from(schema.submissions)
             .where(
               and(
@@ -264,7 +525,7 @@ export async function persistParsedSubmission(params: {
               .update(schema.submissions)
               .set({
                 candidateName: params.parsed.metadata.candidateName,
-                dob: parseDobToDate(params.parsed.metadata.dob),
+                dob: targetDobDate,
                 examDate: parseDobToDate(params.parsed.metadata.examDate),
                 examTime: params.parsed.metadata.examTime,
                 shiftKey,
@@ -292,12 +553,33 @@ export async function persistParsedSubmission(params: {
             if (refreshed?.id) {
               targetSubId = refreshed.id;
               isUpgrade = true;
+              const linkRes = await trySafeAutoLinkInTx({
+                tx,
+                submissionId: refreshed.id,
+                examCycleId: params.examCycleId,
+                candidateKey,
+                userId: params.userId,
+                candidateName: params.parsed.metadata.candidateName,
+                dobIso: targetDobIso,
+                gender: params.gender,
+                verticalCategory: params.verticalCategory,
+                existingUserId: existingUnverified.userId,
+                existingPasswordHash: existingUnverified.passwordHash,
+                recentFailedAttempts,
+                recentSuccessfulClaims,
+              });
+              autoLinkStatus = linkRes.status;
+              recordSuccessForUserId = linkRes.recordSuccessForUserId;
             }
           }
         } else if (!quarantineEval.quarantined && params.isVerified) {
           const [existingVerified] = await tx
             .select({
               id: schema.submissions.id,
+              userId: schema.submissions.userId,
+              passwordHash: schema.submissions.passwordHash,
+              candidateName: schema.submissions.candidateName,
+              dob: schema.submissions.dob,
               verticalCategory: schema.submissions.verticalCategory,
               horizontalCategory: schema.submissions.horizontalCategory,
               gender: schema.submissions.gender,
@@ -331,14 +613,35 @@ export async function persistParsedSubmission(params: {
               detailsUnchanged = true;
               savedDetails = existingSnap;
             }
+            const linkRes = await trySafeAutoLinkInTx({
+              tx,
+              submissionId: existingVerified.id,
+              examCycleId: params.examCycleId,
+              candidateKey,
+              userId: params.userId,
+              candidateName: existingVerified.candidateName,
+              dobIso: dateToIso(existingVerified.dob),
+              gender: existingVerified.gender,
+              verticalCategory: existingVerified.verticalCategory,
+              existingUserId: existingVerified.userId,
+              existingPasswordHash: existingVerified.passwordHash,
+              recentFailedAttempts,
+              recentSuccessfulClaims,
+            });
+            autoLinkStatus = linkRes.status;
+            recordSuccessForUserId = linkRes.recordSuccessForUserId;
             return;
           }
 
           const [existingHtmlFallback] = await tx
             .select({
               id: schema.submissions.id,
+              userId: schema.submissions.userId,
+              passwordHash: schema.submissions.passwordHash,
               regionCode: schema.submissions.regionCode,
               extraFields: schema.submissions.extraFields,
+              gender: schema.submissions.gender,
+              verticalCategory: schema.submissions.verticalCategory,
             })
             .from(schema.submissions)
             .where(
@@ -358,7 +661,7 @@ export async function persistParsedSubmission(params: {
               .update(schema.submissions)
               .set({
                 candidateName: params.parsed.metadata.candidateName,
-                dob: parseDobToDate(params.parsed.metadata.dob),
+                dob: targetDobDate,
                 examDate: parseDobToDate(params.parsed.metadata.examDate),
                 examTime: params.parsed.metadata.examTime,
                 shiftKey,
@@ -394,22 +697,84 @@ export async function persistParsedSubmission(params: {
             if (promoted?.id) {
               targetSubId = promoted.id;
               isUpgrade = true;
+              const linkRes = await trySafeAutoLinkInTx({
+                tx,
+                submissionId: promoted.id,
+                examCycleId: params.examCycleId,
+                candidateKey,
+                userId: params.userId,
+                candidateName: params.parsed.metadata.candidateName,
+                dobIso: targetDobIso,
+                gender: existingHtmlFallback.gender,
+                verticalCategory: existingHtmlFallback.verticalCategory,
+                existingUserId: existingHtmlFallback.userId,
+                existingPasswordHash: existingHtmlFallback.passwordHash,
+                recentFailedAttempts,
+                recentSuccessfulClaims,
+              });
+              autoLinkStatus = linkRes.status;
+              recordSuccessForUserId = linkRes.recordSuccessForUserId;
             }
           }
         }
       }
 
       if (!targetSubId) {
+        let insertUserId: string | null = params.userId ?? null;
+        let newInsertRisk: {
+          verdict: "ALLOW" | "WARN" | "BLOCK";
+          score: number;
+          signals: string[];
+          actorRole: "SUPER_ADMIN" | "KEY_MODERATOR" | "SUPPORT";
+        } | null = null;
+
+        if (params.userId && !quarantineEval.quarantined) {
+          const [userRow] = await tx
+            .select({ name: schema.user.name, role: schema.user.role })
+            .from(schema.user)
+            .where(eq(schema.user.id, params.userId))
+            .limit(1);
+          if (userRow) {
+            const pastOwned = await loadPastOwnedSummaries(tx, params.userId);
+            const risk = evaluateClaimRisk({
+              isAdminBypass: userRow.role === "SUPER_ADMIN",
+              accountName: userRow.name,
+              target: {
+                examCycleId: params.examCycleId,
+                candidateKey,
+                candidateName: params.parsed.metadata.candidateName,
+                dobIso: targetDobIso,
+                gender: params.gender,
+                verticalCategory: params.verticalCategory,
+                hasExistingPasscode: false,
+              },
+              providedPasscodeVerified: false,
+              pastOwned,
+              recentFailedAttempts,
+              recentSuccessfulClaims,
+            });
+            newInsertRisk = {
+              verdict: risk.verdict,
+              score: risk.score,
+              signals: risk.signals,
+              actorRole: toAuditActorRole(userRow.role),
+            };
+            if (risk.verdict === "BLOCK") {
+              insertUserId = null;
+            }
+          }
+        }
+
         const [inserted] = await tx
           .insert(schema.submissions)
           .values({
             examCycleId: params.examCycleId,
-            userId: params.userId ?? null,
+            userId: insertUserId,
             rollNumber: params.parsed.metadata.rollNumber,
             candidateKey,
             passwordHash: params.passwordHash,
             candidateName: params.parsed.metadata.candidateName,
-            dob: parseDobToDate(params.parsed.metadata.dob),
+            dob: targetDobDate,
             examDate: parseDobToDate(params.parsed.metadata.examDate),
             examTime: params.parsed.metadata.examTime,
             shiftKey,
@@ -442,6 +807,10 @@ export async function persistParsedSubmission(params: {
           const [existingSub] = await tx
             .select({
               id: schema.submissions.id,
+              userId: schema.submissions.userId,
+              passwordHash: schema.submissions.passwordHash,
+              candidateName: schema.submissions.candidateName,
+              dob: schema.submissions.dob,
               verticalCategory: schema.submissions.verticalCategory,
               horizontalCategory: schema.submissions.horizontalCategory,
               gender: schema.submissions.gender,
@@ -474,10 +843,63 @@ export async function persistParsedSubmission(params: {
               detailsUnchanged = true;
               savedDetails = existingSnap;
             }
+            const linkRes = await trySafeAutoLinkInTx({
+              tx,
+              submissionId: existingSub.id,
+              examCycleId: params.examCycleId,
+              candidateKey,
+              userId: params.userId,
+              candidateName: existingSub.candidateName,
+              dobIso: dateToIso(existingSub.dob),
+              gender: existingSub.gender,
+              verticalCategory: existingSub.verticalCategory,
+              existingUserId: existingSub.userId,
+              existingPasswordHash: existingSub.passwordHash,
+              recentFailedAttempts,
+              recentSuccessfulClaims,
+            });
+            autoLinkStatus = linkRes.status;
+            recordSuccessForUserId = linkRes.recordSuccessForUserId;
           }
           return;
         }
         targetSubId = inserted.id;
+        if (params.userId && newInsertRisk) {
+          if (newInsertRisk.verdict === "BLOCK") {
+            autoLinkStatus = "SKIPPED_SUSPICIOUS";
+            await tx.insert(schema.auditLogs).values({
+              actorUserId: params.userId,
+              actorRole: newInsertRisk.actorRole,
+              action: "USER_CLAIM_BLOCKED_SUSPICIOUS",
+              targetType: "submission",
+              targetId: inserted.id,
+              beforeJson: { userId: null },
+              afterJson: {
+                userId: params.userId,
+                source: "auto-link-new",
+                riskScore: newInsertRisk.score,
+                riskSignals: newInsertRisk.signals,
+              },
+            });
+          } else {
+            autoLinkStatus = "LINKED";
+            recordSuccessForUserId = params.userId;
+            await tx.insert(schema.auditLogs).values({
+              actorUserId: params.userId,
+              actorRole: newInsertRisk.actorRole,
+              action: "USER_AUTO_CLAIMED_SUBMISSION",
+              targetType: "submission",
+              targetId: inserted.id,
+              beforeJson: { userId: null },
+              afterJson: {
+                userId: params.userId,
+                source: "auto-link-new",
+                riskScore: newInsertRisk.score,
+                riskSignals: newInsertRisk.signals,
+              },
+            });
+          }
+        }
       }
 
       submissionId = targetSubId;
@@ -589,6 +1011,14 @@ export async function persistParsedSubmission(params: {
       }
     });
 
+    if (recordSuccessForUserId) {
+      try {
+        await recordSuccessfulClaim(recordSuccessForUserId);
+      } catch (err) {
+        logger.warn({ err }, "Failed to update claim success velocity counter");
+      }
+    }
+
     if (histogramIncremented) {
       await publishCacheInvalidation(
         CACHE_INVALIDATION_CHANNELS.analytics,
@@ -637,6 +1067,7 @@ export async function persistParsedSubmission(params: {
     ...(detailsUnchanged
       ? { detailsUnchanged: true, savedDetails, requestedDetails }
       : {}),
+    ...(autoLinkStatus ? { autoLinkStatus } : {}),
   };
 }
 
@@ -717,10 +1148,38 @@ export async function upsertPartialSubmission(params: {
     }
 
     if (!subId) {
+      let partialUserId: string | null = params.waiter.userId ?? null;
+      if (partialUserId) {
+        const [u] = await tx
+          .select({ role: schema.user.role })
+          .from(schema.user)
+          .where(eq(schema.user.id, partialUserId))
+          .limit(1);
+        if (!u) {
+          partialUserId = null;
+        } else if (u.role !== "SUPER_ADMIN") {
+          const [sameCycleOtherRoll] = await tx
+            .select({ id: schema.submissions.id })
+            .from(schema.submissions)
+            .where(
+              and(
+                eq(schema.submissions.userId, partialUserId),
+                eq(schema.submissions.examCycleId, params.examCycleId),
+                eq(schema.submissions.isVerified, true),
+                eq(schema.submissions.isQuarantined, false),
+                sql`${schema.submissions.candidateKey} <> ${candidateKey}`,
+              ),
+            )
+            .limit(1);
+          if (sameCycleOtherRoll) partialUserId = null;
+        }
+      }
+
       const [inserted] = await tx
         .insert(schema.submissions)
         .values({
           examCycleId: params.examCycleId,
+          userId: partialUserId,
           rollNumber: params.parsed.metadata.rollNumber,
           candidateKey,
           passwordHash: params.waiter.passwordHash,

@@ -33,6 +33,11 @@ export const candidatesAdminApi = {
       `/api/admin/candidates/${id}/reset-passcode`,
       { method: "POST", body: { reason } },
     ),
+  unclaimCandidate: (id: string, reason: string) =>
+    apiHttp<{ id: string; unclaimed: boolean; previousUserId: string }>(
+      `/api/admin/candidates/${id}/unclaim`,
+      { method: "POST", body: { reason } },
+    ),
   updateCandidateProfile: (id: string, body: CandidateProfileUpdateInput) =>
     apiHttp<{ candidate: CandidateLookupRow }>(
       `/api/admin/candidates/${id}/profile`,

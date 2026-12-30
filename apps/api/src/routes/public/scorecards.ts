@@ -28,7 +28,10 @@ import {
   getCachedParserMeta,
 } from "./cache";
 
-export async function buildSafeSharedSummary(token: string) {
+export async function buildSafeSharedSummary(
+  token: string,
+  viewerUserId?: string | null,
+) {
   const verified = verifyShareToken(token);
   if (!verified) return null;
 
@@ -41,6 +44,7 @@ export async function buildSafeSharedSummary(token: string) {
     .select({
       id: schema.submissions.id,
       examCycleId: schema.submissions.examCycleId,
+      userId: schema.submissions.userId,
       candidateName: schema.submissions.candidateName,
       shiftKey: schema.submissions.shiftKey,
       verticalCategory: schema.submissions.verticalCategory,
@@ -119,8 +123,18 @@ export async function buildSafeSharedSummary(token: string) {
     (s) => s.shiftKey === submission.shiftKey,
   );
 
+  const isClaimed = Boolean(submission.userId);
+  const isOwner = Boolean(
+    viewerUserId && submission.userId && viewerUserId === submission.userId,
+  );
+
   return {
     token,
+    viewerAccess: {
+      isClaimed,
+      isOwner,
+      ownerSubmissionId: isOwner ? submission.id : null,
+    },
     examCycle: {
       id: cycle.id,
       slug: cycle.slug,
@@ -601,7 +615,9 @@ export const publicScorecardsRouter = new Hono()
       examCycle: cycle,
       submission: {
         submissionId: submission.id,
-        shareToken: canViewUnmasked ? signShareToken(submission.id) : null,
+        shareToken: submission.isQuarantined
+          ? null
+          : signShareToken(submission.id),
         isQuarantined: submission.isQuarantined,
         isVerified: submission.isVerified,
         isPartial: submission.isPartial,
@@ -725,11 +741,12 @@ export const publicScorecardsRouter = new Hono()
       return c.json({ error: "Database is not configured" }, 503);
     }
     const token = c.req.param("token");
-    const summary = await buildSafeSharedSummary(token);
+    const viewer = await getOptionalSessionUser(c);
+    const summary = await buildSafeSharedSummary(token, viewer?.id ?? null);
     if (!summary) {
       return c.json({ error: "Shared scorecard not found or invalid" }, 404);
     }
-    c.header("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+    c.header("Cache-Control", "private, no-store");
     c.header("X-Content-Type-Options", "nosniff");
     return c.json(summary);
   });

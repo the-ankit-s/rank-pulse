@@ -1,4 +1,5 @@
 import type {
+  AdminSecurityPostureDto,
   AttendanceBatchInput,
   AuditLogFacetsResponse,
   AuditLogQuery,
@@ -226,7 +227,10 @@ export const operationsAdminApi = {
       body: botToken ? { botToken } : {},
     }),
   getRuntimeSettings: () =>
-    apiHttp<{ settings: RuntimeSettingsDto }>("/api/admin/runtime-settings"),
+    apiHttp<{
+      settings: RuntimeSettingsDto;
+      securityPosture?: AdminSecurityPostureDto;
+    }>("/api/admin/runtime-settings"),
   updateRuntimeSettings: (body: RuntimeSettingsUpdateInput) =>
     apiHttp<{ settings: RuntimeSettingsDto }>("/api/admin/runtime-settings", {
       method: "PATCH",

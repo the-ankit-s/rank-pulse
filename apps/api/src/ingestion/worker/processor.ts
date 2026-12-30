@@ -29,6 +29,7 @@ import {
   archiveFetchJobToDlq,
   classifyDlqFailureCategory,
 } from "../queue/dead-letter-admin";
+import { checkExamIdentityMatch } from "../scoring/exam-identity";
 import {
   applyRuntimeHostConfig,
   hostController,
@@ -610,6 +611,28 @@ export async function processSingleFetchJob(
         primarySubmissionId: nextSubmissionId,
       });
       return "requeued";
+    }
+
+    const identityCheck = checkExamIdentityMatch({
+      cycleSlug: context.slug,
+      cycleName: context.name,
+      url: job.canonicalUrl,
+      examSubject: parsed.metadata.examSubject,
+      examMatch: context.profile.integrity?.examMatch,
+    });
+    if (!identityCheck.ok) {
+      controller.recordSuccess(job.targetHost);
+      await failJobAttempt({
+        job,
+        errorMessage: identityCheck.reason,
+        errorCode: identityCheck.code,
+        nonTransient: true,
+        skipDlq: true,
+        partStates,
+        loadedParts,
+        totalParts,
+      });
+      return "failed";
     }
 
     const waiters = await db

@@ -766,6 +766,142 @@ export default function AdminCommandCenterPage() {
         compact={compact}
       />
 
+      {/* Accounts & Claim Security Strip */}
+      <Card className={cn(compact ? "p-3.5" : "p-4")}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-soft text-accent-text">
+              <UserCheck className="h-3.5 w-3.5" />
+            </span>
+            <div>
+              <h2 className="text-xs font-semibold text-foreground">
+                Accounts &amp; Claim Security
+              </h2>
+              <p className="text-[11px] text-muted-foreground">
+                Student ownership coverage and 24-hour fake-claim guard status
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/admin/users"
+              className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+            >
+              Users &amp; Claims
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+            <Link
+              href="/admin/audit?cat=SECURITY"
+              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+            >
+              Security logs
+              <ArrowRight className="h-3 w-3" />
+            </Link>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Link
+            href={`/admin/candidates${cycleSuffix ? `${cycleSuffix}&claimStatus=CLAIMED` : "?claimStatus=CLAIMED"}`}
+            className="rounded-xl border border-border bg-background/60 p-3 transition-colors hover:border-accent-border"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">
+              Claimed in Cycle
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
+              {overview
+                ? (overview.submissions.claimedCount ?? 0).toLocaleString()
+                : "—"}
+              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                / {overview ? overview.submissions.totalCount : "—"}
+              </span>
+            </p>
+            {overview && overview.submissions.totalCount > 0 && (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                <div
+                  className="h-full rounded-full bg-success transition-all"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        ((overview.submissions.claimedCount ?? 0) /
+                          overview.submissions.totalCount) *
+                          100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
+          </Link>
+
+          <Link
+            href="/admin/users"
+            className="rounded-xl border border-border bg-background/60 p-3 transition-colors hover:border-accent-border"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">
+              Registered Accounts
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
+              {overview
+                ? (overview.counts.registeredUsersCount ?? 0).toLocaleString()
+                : "—"}
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+              Google &amp; email accounts
+            </p>
+          </Link>
+
+          <Link
+            href="/admin/audit?cat=SECURITY&range=24H"
+            className="rounded-xl border border-border bg-background/60 p-3 transition-colors hover:border-accent-border"
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">
+              Claims (24h)
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-success-foreground">
+              {overview
+                ? (overview.counts.claims24hCount ?? 0).toLocaleString()
+                : "—"}
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+              Auto-linked &amp; manual claims
+            </p>
+          </Link>
+
+          <Link
+            href="/admin/audit?cat=SECURITY&range=24H"
+            className={cn(
+              "rounded-xl border p-3 transition-colors",
+              (overview?.counts.blockedClaims24hCount ?? 0) > 0
+                ? "border-danger-border bg-danger-soft/50 hover:border-danger"
+                : "border-border bg-background/60 hover:border-accent-border",
+            )}
+          >
+            <p className="text-[11px] font-medium text-muted-foreground">
+              Blocked Fake Claims (24h)
+            </p>
+            <p
+              className={cn(
+                "mt-1 text-xl font-bold tabular-nums",
+                (overview?.counts.blockedClaims24hCount ?? 0) > 0
+                  ? "text-danger-foreground"
+                  : "text-foreground",
+              )}
+            >
+              {overview
+                ? (overview.counts.blockedClaims24hCount ?? 0).toLocaleString()
+                : "—"}
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+              {overview && (overview.counts.blockedClaims24hCount ?? 0) > 0
+                ? "Review blocked signals"
+                : "No suspicious attempts"}
+            </p>
+          </Link>
+        </div>
+      </Card>
+
       {/* Merged System Health & Peak-Day Controls */}
       {canSeeModeration && (
         <SystemHealthPanel

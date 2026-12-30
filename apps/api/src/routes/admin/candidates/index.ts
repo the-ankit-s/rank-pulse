@@ -7,6 +7,7 @@ import {
   candidateProfileUpdateSchema,
   candidateQuarantineToggleSchema,
   candidateTagUpdateSchema,
+  candidateUnclaimSchema,
   formatDecimal,
   type ParsedQuestion,
   parseDecimal,
@@ -360,6 +361,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
         .select({
           id: schema.submissions.id,
           examCycleId: schema.submissions.examCycleId,
+          userId: schema.submissions.userId,
           rollNumber: schema.submissions.rollNumber,
           candidateName: schema.submissions.candidateName,
           dob: schema.submissions.dob,
@@ -769,7 +771,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
     requireRole("SUPER_ADMIN", "KEY_MODERATOR", "SUPPORT"),
     async (c) => {
       const id = c.req.param("id");
-      if (!uuidParamSchema.safeParse(id).success) {
+      if (!id || !uuidParamSchema.safeParse(id).success) {
         return c.json({ error: "Invalid submission UUID" }, 400);
       }
 
@@ -782,6 +784,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
         .select({
           id: schema.submissions.id,
           examCycleId: schema.submissions.examCycleId,
+          userId: schema.submissions.userId,
           rollNumber: schema.submissions.rollNumber,
           candidateName: schema.submissions.candidateName,
           dob: schema.submissions.dob,
@@ -963,6 +966,30 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
         };
       });
 
+      const ownerInfo = sub.userId
+        ? await (async () => {
+            const [uRow] = await db
+              .select({
+                id: schema.user.id,
+                name: schema.user.name,
+                email: schema.user.email,
+                role: schema.user.role,
+              })
+              .from(schema.user)
+              .where(eq(schema.user.id, sub.userId as string))
+              .limit(1);
+            if (!uRow) return null;
+            const accts = await db
+              .select({ providerId: schema.account.providerId })
+              .from(schema.account)
+              .where(eq(schema.account.userId, uRow.id));
+            return {
+              ...uRow,
+              providers: [...new Set(accts.map((a) => a.providerId))],
+            };
+          })()
+        : null;
+
       return c.json({
         candidate: {
           id: sub.id,
@@ -987,6 +1014,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
           hasPasscode: sub.hasPasscode,
           hasHtmlCapture: Boolean(sub.rawHtmlStorageKey),
           linkedQuarantineId: qIds[0] ?? null,
+          owner: ownerInfo,
           createdAt: sub.createdAt.toISOString(),
           updatedAt: sub.updatedAt.toISOString(),
         },
@@ -1009,7 +1037,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
     requireRole("KEY_MODERATOR", "SUPER_ADMIN"),
     async (c) => {
       const id = c.req.param("id");
-      if (!uuidParamSchema.safeParse(id).success) {
+      if (!id || !uuidParamSchema.safeParse(id).success) {
         return c.json({ error: "Invalid submission UUID" }, 400);
       }
 
@@ -1180,6 +1208,74 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
         return c.json(updated);
       },
     ),
+  )
+  // --- Unclaim candidate scorecard ownership (SUPER_ADMIN only, audited) ---
+  .post(
+    "/:id/unclaim",
+    requireRole("SUPER_ADMIN"),
+    defineHandler({ json: candidateUnclaimSchema })(async (c, { json }) => {
+      const id = c.req.param("id");
+      if (!id || !uuidParamSchema.safeParse(id).success) {
+        return c.json({ error: "Invalid submission UUID" }, 400);
+      }
+
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      const actor = getAuthUser(c);
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      const result = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({
+            id: schema.submissions.id,
+            userId: schema.submissions.userId,
+          })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.id, id))
+          .limit(1);
+
+        if (!existing) return { kind: "not_found" as const };
+        if (!existing.userId) return { kind: "already_unclaimed" as const };
+
+        await tx
+          .update(schema.submissions)
+          .set({ userId: null, updatedAt: new Date() })
+          .where(eq(schema.submissions.id, id));
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: actor.id,
+          actorRole: toAdminRole(actor.role),
+          action: "ADMIN_UNCLAIMED_SUBMISSION",
+          targetType: "submission",
+          targetId: id,
+          beforeJson: { userId: existing.userId },
+          afterJson: { userId: null, reason: json.reason },
+          requestId,
+        });
+
+        return {
+          kind: "unclaimed" as const,
+          id: existing.id,
+          previousUserId: existing.userId,
+        };
+      });
+
+      if (result.kind === "not_found") {
+        return c.json({ error: "Candidate submission not found" }, 404);
+      }
+      if (result.kind === "already_unclaimed") {
+        return c.json({ error: "Scorecard is already unclaimed." }, 409);
+      }
+
+      return c.json({
+        id: result.id,
+        unclaimed: true,
+        previousUserId: result.previousUserId,
+      });
+    }),
   )
   // --- Update candidate profile & exam extra fields ---
   .patch(
@@ -1444,7 +1540,7 @@ export const adminCandidatesRouter = new Hono<{ Variables: AuthVariables }>()
     requireRole("KEY_MODERATOR", "SUPER_ADMIN"),
     async (c) => {
       const id = c.req.param("id");
-      if (!uuidParamSchema.safeParse(id).success) {
+      if (!id || !uuidParamSchema.safeParse(id).success) {
         return c.json({ error: "Invalid submission UUID" }, 400);
       }
 

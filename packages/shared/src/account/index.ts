@@ -13,6 +13,7 @@ export const PUBLIC_HTML_UPLOAD_ENABLED = false;
 export const claimSubmissionInputSchema = z
   .object({
     sourceUrl: z.url().optional(),
+    enckey: z.string().trim().min(6).max(256).optional(),
     submissionId: z.uuid().optional(),
     password: z.string().min(1).max(200).optional(),
     examCycleId: z.uuid().optional(),
@@ -24,13 +25,23 @@ export const claimSubmissionInputSchema = z
   })
   .superRefine((data, ctx) => {
     const hasUrl = Boolean(data.sourceUrl);
-    const hasPasscode = Boolean(data.submissionId && data.password);
+    const hasEncKey = Boolean(data.enckey);
+    const hasPasscodeById = Boolean(data.submissionId && data.password);
+    const hasPasscodeByRoll = Boolean(
+      data.examCycleId && data.rollNumber && data.password,
+    );
     const hasRollDob = Boolean(data.examCycleId && data.rollNumber && data.dob);
-    if (!hasUrl && !hasPasscode && !hasRollDob) {
+    if (
+      !hasUrl &&
+      !hasEncKey &&
+      !hasPasscodeById &&
+      !hasPasscodeByRoll &&
+      !hasRollDob
+    ) {
       ctx.addIssue({
         code: "custom",
         message:
-          "Provide your official response-sheet URL, Scorecard ID + passcode, or Exam + Roll No. + Date of Birth.",
+          "Provide your official answer-key URL, enckey token, or Exam + Roll No. + passcode.",
       });
     }
   });
@@ -40,8 +51,11 @@ export const meProfileDtoSchema = z.object({
   id: z.string(),
   name: z.string(),
   email: z.string().email(),
+  image: z.string().nullable().default(null),
   role: z.string(),
   emailVerified: z.boolean(),
+  providers: z.array(z.string()).default([]),
+  hasPasswordAccount: z.boolean().default(false),
   createdAt: z.string(),
   stats: z.object({
     submissionsCount: z.number().int().nonnegative(),
@@ -62,8 +76,24 @@ export const meSubmissionSummaryDtoSchema = z.object({
   verticalCategory: z.string(),
   rawScore: z.string().nullable(),
   normalizedScore: z.string().nullable(),
+  accuracyPct: z.string().nullable().default(null),
+  rightCount: z.number().int().nonnegative().default(0),
+  wrongCount: z.number().int().nonnegative().default(0),
+  unattemptedCount: z.number().int().nonnegative().default(0),
+  overallAvgRaw: z.string().nullable().default(null),
+  shiftAvgRaw: z.string().nullable().default(null),
+  deltaVsOverallAvg: z.string().nullable().default(null),
+  strongestSubject: z
+    .object({ label: z.string(), delta: z.string() })
+    .nullable()
+    .default(null),
+  weakestSubject: z
+    .object({ label: z.string(), delta: z.string() })
+    .nullable()
+    .default(null),
   overallRank: z.number().int().positive().nullable(),
   overallTotal: z.number().int().nonnegative(),
+  overallPercentile: z.string().nullable().default(null),
   shiftRank: z.number().int().positive().nullable(),
   shiftTotal: z.number().int().nonnegative(),
   categoryRank: z.number().int().positive().nullable(),
@@ -72,6 +102,7 @@ export const meSubmissionSummaryDtoSchema = z.object({
   isQuarantined: z.boolean(),
   isPartial: z.boolean(),
   sourceType: z.string(),
+  hasSourceUrl: z.boolean().default(false),
   hasPasscode: z.boolean(),
   shareToken: z.string().nullable(),
   createdAt: z.string(),

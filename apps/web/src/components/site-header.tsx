@@ -6,24 +6,39 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Briefcase,
   Calculator,
+  ChevronDown,
+  ClipboardList,
+  FileCheck2,
   GitCompareArrows,
   HelpCircle,
   Home,
+  Link2,
   LogIn,
   LogOut,
   Menu,
   Shield,
+  ShieldCheck,
   User,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { ClaimScorecardDialog } from "@/components/auth/claim-scorecard-dialog";
 import { QuickAuthModal } from "@/components/auth/quick-auth-modal";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionTooltip } from "@/components/ui/action-tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { signOut, useSession } from "@/lib/auth-client";
+import { clearLocalScorecardPointers } from "@/lib/local-scorecard-storage";
 import { cn, interactivePressClass } from "@/lib/utils";
 
 /** Backwards-compatible export for any remaining shared imports. */
@@ -38,8 +53,20 @@ export function SiteHeader() {
   const isHome = pathname === "/";
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
+  const [avatarFailedSrc, setAvatarFailedSrc] = useState<string | null>(null);
   const { data: sessionData } = useSession();
   const signedInUser = sessionData?.user ?? null;
+  const avatarFailed = Boolean(
+    signedInUser?.image && avatarFailedSrc === signedInUser.image,
+  );
+  const userInitials =
+    (signedInUser?.name ?? signedInUser?.email ?? "U")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? "")
+      .join("") || "U";
   const isAdmin = Boolean(
     signedInUser?.role &&
       (ADMIN_ROLES as readonly string[]).includes(signedInUser.role),
@@ -47,6 +74,7 @@ export function SiteHeader() {
 
   const handleSignOut = async () => {
     await signOut();
+    clearLocalScorecardPointers();
     await queryClient.clear();
     setMobileMenuOpen(false);
     router.refresh();
@@ -172,36 +200,137 @@ export function SiteHeader() {
           </ActionTooltip>
 
           {signedInUser ? (
-            <ActionTooltip
-              content="Open your profile & saved scorecards"
-              side="bottom"
-            >
-              <Link
-                href="/profile"
-                className={cn(
-                  "hidden h-8 items-center gap-1.5 rounded-full bg-on-solid/15 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
-                  interactivePressClass,
-                  pathname === "/profile" &&
-                    "bg-accent text-accent-foreground ring-accent-border/60",
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Open account menu"
+                  className={cn(
+                    "hidden h-8 shrink-0 items-center gap-1.5 rounded-full bg-on-solid/15 pr-2.5 pl-1 text-xs leading-none font-semibold whitespace-nowrap text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
+                    interactivePressClass,
+                    pathname === "/profile" &&
+                      "bg-accent text-accent-foreground ring-accent-border/60",
+                  )}
+                >
+                  {signedInUser.image && !avatarFailed ? (
+                    <img
+                      src={signedInUser.image}
+                      alt={signedInUser.name || "Account"}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setAvatarFailedSrc(signedInUser.image ?? null)
+                      }
+                      className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-on-solid/30"
+                    />
+                  ) : (
+                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[10px] font-black text-accent-text">
+                      {userInitials}
+                    </span>
+                  )}
+                  <span className="max-w-[100px] truncate">
+                    {signedInUser.name || "Profile"}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-80" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60 rounded-xl">
+                <DropdownMenuLabel className="flex items-center gap-2.5 px-2.5 py-2 font-normal">
+                  {signedInUser.image && !avatarFailed ? (
+                    <img
+                      src={signedInUser.image}
+                      alt={signedInUser.name || "Account"}
+                      referrerPolicy="no-referrer"
+                      className="h-9 w-9 shrink-0 rounded-xl border border-border object-cover"
+                    />
+                  ) : (
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-xs font-extrabold text-accent-text">
+                      {userInitials}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-foreground">
+                      {signedInUser.name || "Student"}
+                    </p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {signedInUser.email}
+                    </p>
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  <Link href="/profile" className="flex items-center gap-2">
+                    <User className="h-3.5 w-3.5 text-muted-foreground" />
+                    My Profile
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link
+                    href="/profile?tab=scorecards"
+                    className="flex items-center gap-2"
+                  >
+                    <FileCheck2 className="h-3.5 w-3.5 text-muted-foreground" />
+                    My Scorecards
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    window.requestAnimationFrame(() => setClaimModalOpen(true));
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <Link2 className="h-3.5 w-3.5 text-accent" />
+                  Claim a Scorecard
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link
+                    href="/profile?tab=requests"
+                    className="flex items-center gap-2"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />
+                    Requests
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link
+                    href="/profile?tab=security"
+                    className="flex items-center gap-2"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                    Account &amp; Security
+                  </Link>
+                </DropdownMenuItem>
+                {isAdmin && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                      <Link href="/admin" className="flex items-center gap-2">
+                        <Shield className="h-3.5 w-3.5 text-accent" />
+                        Admin Console
+                      </Link>
+                    </DropdownMenuItem>
+                  </>
                 )}
-              >
-                <User className="h-3.5 w-3.5" />
-                <span className="max-w-[96px] truncate">
-                  {signedInUser.name || "Profile"}
-                </span>
-              </Link>
-            </ActionTooltip>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => void handleSignOut()}
+                  className="flex items-center gap-2 text-danger-text focus:text-danger-text"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : (
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
               className={cn(
-                "hidden h-8 items-center gap-1.5 rounded-full bg-on-solid/15 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
+                "hidden h-8 shrink-0 items-center gap-1.5 rounded-full bg-on-solid/15 px-3 text-xs leading-none font-semibold whitespace-nowrap text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
                 interactivePressClass,
               )}
             >
-              <LogIn className="h-3.5 w-3.5" />
-              Sign In
+              <LogIn className="h-3.5 w-3.5 shrink-0" />
+              <span>Sign In</span>
             </button>
           )}
 
@@ -278,6 +407,17 @@ export function SiteHeader() {
                           <User className="h-4 w-4 shrink-0" />
                           <span>My Profile</span>
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            setClaimModalOpen(true);
+                          }}
+                          className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-foreground transition-colors hover:bg-surface-muted"
+                        >
+                          <Link2 className="h-4 w-4 shrink-0 text-accent" />
+                          <span>Claim a Scorecard</span>
+                        </button>
                         {isAdmin && (
                           <Link
                             href="/admin"
@@ -328,6 +468,10 @@ export function SiteHeader() {
         open={authModalOpen}
         onOpenChange={setAuthModalOpen}
         nextPath={pathname}
+      />
+      <ClaimScorecardDialog
+        open={claimModalOpen}
+        onOpenChange={setClaimModalOpen}
       />
     </header>
   );

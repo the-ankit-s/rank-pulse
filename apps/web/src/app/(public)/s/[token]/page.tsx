@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   GitCompareArrows,
+  Share2,
   ShieldCheck,
   Target,
   XCircle,
@@ -12,6 +13,9 @@ import {
 import { MotionConfig, motion } from "motion/react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { toast } from "sonner";
+import { ClaimScorecardDialog } from "@/components/auth/claim-scorecard-dialog";
 import { shortenSubjectLabel } from "@/components/scorecard/scorecard-visual-math";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +26,23 @@ export default function SharedScorecardPage() {
   const params = useParams<{ token: string }>();
   const router = useRouter();
   const token = params?.token ?? "";
+  const [claimOpen, setClaimOpen] = useState(false);
 
-  const { data, isLoading, isError, error } = useQuery({
+  const handleShare = async () => {
+    const shareUrl = window.location.href;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success("Privacy-safe share link copied!");
+    } catch {
+      toast.error("Could not copy share link.");
+    }
+  };
+
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["public", "shared-scorecard", token],
     queryFn: () => publicApi.getSharedScorecard(token),
     enabled: Boolean(token),
+    staleTime: 0,
   });
 
   const handleCompareWithMine = () => {
@@ -75,7 +91,9 @@ export default function SharedScorecardPage() {
     );
   }
 
-  const { examCycle, candidate, score, ranks, subjects } = data;
+  const { examCycle, candidate, score, ranks, subjects, viewerAccess } = data;
+  const isClaimed = Boolean(viewerAccess?.isClaimed);
+  const isOwner = Boolean(viewerAccess?.isOwner);
   const maxMarks = Math.max(1, Number(examCycle.maxMarks) || 100);
   const rawPct = Math.max(
     0,
@@ -90,6 +108,44 @@ export default function SharedScorecardPage() {
         transition={{ duration: 0.3 }}
         className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6 sm:py-8"
       >
+        {/* Top contextual ownership banner:
+            - Owner: Open Full Scorecard
+            - Unclaimed: Claim Full Scorecard
+            - Claimed by someone else: hidden completely */}
+        {isOwner && viewerAccess?.ownerSubmissionId ? (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-success-border bg-success-soft/75 px-4 py-3 text-xs text-success-foreground">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
+              <span>This scorecard is linked to your account.</span>
+            </div>
+            <Button size="sm" asChild className="shrink-0">
+              <Link href={`/scorecard/${viewerAccess.ownerSubmissionId}`}>
+                Open Full Scorecard
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </div>
+        ) : !isClaimed ? (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-accent-border bg-accent-soft/60 px-4 py-3 text-xs text-accent-text">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="font-bold">Is this your scorecard?</p>
+              <p className="text-[11px] opacity-90">
+                Sign in and claim it with your saved link,{" "}
+                <code className="font-mono">enckey</code>, or passcode for full
+                details &amp; final key updates.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              className="shrink-0"
+              onClick={() => setClaimOpen(true)}
+            >
+              Claim Full Scorecard
+            </Button>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-soft px-3 py-1 text-[11px] font-semibold text-success-foreground">
             <ShieldCheck className="h-3.5 w-3.5" />
@@ -264,14 +320,23 @@ export default function SharedScorecardPage() {
         </Card>
 
         {/* Actions */}
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <div className="grid gap-2.5 sm:grid-cols-3">
           <Button
             type="button"
             className="h-10 w-full gap-2 font-bold"
             onClick={handleCompareWithMine}
           >
             <GitCompareArrows className="h-4 w-4" />
-            Compare with my scorecard
+            Compare with mine
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 w-full gap-2 font-bold"
+            onClick={() => void handleShare()}
+          >
+            <Share2 className="h-4 w-4" />
+            Share Preview
           </Button>
           <Button
             asChild
@@ -279,11 +344,23 @@ export default function SharedScorecardPage() {
             className="h-10 w-full gap-2 font-bold"
           >
             <Link href={`/exam/${examCycle.slug}`}>
-              Check your own marks
+              Check your marks
               <ArrowRight className="h-4 w-4" />
             </Link>
           </Button>
         </div>
+
+        <ClaimScorecardDialog
+          open={claimOpen}
+          onOpenChange={setClaimOpen}
+          examCycleId={examCycle.id}
+          examName={examCycle.name}
+          lockExamCycle
+          onClaimed={(subId) => {
+            void refetch();
+            router.push(`/scorecard/${subId}`);
+          }}
+        />
       </motion.main>
     </MotionConfig>
   );

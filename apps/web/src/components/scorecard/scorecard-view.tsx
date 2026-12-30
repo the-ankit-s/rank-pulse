@@ -21,6 +21,8 @@ import { useRouter } from "next/navigation";
 import { parseAsStringLiteral, useQueryState, useQueryStates } from "nuqs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ClaimScorecardDialog } from "@/components/auth/claim-scorecard-dialog";
+import { QuickAuthModal } from "@/components/auth/quick-auth-modal";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { BackLink } from "@/components/ui/back-link";
 import { Badge } from "@/components/ui/badge";
@@ -86,6 +88,8 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
       .withOptions({ shallow: true }),
   );
   const [changeDialogOpen, setChangeDialogOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [changeDraft, setChangeDraft] = useState<ProfileDetailsSnapshot | null>(
     null,
   );
@@ -161,9 +165,12 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
     }
   }, [resolvedId]);
 
-  // Save latest result pointer (+ privacy-safe share token for Compare) in localStorage.
+  // Save latest result pointer (+ privacy-safe share token) only when unclaimed or owned by this viewer.
   useEffect(() => {
     if (!data?.examCycle.id || !data?.submission.submissionId) return;
+    if (data.viewerAccess?.isClaimed && !data.viewerAccess.isOwner) {
+      return;
+    }
     try {
       window.localStorage.setItem(
         `rm-last-result:${data.examCycle.id}`,
@@ -189,6 +196,8 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
     data?.submission.shareToken,
     data?.submission.metadata.candidateName,
     data?.submission.metadata.rollNumber,
+    data?.viewerAccess?.isClaimed,
+    data?.viewerAccess?.isOwner,
   ]);
 
   // Notify live when a partial multi-part scorecard finishes loading all remaining sections.
@@ -413,6 +422,8 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
             submission.isVerified !== false ? (
               <ScorecardRefreshKeyButton
                 submissionId={submission.submissionId}
+                examCycleId={examCycle.id}
+                examName={examCycle.name}
                 viewerAccess={data.viewerAccess}
               />
             ) : undefined
@@ -459,19 +470,21 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               )}
             </div>
             {!data.viewerAccess.isAuthenticated ? (
-              <Link
-                href={`/login?next=/scorecard/${submission.submissionId}`}
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
                 className="shrink-0 rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-foreground hover:opacity-90"
               >
                 Sign In
-              </Link>
+              </button>
             ) : !data.viewerAccess.isClaimed ? (
-              <Link
-                href="/profile#claim"
+              <button
+                type="button"
+                onClick={() => setClaimModalOpen(true)}
                 className="shrink-0 rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-foreground hover:opacity-90"
               >
-                Claim in Profile
-              </Link>
+                Claim Now
+              </button>
             ) : null}
           </div>
         )}
@@ -1178,6 +1191,25 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
             </div>
           </DialogContent>
         </Dialog>
+
+        <QuickAuthModal
+          open={authModalOpen}
+          onOpenChange={setAuthModalOpen}
+          nextPath={`/scorecard/${submission.submissionId}`}
+          title="Sign in to view full scorecard"
+          description="Sign in once with Google or email to unlock full details, final key updates, and edits."
+        />
+
+        <ClaimScorecardDialog
+          open={claimModalOpen}
+          onOpenChange={setClaimModalOpen}
+          examCycleId={examCycle.id}
+          examName={examCycle.name}
+          lockExamCycle
+          onClaimed={() => {
+            void refetch();
+          }}
+        />
       </motion.div>
     </MotionConfig>
   );

@@ -17,6 +17,8 @@ import type { RoutableParserVariant } from "./router";
 
 export interface ActiveExamCycleContext {
   examCycleId: string;
+  slug?: string;
+  name?: string;
   regionType?: RegionType;
   parserProfileId: string;
   parserProfileVersion: number;
@@ -141,6 +143,8 @@ export async function getActiveExamCycleContext(
 
   const context: ActiveExamCycleContext = {
     examCycleId: cycle.id,
+    slug: cycle.slug,
+    name: cycle.name,
     regionType: cycle.regionType,
     parserProfileId: profileRow.id,
     parserProfileVersion: profileRow.version,

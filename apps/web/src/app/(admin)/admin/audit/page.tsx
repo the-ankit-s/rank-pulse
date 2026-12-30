@@ -446,8 +446,8 @@ function AuditLogsContent() {
           }
         />
 
-        {/* Interactive 4-Card KPI Strip */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {/* Interactive 5-Card KPI Strip */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => {
@@ -457,7 +457,7 @@ function AuditLogsContent() {
               void setCategory("ALL");
               void setOffset(0);
             }}
-            className="rounded-xl border border-border border-t-2 border-t-accent bg-surface p-3.5 text-left transition-colors hover:border-accent-border"
+            className="rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-accent-border"
           >
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span>Last 24 Hours</span>
@@ -480,7 +480,7 @@ function AuditLogsContent() {
               void setCategory("DESTRUCTIVE");
               void setOffset(0);
             }}
-            className="rounded-xl border border-border border-t-2 border-t-danger bg-surface p-3.5 text-left transition-colors hover:border-danger-border"
+            className="rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-danger-border"
           >
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span>Destructive / Rollbacks</span>
@@ -502,7 +502,7 @@ function AuditLogsContent() {
               void setRange("24H");
               void setOffset(0);
             }}
-            className="rounded-xl border border-border border-t-2 border-t-info bg-surface p-3.5 text-left transition-colors hover:border-info-border"
+            className="rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-info-border"
           >
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span>Active Actors (24h)</span>
@@ -522,7 +522,7 @@ function AuditLogsContent() {
               void setCategory("EXPORTS");
               void setOffset(0);
             }}
-            className="rounded-xl border border-border border-t-2 border-t-warning bg-surface p-3.5 text-left transition-colors hover:border-warning-border"
+            className="rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-warning-border"
           >
             <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
               <span>Exports (24h)</span>
@@ -533,6 +533,29 @@ function AuditLogsContent() {
             </p>
             <p className="mt-0.5 text-[10.5px] text-muted-foreground">
               Self-audited data exports
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void setFromDate("");
+              void setToDate("");
+              void setRange("24H");
+              void setCategory("SECURITY");
+              void setOffset(0);
+            }}
+            className="col-span-2 rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-danger-border lg:col-span-1"
+          >
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span>Blocked Claims (24h)</span>
+              <ShieldAlert className="h-3.5 w-3.5 text-danger" />
+            </div>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-danger-foreground">
+              {(facets?.blockedClaims24hCount ?? 0).toLocaleString()}
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-muted-foreground">
+              Fake-claim guard · filter Security
             </p>
           </button>
         </div>

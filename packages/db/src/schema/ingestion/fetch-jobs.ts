@@ -17,7 +17,6 @@ import {
   paperLanguageEnum,
   verticalCategoryEnum,
 } from "../enums";
-import { user } from "../auth/auth";
 import { examCycles } from "../exams/exam-cycles";
 import { submissions } from "./submissions";
 
@@ -58,7 +57,6 @@ export const fetchJobs = pgTable(
       () => submissions.id,
       { onDelete: "set null" },
     ),
-    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

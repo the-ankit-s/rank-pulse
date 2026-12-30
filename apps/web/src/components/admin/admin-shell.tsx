@@ -25,6 +25,7 @@ import {
   Send,
   Settings2,
   ShieldAlert,
+  UserCheck,
   Users,
   X,
 } from "lucide-react";
@@ -151,6 +152,7 @@ interface NavItemDef {
     | "objections"
     | "quarantine"
     | "candidates"
+    | "users"
     | "exam-cycles";
 }
 
@@ -206,6 +208,14 @@ const NAV_GROUPS: NavGroupDef[] = [
         section: "candidates",
         icon: Users,
         badgeKey: "candidates",
+      },
+      {
+        href: "/admin/users",
+        label: "Users & Claims",
+        hint: "Registered accounts, auth providers, claimed scorecards, and multi-roll flags",
+        section: "users",
+        icon: UserCheck,
+        badgeKey: "users",
       },
     ],
   },
@@ -321,7 +331,13 @@ function SidebarNavContent({
   onNavigate?: () => void;
 }) {
   const badgeCount = (
-    key?: "queue" | "objections" | "quarantine" | "candidates" | "exam-cycles",
+    key?:
+      | "queue"
+      | "objections"
+      | "quarantine"
+      | "candidates"
+      | "users"
+      | "exam-cycles",
   ) => {
     if (!overview || !key) return 0;
     if (key === "queue") {
@@ -333,6 +349,9 @@ function SidebarNavContent({
     }
     if (key === "candidates") {
       return overview.counts.profileChangePendingCount ?? 0;
+    }
+    if (key === "users") {
+      return overview.counts.blockedClaims24hCount ?? 0;
     }
     if (key === "exam-cycles") {
       return (
