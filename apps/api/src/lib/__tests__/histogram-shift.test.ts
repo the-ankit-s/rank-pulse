@@ -5,10 +5,6 @@ import {
   evaluateProfileChangeAutoApproval,
   profileDetailsDiffer,
 } from "../domain/histogram-shift";
-import {
-  computeSubmissionOwnerToken,
-  verifySubmissionOwnerToken,
-} from "../security/candidate-key";
 
 const baseDetails: ProfileDetailsSnapshot = {
   verticalCategory: "UR",
@@ -18,29 +14,6 @@ const baseDetails: ProfileDetailsSnapshot = {
   paperLanguage: "EN",
   extraFields: {},
 };
-
-describe("Submission owner token helper", () => {
-  it("verifies matching HMAC owner token and rejects wrong or tampered tokens", () => {
-    const id = "00000000-0000-4000-8000-000000000123";
-    const token = computeSubmissionOwnerToken(id, "test-secret-key-123456");
-    expect(
-      verifySubmissionOwnerToken(id, token, "test-secret-key-123456"),
-    ).toBe(true);
-    expect(
-      verifySubmissionOwnerToken(id, token, "different-secret-123456"),
-    ).toBe(false);
-    expect(
-      verifySubmissionOwnerToken(
-        id,
-        "0".repeat(token.length),
-        "test-secret-key-123456",
-      ),
-    ).toBe(false);
-    expect(
-      verifySubmissionOwnerToken(id, undefined, "test-secret-key-123456"),
-    ).toBe(false);
-  });
-});
 
 describe("Profile change auto-approval risk engine", () => {
   const now = new Date("2026-12-26T12:00:00Z");
@@ -59,7 +32,7 @@ describe("Profile change auto-approval risk engine", () => {
     ).toBe(true);
   });
 
-  it("auto-approves first owner-verified category correction within 24h", () => {
+  it("auto-approves first authenticated owner category correction within 24h", () => {
     const res = evaluateProfileChangeAutoApproval({
       isVerified: true,
       isQuarantined: false,
@@ -67,9 +40,7 @@ describe("Profile change auto-approval risk engine", () => {
       createdAt: within1h,
       now,
       priorAutoOrApprovedCount: 0,
-      hasPasscode: false,
-      passcodeVerified: false,
-      ownerTokenVerified: true,
+      ownerUserVerified: true,
       current: baseDetails,
       requested: { ...baseDetails, verticalCategory: "OBC", gender: "MALE" },
     });
@@ -84,9 +55,7 @@ describe("Profile change auto-approval risk engine", () => {
       createdAt: within1h,
       now,
       priorAutoOrApprovedCount: 1,
-      hasPasscode: false,
-      passcodeVerified: false,
-      ownerTokenVerified: true,
+      ownerUserVerified: true,
       current: baseDetails,
       requested: { ...baseDetails, verticalCategory: "SC" },
     });
@@ -102,9 +71,7 @@ describe("Profile change auto-approval risk engine", () => {
       createdAt: after30h,
       now,
       priorAutoOrApprovedCount: 0,
-      hasPasscode: false,
-      passcodeVerified: false,
-      ownerTokenVerified: true,
+      ownerUserVerified: true,
       current: baseDetails,
       requested: { ...baseDetails, verticalCategory: "EWS" },
     });
@@ -117,44 +84,25 @@ describe("Profile change auto-approval risk engine", () => {
       createdAt: after30h,
       now,
       priorAutoOrApprovedCount: 0,
-      hasPasscode: false,
-      passcodeVerified: false,
-      ownerTokenVerified: true,
+      ownerUserVerified: true,
       current: baseDetails,
       requested: { ...baseDetails, gender: "FEMALE", regionCode: "UP" },
     });
     expect(lowRisk.autoApprove).toBe(true);
   });
 
-  it("requires passcode when submission has a passcode, and blocks unknown devices", () => {
-    const missingPass = evaluateProfileChangeAutoApproval({
+  it("blocks unverified / non-owner requests from auto-approval", () => {
+    const unowned = evaluateProfileChangeAutoApproval({
       isVerified: true,
       isQuarantined: false,
       isPartial: false,
       createdAt: within1h,
       now,
       priorAutoOrApprovedCount: 0,
-      hasPasscode: true,
-      passcodeVerified: false,
-      ownerTokenVerified: true,
+      ownerUserVerified: false,
       current: baseDetails,
       requested: { ...baseDetails, verticalCategory: "OBC" },
     });
-    expect(missingPass.autoApprove).toBe(false);
-
-    const unknownDevice = evaluateProfileChangeAutoApproval({
-      isVerified: true,
-      isQuarantined: false,
-      isPartial: false,
-      createdAt: within1h,
-      now,
-      priorAutoOrApprovedCount: 0,
-      hasPasscode: false,
-      passcodeVerified: false,
-      ownerTokenVerified: false,
-      current: baseDetails,
-      requested: { ...baseDetails, verticalCategory: "OBC" },
-    });
-    expect(unknownDevice.autoApprove).toBe(false);
+    expect(unowned.autoApprove).toBe(false);
   });
 });

@@ -13,16 +13,13 @@ import {
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
-import {
-  buildStatsSnapshot,
-} from "../../analytics/aggregator/snapshot-builder";
+import { buildStatsSnapshot } from "../../analytics/aggregator/snapshot-builder";
 import {
   getDiscoverySettings,
   persistDiscoveredItems,
   runExamDiscoveryScan,
 } from "../../discovery/answer-keys/scheduler";
 import { fetchManualDiscoveryUrl } from "../../discovery/sources/sources";
-import { sha256Hex } from "../../lib/storage/capture-storage";
 import {
   and,
   asc,
@@ -38,6 +35,7 @@ import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
 } from "../../lib/storage/cache";
+import { sha256Hex } from "../../lib/storage/capture-storage";
 import {
   type AuthVariables,
   getAuthUser,

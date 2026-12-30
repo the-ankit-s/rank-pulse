@@ -74,13 +74,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { adminApi } from "@/lib/admin-api";
 import {
   ADMIN_POLL_INTERVALS,
   ADMIN_PREF_KEYS,
   usePersistedNumber,
 } from "@/lib/admin/prefs";
 import { isSuperAdmin } from "@/lib/admin/rbac";
+import { adminApi } from "@/lib/admin-api";
 import { extractApiError } from "@/lib/http";
 import { createOptimisticCachePatch } from "@/lib/optimistic";
 import { cn, interactivePressClass } from "@/lib/utils";

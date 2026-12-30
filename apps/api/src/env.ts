@@ -13,6 +13,9 @@ const envSchema = z
     REDIS_URL: z.url().optional(),
     BETTER_AUTH_SECRET: z.string().min(32).optional(),
     BETTER_AUTH_URL: z.url().default("http://localhost:3001"),
+    /** Optional Google OAuth credentials enabling 1-click Google Sign-In/Sign-Up via better-auth. */
+    GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
     /** Optional shared cookie domain (e.g. ".rankpulse.in") when web and API live on sibling subdomains. */
     COOKIE_DOMAIN: z.string().min(1).optional(),
     /** Enable SameSite=None; Secure cookies when web and API live on different root domains. */

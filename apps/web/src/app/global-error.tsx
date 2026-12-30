@@ -58,8 +58,8 @@ export default function GlobalError({
               color: "#64748b",
             }}
           >
-            RankPulse hit an unexpected display error. Your submitted scores
-            and data remain safe.
+            RankPulse hit an unexpected display error. Your submitted scores and
+            data remain safe.
           </p>
           <div
             style={{

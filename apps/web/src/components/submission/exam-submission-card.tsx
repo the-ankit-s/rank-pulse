@@ -10,6 +10,7 @@ import {
   INDIAN_STATES_UTS,
   PAPER_LANGUAGES,
   type PaperLanguage,
+  PUBLIC_HTML_UPLOAD_ENABLED,
   type RegionCode,
   RRB_ZONES,
   type SubmissionOutcome,
@@ -78,6 +79,7 @@ const urlSchema = z.object({
 
 const rollLoginSchema = z.object({
   rollNumber: z.string().trim().min(1, "Roll number is required").max(64),
+  dob: z.string().optional(),
   password: z.string().optional(),
 });
 
@@ -111,6 +113,9 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetUrl, setResetUrl] = useState("");
+  const [resetNewPass, setResetNewPass] = useState("");
 
   const storageKey = `rm-fetch-job:${exam.id}`;
   const lastResultKey = `rm-last-result:${exam.id}`;
@@ -288,7 +293,7 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
 
   const loginForm = useForm<z.infer<typeof rollLoginSchema>>({
     resolver: zodResolver(rollLoginSchema),
-    defaultValues: { rollNumber: "", password: "" },
+    defaultValues: { rollNumber: "", dob: "", password: "" },
   });
 
   const regionOptions =
@@ -351,17 +356,6 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
   useEffect(() => {
     const job = jobQuery.data;
     if (!job?.submissionId) return;
-    const persistOwnerToken = () => {
-      if (!job.ownerToken || !job.submissionId) return;
-      try {
-        window.localStorage.setItem(
-          `rm-owner-token:${job.submissionId}`,
-          job.ownerToken,
-        );
-      } catch {
-        // Ignore storage errors.
-      }
-    };
     const sendBrowserPing = (title: string, body: string) => {
       if (
         !notifyEnabled ||
@@ -382,7 +376,6 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
       }
     };
     if (job.status === "COMPLETED") {
-      persistOwnerToken();
       sendBrowserPing(
         "Your Scorecard Is Ready!",
         `${exam.name} response sheet has been parsed. Click to view your marks and rank.`,
@@ -394,7 +387,6 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
       return;
     }
     if (job.isPartial) {
-      persistOwnerToken();
       const loaded = job.loadedParts ?? 1;
       const total = job.totalParts ?? 4;
       sendBrowserPing(
@@ -465,16 +457,6 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
         return;
       }
       setActiveSubmission(data, exam.id);
-      if (data.submissionId && data.ownerToken) {
-        try {
-          window.localStorage.setItem(
-            `rm-owner-token:${data.submissionId}`,
-            data.ownerToken,
-          );
-        } catch {
-          // Ignore storage errors.
-        }
-      }
       if (data.detailsUnchanged && data.submissionId && data.requestedDetails) {
         try {
           window.sessionStorage.setItem(
@@ -500,12 +482,17 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
       }
     },
     onError: (err) => {
-      toast.error(extractApiError(err).message, {
-        action: {
-          label: "Upload HTML",
-          onClick: () => setTab("upload"),
-        },
-      });
+      toast.error(
+        extractApiError(err).message,
+        PUBLIC_HTML_UPLOAD_ENABLED
+          ? {
+              action: {
+                label: "Upload HTML",
+                onClick: () => setTab("upload"),
+              },
+            }
+          : undefined,
+      );
     },
   });
 
@@ -577,6 +564,7 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
         body: {
           examCycleId: exam.id,
           rollNumber: values.rollNumber,
+          dob: values.dob || undefined,
           password: values.password || undefined,
         },
       }),
@@ -588,6 +576,32 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
       });
       toast.success(`Loaded scorecard for ${res.submission.candidateName}`);
       router.push(`/scorecard/${res.submission.id}`);
+    },
+    onError: (err) => toast.error(extractApiError(err).message),
+  });
+
+  const resetPasscodeMutation = useMutation({
+    mutationFn: () =>
+      apiHttp<{ submissionId: string; passcodeSet: boolean }>(
+        "/api/submissions/reset-passcode",
+        {
+          method: "POST",
+          body: {
+            examCycleId: exam.id,
+            sourceUrl: resetUrl.trim(),
+            newPassword: resetNewPass.trim() || undefined,
+          },
+        },
+      ),
+    onSuccess: (res) => {
+      toast.success(
+        res.passcodeSet
+          ? "Passcode updated! You can now sign in with your new passcode."
+          : "Passcode cleared! You can now access it with Roll No. + DOB.",
+      );
+      setResetOpen(false);
+      setResetUrl("");
+      setResetNewPass("");
     },
     onError: (err) => toast.error(extractApiError(err).message),
   });
@@ -999,7 +1013,9 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
     icon: typeof Link2;
   }> = [
     { key: "url", label: "By URL", icon: Link2 },
-    { key: "upload", label: "Upload HTML", icon: CloudUpload },
+    ...(PUBLIC_HTML_UPLOAD_ENABLED
+      ? [{ key: "upload" as const, label: "Upload HTML", icon: CloudUpload }]
+      : []),
     { key: "login", label: "Roll No. Login", icon: IdCard },
   ];
 
@@ -1107,8 +1123,9 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                     {lastResult ? "Submit Another Answer Key" : exam.name}
                   </h1>
                   <p className="text-xs text-muted-foreground">
-                    Paste your official URL, upload saved HTML, or retrieve an
-                    existing scorecard by roll number.
+                    {PUBLIC_HTML_UPLOAD_ENABLED
+                      ? "Paste your official URL, upload saved HTML, or retrieve an existing scorecard by roll number."
+                      : "Paste your official answer-key URL, or retrieve a saved scorecard with Roll No. + DOB / passcode."}
                   </p>
                 </div>
                 <a
@@ -1368,18 +1385,19 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                                     )}
                                   </Button>
                                 )}
-                                {job.fallbackRecommended && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => setTab("upload")}
-                                    className="h-7 gap-1.5 text-[11px]"
-                                  >
-                                    <CloudUpload className="h-3.5 w-3.5" />
-                                    Upload saved HTML instead (unverified)
-                                  </Button>
-                                )}
+                                {PUBLIC_HTML_UPLOAD_ENABLED &&
+                                  job.fallbackRecommended && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => setTab("upload")}
+                                      className="h-7 gap-1.5 text-[11px]"
+                                    >
+                                      <CloudUpload className="h-3.5 w-3.5" />
+                                      Upload saved HTML instead (unverified)
+                                    </Button>
+                                  )}
                               </div>
 
                               <div className="border-t border-current/10 pt-2 text-[10.5px] text-muted-foreground">
@@ -1684,7 +1702,7 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                         )}
                         className="space-y-4"
                       >
-                        <div className="grid gap-3.5 sm:grid-cols-2">
+                        <div className="grid gap-3.5 sm:grid-cols-3">
                           <div className="space-y-1.5">
                             <Label
                               htmlFor="quick-roll"
@@ -1702,6 +1720,22 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                                 {loginForm.formState.errors.rollNumber.message}
                               </p>
                             )}
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label
+                              htmlFor="quick-dob"
+                              className="text-xs font-semibold"
+                            >
+                              Date of Birth{" "}
+                              <span className="font-normal text-muted-foreground">
+                                (if no passcode)
+                              </span>
+                            </Label>
+                            <Input
+                              id="quick-dob"
+                              type="date"
+                              {...loginForm.register("dob")}
+                            />
                           </div>
                           <div className="space-y-1.5">
                             <Label
@@ -1723,6 +1757,20 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                           </div>
                         </div>
 
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span>
+                            Sign in with an account to edit details or check
+                            final keys from any device.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setResetOpen((prev) => !prev)}
+                            className="font-semibold text-accent-text hover:underline"
+                          >
+                            {resetOpen ? "Hide reset form" : "Forgot passcode?"}
+                          </button>
+                        </div>
+
                         <Button
                           type="submit"
                           disabled={loginMutation.isPending}
@@ -1733,6 +1781,50 @@ export function ExamSubmissionCard({ exam }: { exam: PublicExamCycle }) {
                           Retrieve Saved Scorecard
                         </Button>
                       </form>
+
+                      {resetOpen && (
+                        <div className="space-y-3 rounded-xl border border-border bg-surface-muted/40 p-4">
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold text-foreground">
+                              Reset Forgotten Passcode via Official Link
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Paste the exact official SSC/RRB URL you submitted
+                              originally. Leave the new passcode blank to remove
+                              it and use Roll No. + DOB instead.
+                            </p>
+                          </div>
+                          <div className="space-y-2">
+                            <Input
+                              type="url"
+                              placeholder="https://sscexams.cbexams.com/.../ViewCandResponse.aspx?enckey=..."
+                              value={resetUrl}
+                              onChange={(e) => setResetUrl(e.target.value)}
+                            />
+                            <Input
+                              type="password"
+                              placeholder="New passcode (optional, min 4 chars)"
+                              value={resetNewPass}
+                              onChange={(e) => setResetNewPass(e.target.value)}
+                            />
+                          </div>
+                          <div className="flex justify-end">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={
+                                !resetUrl.trim() ||
+                                resetPasscodeMutation.isPending
+                              }
+                              onClick={() => resetPasscodeMutation.mutate()}
+                            >
+                              {resetPasscodeMutation.isPending
+                                ? "Resetting..."
+                                : "Reset Passcode"}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>

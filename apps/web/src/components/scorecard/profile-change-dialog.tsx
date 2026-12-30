@@ -19,7 +19,6 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ArrowRight,
   Clock,
-  KeyRound,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -35,7 +34,6 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -55,7 +53,7 @@ export function ProfileChangeDialog({
   regionType,
   current,
   draft,
-  hasPasscode,
+  hasPasscode: _hasPasscode,
   usedCorrections,
   lastResolution,
   onResolved,
@@ -89,7 +87,6 @@ export function ProfileChangeDialog({
   const [paperLanguage, setPaperLanguage] = useState<PaperLanguage>(
     draft?.paperLanguage ?? current.paperLanguage,
   );
-  const [password, setPassword] = useState("");
   const [note, setNote] = useState("");
   const idemRef = useRef<{ sig: string; key: string } | null>(null);
 
@@ -102,7 +99,6 @@ export function ProfileChangeDialog({
     setGender(draft?.gender ?? current.gender);
     setRegionCode(draft?.regionCode ?? current.regionCode ?? "");
     setPaperLanguage(draft?.paperLanguage ?? current.paperLanguage);
-    setPassword("");
     setNote("");
   }, [open, draft, current]);
 
@@ -162,19 +158,10 @@ export function ProfileChangeDialog({
 
   const hasChanges = diffs.length > 0;
   const hasValidRegion = regionCode.trim().length > 0;
-  const isAutoEligible =
-    usedCorrections === 0 && (!hasPasscode || password.trim().length > 0);
+  const isAutoEligible = usedCorrections === 0;
 
   const submitMutation = useMutation({
     mutationFn: () => {
-      let ownerToken: string | undefined;
-      try {
-        ownerToken =
-          window.localStorage.getItem(`rm-owner-token:${submissionId}`) ??
-          undefined;
-      } catch {
-        ownerToken = undefined;
-      }
       const payload = {
         verticalCategory,
         horizontalCategory,
@@ -183,8 +170,6 @@ export function ProfileChangeDialog({
         paperLanguage,
         extraFields: draft?.extraFields ?? current.extraFields ?? {},
         note: note.trim() || undefined,
-        password: password || undefined,
-        ownerToken,
       };
       const sig = JSON.stringify({
         submissionId,
@@ -477,27 +462,6 @@ export function ProfileChangeDialog({
                 </Select>
               </div>
             </div>
-
-            {hasPasscode && (
-              <div className="space-y-1.5 rounded-xl border border-accent-border bg-accent-soft/35 p-3">
-                <Label
-                  htmlFor="pc-pass"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-accent" />
-                  Passcode Verification (optional for instant auto-approval)
-                </Label>
-                <Input
-                  id="pc-pass"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="Enter your scorecard passcode"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="bg-surface"
-                />
-              </div>
-            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">

@@ -56,6 +56,9 @@ function createAuthInstance() {
 
   const hasCookieDomain = Boolean(env.COOKIE_DOMAIN);
   const useCrossSite = env.CROSS_SITE_COOKIES;
+  const hasGoogleOAuth = Boolean(
+    env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET,
+  );
 
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
@@ -68,10 +71,20 @@ function createAuthInstance() {
     emailAndPassword: {
       enabled: true,
     },
+    ...(hasGoogleOAuth
+      ? {
+          socialProviders: {
+            google: {
+              clientId: env.GOOGLE_CLIENT_ID as string,
+              clientSecret: env.GOOGLE_CLIENT_SECRET as string,
+            },
+          },
+        }
+      : {}),
     session: {
-      // Short 8-hour admin sessions with 30-minute rolling refresh.
-      expiresIn: 60 * 60 * 8,
-      updateAge: 60 * 30,
+      // 7-day rolling session for cross-device student & admin continuity.
+      expiresIn: 60 * 60 * 24 * 7,
+      updateAge: 60 * 60 * 24,
     },
     ...(hasCookieDomain || useCrossSite
       ? {

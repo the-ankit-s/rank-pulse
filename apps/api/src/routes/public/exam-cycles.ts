@@ -1,9 +1,8 @@
 import { Hono } from "hono";
-import {
-  getOrLoadStatsSnapshot,
-} from "../../analytics/aggregator/snapshot-cache";
-import { eq, getDb, schema } from "../../lib/infra/db";
+import { getOrLoadStatsSnapshot } from "../../analytics/aggregator/snapshot-cache";
+import { env } from "../../env";
 import { getPublicSiteConfig } from "../../lib/alerts/telegram-settings";
+import { eq, getDb, schema } from "../../lib/infra/db";
 import { uuidParamSchema } from "../shared/params";
 import { loadPublicExamCyclesCached } from "./cache";
 
@@ -82,5 +81,10 @@ export const publicExamCyclesRouter = new Hono()
   .get("/site-config", async (c) => {
     const config = await getPublicSiteConfig();
     c.header("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
-    return c.json(config);
+    return c.json({
+      ...config,
+      googleAuthEnabled: Boolean(
+        env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET,
+      ),
+    });
   });

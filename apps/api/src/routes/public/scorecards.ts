@@ -1,15 +1,20 @@
-import { formatDecimal, parseDecimal, subDecimal } from "@repo/shared";
+import {
+  adminRoleSchema,
+  formatDecimal,
+  parseDecimal,
+  subDecimal,
+} from "@repo/shared";
 import { Hono } from "hono";
-import {
-  binarySearchRank,
-} from "../../analytics/aggregator/curves";
-import {
-  getOrLoadStatsSnapshot,
-} from "../../analytics/aggregator/snapshot-cache";
+import { binarySearchRank } from "../../analytics/aggregator/curves";
+import { getOrLoadStatsSnapshot } from "../../analytics/aggregator/snapshot-cache";
 import { getCachedObjectionSummary } from "../../analytics/core/wrong-question";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
+import {
+  signShareToken,
+  verifyShareToken,
+} from "../../lib/security/share-token";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
-import { signShareToken, verifyShareToken } from "../../lib/security/share-token";
+import { getOptionalSessionUser } from "../../middleware/rbac";
 import { computeNextScheduledRefreshLabel } from "../../normalization/runtime/schedule";
 import {
   maskPublicCandidateName,
@@ -191,6 +196,7 @@ export const publicScorecardsRouter = new Hono()
       .select({
         id: schema.submissions.id,
         examCycleId: schema.submissions.examCycleId,
+        userId: schema.submissions.userId,
         rollNumber: schema.submissions.rollNumber,
         candidateName: schema.submissions.candidateName,
         dob: schema.submissions.dob,
@@ -558,6 +564,19 @@ export const publicScorecardsRouter = new Hono()
         .then((r) => r[0] ?? null),
     ]);
 
+    const viewer = await getOptionalSessionUser(c);
+    const isAdminViewer = viewer
+      ? adminRoleSchema.safeParse(viewer.role).success
+      : false;
+    const isOwner = Boolean(
+      viewer && submission.userId && viewer.id === submission.userId,
+    );
+    const isClaimed = Boolean(submission.userId);
+    const canViewUnmasked = isOwner || isAdminViewer;
+
+    c.header("Cache-Control", "private, no-store");
+    c.header("X-Robots-Tag", "noindex, nofollow");
+
     return c.json({
       provisional: true,
       snapshotBuiltAt: snapshot.builtAt,
@@ -568,6 +587,13 @@ export const publicScorecardsRouter = new Hono()
         dailyRunTimeIst: runtimeSettings.normDailyRunTimeIst,
         intervalMs: runtimeSettings.aggregatorIntervalMs,
       }),
+      viewerAccess: {
+        isAuthenticated: Boolean(viewer),
+        isOwner,
+        isClaimed,
+        isAdmin: isAdminViewer,
+        canMutate: isOwner,
+      },
       flags: {
         chartsEnabled: runtimeSettings.chartsEnabled,
         championsEnabled: runtimeSettings.championsEnabled,
@@ -575,7 +601,7 @@ export const publicScorecardsRouter = new Hono()
       examCycle: cycle,
       submission: {
         submissionId: submission.id,
-        shareToken: signShareToken(submission.id),
+        shareToken: canViewUnmasked ? signShareToken(submission.id) : null,
         isQuarantined: submission.isQuarantined,
         isVerified: submission.isVerified,
         isPartial: submission.isPartial,
@@ -588,18 +614,29 @@ export const publicScorecardsRouter = new Hono()
         paperLanguage: submission.paperLanguage,
         shiftKey: submission.shiftKey,
         metadata: {
-          candidateName: payloadMeta?.candidateName ?? submission.candidateName,
-          rollNumber: payloadMeta?.rollNumber ?? submission.rollNumber,
-          dob:
-            payloadMeta?.dob ??
-            submission.dob?.toISOString().slice(0, 10) ??
-            "",
+          candidateName: canViewUnmasked
+            ? (payloadMeta?.candidateName ?? submission.candidateName)
+            : maskPublicCandidateName(
+                payloadMeta?.candidateName ?? submission.candidateName,
+              ),
+          rollNumber: canViewUnmasked
+            ? (payloadMeta?.rollNumber ?? submission.rollNumber)
+            : maskPublicRollNumber(
+                payloadMeta?.rollNumber ?? submission.rollNumber,
+              ),
+          dob: canViewUnmasked
+            ? (payloadMeta?.dob ??
+              submission.dob?.toISOString().slice(0, 10) ??
+              "")
+            : "",
           examDate:
             payloadMeta?.examDate ??
             submission.examDate?.toISOString().slice(0, 10) ??
             "",
           examTime: payloadMeta?.examTime ?? submission.examTime ?? "",
-          venue: payloadMeta?.venue ?? submission.venue ?? "",
+          venue: canViewUnmasked
+            ? (payloadMeta?.venue ?? submission.venue ?? "")
+            : "",
           examSubject: payloadMeta?.examSubject ?? submission.examSubject ?? "",
         },
         score: {
@@ -645,29 +682,32 @@ export const publicScorecardsRouter = new Hono()
         byCategory: snapshot.histogramBuckets.byCategory,
         byCategoryGender: snapshot.histogramBuckets.byCategoryGender ?? {},
       },
-      pendingProfileChangeRequest: pendingChange
-        ? {
-            id: pendingChange.id,
-            requestedDetails: pendingChange.requestedDetails,
-            reasonNote: pendingChange.reasonNote,
-            createdAt: pendingChange.createdAt.toISOString(),
-          }
-        : null,
-      latestResolvedProfileChange: latestResolvedChange
-        ? {
-            id: latestResolvedChange.id,
-            status: latestResolvedChange.status as
-              | "AUTO_APPROVED"
-              | "APPROVED"
-              | "REJECTED",
-            currentDetails: latestResolvedChange.currentDetails,
-            requestedDetails: latestResolvedChange.requestedDetails,
-            resolutionNote: latestResolvedChange.resolutionNote,
-            reviewedAt: (
-              latestResolvedChange.reviewedAt ?? latestResolvedChange.createdAt
-            ).toISOString(),
-          }
-        : null,
+      pendingProfileChangeRequest:
+        canViewUnmasked && pendingChange
+          ? {
+              id: pendingChange.id,
+              requestedDetails: pendingChange.requestedDetails,
+              reasonNote: pendingChange.reasonNote,
+              createdAt: pendingChange.createdAt.toISOString(),
+            }
+          : null,
+      latestResolvedProfileChange:
+        canViewUnmasked && latestResolvedChange
+          ? {
+              id: latestResolvedChange.id,
+              status: latestResolvedChange.status as
+                | "AUTO_APPROVED"
+                | "APPROVED"
+                | "REJECTED",
+              currentDetails: latestResolvedChange.currentDetails,
+              requestedDetails: latestResolvedChange.requestedDetails,
+              resolutionNote: latestResolvedChange.resolutionNote,
+              reviewedAt: (
+                latestResolvedChange.reviewedAt ??
+                latestResolvedChange.createdAt
+              ).toISOString(),
+            }
+          : null,
       usedProfileCorrections: priorChangesRow?.count ?? 0,
       hasPasscode: Boolean(hasPasscodeRow?.hasPasscode),
       questionDiffs,

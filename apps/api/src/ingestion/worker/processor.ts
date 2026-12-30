@@ -1,6 +1,7 @@
 import type { FetchJobPartState, RegionCode } from "@repo/shared";
 import { env } from "../../env";
 import { and, eq, getDb, schema } from "../../lib/infra/db";
+import { computeCandidateKey } from "../../lib/security/candidate-key";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   readUnstrippedCapture,
@@ -47,6 +48,8 @@ export async function failJobAttempt(params: {
   errorMessage: string;
   errorCode: string;
   nonTransient?: boolean;
+  /** Skips creating an admin DLQ record (e.g. caller-side CANDIDATE_MISMATCH rejections). */
+  skipDlq?: boolean;
   /** Reset failure counters when forward section progress was made (e.g. 1/4 -> 2/4). */
   madeProgress?: boolean;
   partStates?: Record<string, FetchJobPartState>;
@@ -88,20 +91,22 @@ export async function failJobAttempt(params: {
         })
         .where(eq(schema.fetchJobs.id, params.job.id));
 
-      await archiveFetchJobToDlq(tx, {
-        job: params.job,
-        errorMessage: params.errorMessage,
-        errorCode: params.errorCode,
-        failureCategory: classifyDlqFailureCategory({
-          nonTransient: true,
+      if (!params.skipDlq) {
+        await archiveFetchJobToDlq(tx, {
+          job: params.job,
+          errorMessage: params.errorMessage,
           errorCode: params.errorCode,
-        }),
-        attemptCount: params.job.attemptCount,
-        requeueRound: params.job.requeueRound,
-        partStates: params.partStates,
-        loadedParts: params.loadedParts,
-        totalParts: params.totalParts,
-      });
+          failureCategory: classifyDlqFailureCategory({
+            nonTransient: true,
+            errorCode: params.errorCode,
+          }),
+          attemptCount: params.job.attemptCount,
+          requeueRound: params.job.requeueRound,
+          partStates: params.partStates,
+          loadedParts: params.loadedParts,
+          totalParts: params.totalParts,
+        });
+      }
     });
     return;
   }
@@ -407,28 +412,38 @@ export async function processSingleFetchJob(
             cachedPrimaryWaiter = w ?? null;
           }
           if (cachedPrimaryWaiter) {
-            const progress = computePartialProgress({
-              loadedQuestions: mergedPartial.questions,
-              expectedSectionCounts: context.profile.expectedSectionCounts,
-              loadedParts: currentLoaded,
-              totalParts,
-              jobId: job.id,
-              lastError: errorHint,
-            });
-            nextSubmissionId =
-              (await upsertPartialSubmission({
-                examCycleId: job.examCycleId,
+            const partialCandidateKey = mergedPartial.metadata.rollNumber
+              ? computeCandidateKey(mergedPartial.metadata.rollNumber)
+              : null;
+            const waiterMatchesOwner =
+              !cachedPrimaryWaiter.expectedCandidateKey ||
+              (partialCandidateKey !== null &&
+                partialCandidateKey ===
+                  cachedPrimaryWaiter.expectedCandidateKey);
+            if (waiterMatchesOwner) {
+              const progress = computePartialProgress({
+                loadedQuestions: mergedPartial.questions,
+                expectedSectionCounts: context.profile.expectedSectionCounts,
+                loadedParts: currentLoaded,
+                totalParts,
                 jobId: job.id,
-                existingSubmissionId: nextSubmissionId,
-                parsed: mergedPartial,
-                combinedHtml: pages.join("\n"),
-                profileId: context.parserProfileId,
-                profile: context.profile,
-                markingScheme: context.markingScheme,
-                partialProgress: progress,
-                waiter: cachedPrimaryWaiter,
-                sourceUrl: job.canonicalUrl,
-              })) ?? nextSubmissionId;
+                lastError: errorHint,
+              });
+              nextSubmissionId =
+                (await upsertPartialSubmission({
+                  examCycleId: job.examCycleId,
+                  jobId: job.id,
+                  existingSubmissionId: nextSubmissionId,
+                  parsed: mergedPartial,
+                  combinedHtml: pages.join("\n"),
+                  profileId: context.parserProfileId,
+                  profile: context.profile,
+                  markingScheme: context.markingScheme,
+                  partialProgress: progress,
+                  waiter: cachedPrimaryWaiter,
+                  sourceUrl: job.canonicalUrl,
+                })) ?? nextSubmissionId;
+            }
           }
         }
       }
@@ -597,6 +612,42 @@ export async function processSingleFetchJob(
       return "requeued";
     }
 
+    const waiters = await db
+      .select()
+      .from(schema.fetchJobWaiters)
+      .where(eq(schema.fetchJobWaiters.jobId, job.id))
+      .orderBy(schema.fetchJobWaiters.createdAt);
+
+    // Strictly bind refresh-final-key waiters to their expected candidateKey before
+    // storing captures, persisting submissions, recording key-sync votes, or touching primarySubmissionId.
+    const actualCandidateKey = computeCandidateKey(parsed.metadata.rollNumber);
+    const eligibleWaiters = waiters.filter(
+      (w) =>
+        !w.expectedCandidateKey ||
+        w.expectedCandidateKey === actualCandidateKey,
+    );
+    const mismatchedWaiters = waiters.filter(
+      (w) =>
+        w.expectedCandidateKey !== null &&
+        w.expectedCandidateKey !== actualCandidateKey,
+    );
+
+    if (eligibleWaiters.length === 0 && mismatchedWaiters.length > 0) {
+      controller.recordSuccess(job.targetHost);
+      await failJobAttempt({
+        job,
+        errorMessage:
+          "The pasted URL belongs to a different candidate than this scorecard.",
+        errorCode: "CANDIDATE_MISMATCH",
+        nonTransient: true,
+        skipDlq: true,
+        partStates,
+        loadedParts,
+        totalParts,
+      });
+      return "failed";
+    }
+
     const combinedHtml = loadedHtmlPages.join("\n");
     const stored = await storeUnstrippedCapture({
       examCycleId: job.examCycleId,
@@ -605,14 +656,8 @@ export async function processSingleFetchJob(
       encryptionKeyBase64: env.CAPTURE_ENCRYPTION_KEY,
     });
 
-    const waiters = await db
-      .select()
-      .from(schema.fetchJobWaiters)
-      .where(eq(schema.fetchJobWaiters.jobId, job.id))
-      .orderBy(schema.fetchJobWaiters.createdAt);
-
     let primarySubmissionId: string | null = null;
-    for (const [idx, waiter] of waiters.entries()) {
+    for (const [idx, waiter] of eligibleWaiters.entries()) {
       const outcome = await persistParsedSubmission({
         examCycleId: job.examCycleId,
         parsed,
@@ -635,6 +680,7 @@ export async function processSingleFetchJob(
         isVerified: true,
         skipDuplicateCheckForSameDigest: idx > 0,
         upgradeSubmissionId: idx === 0 ? nextSubmissionId : null,
+        userId: waiter.userId ?? null,
       });
 
       if (idx === 0) primarySubmissionId = outcome.submissionId;

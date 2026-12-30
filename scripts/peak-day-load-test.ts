@@ -14,7 +14,7 @@ import {
 } from "../apps/api/src/analytics/aggregator/curves";
 import { HostController } from "../apps/api/src/ingestion/fetch/host-controller";
 import { createDb, eq, schema, sql } from "../apps/api/src/lib/infra/db";
-import { stripUntrustedHtmlForPreview } from "../packages/shared/src/html-sanitize";
+import { stripUntrustedHtmlForPreview } from "../packages/shared/src/core/html-sanitize";
 import { createMockSscHandler } from "./mock-ssc-server/server";
 
 const API_BASE = process.env.LOAD_TEST_API_BASE ?? "http://localhost:3001";

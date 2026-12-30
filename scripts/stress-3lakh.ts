@@ -32,7 +32,7 @@ import {
   divBigIntRoundHalfUp,
   formatDecimal,
   parseDecimal,
-} from "../packages/shared/src/decimal";
+} from "../packages/shared/src/core/decimal";
 
 const args = process.argv.slice(2);
 const memoryOnly = args.includes("--memory-only");

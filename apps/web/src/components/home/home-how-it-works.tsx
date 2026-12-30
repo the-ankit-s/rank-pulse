@@ -6,7 +6,7 @@ import { motion, useReducedMotion } from "motion/react";
 const STEPS = [
   {
     num: "01",
-    title: "Paste URL or Upload HTML",
+    title: "Paste Official Answer-Key URL",
     desc: "Works seamlessly with TCS iON and Eduquity response sheets — even slow multi-part links.",
     icon: FileUp,
     tone: "bg-accent-soft text-accent-text border-accent-border",

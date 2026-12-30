@@ -7,7 +7,7 @@ import {
   normalizationRoundingModeSchema,
   normalizationScopeSchema,
   zeroDivisionFallbackSchema,
-} from "../enums";
+} from "../core/enums";
 
 export const NORMALIZATION_VARIABLES = [
   "M_ij",

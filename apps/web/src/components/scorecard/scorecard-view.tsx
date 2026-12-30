@@ -12,6 +12,7 @@ import {
   GitCompareArrows,
   Loader2,
   Send,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
@@ -412,13 +413,14 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
             submission.isVerified !== false ? (
               <ScorecardRefreshKeyButton
                 submissionId={submission.submissionId}
+                viewerAccess={data.viewerAccess}
               />
             ) : undefined
           }
           exportActions={
             <ScorecardActions
               compact
-              shareToken={submission.shareToken}
+              shareToken={submission.shareToken ?? undefined}
               examName={examCycle.name}
               subjectLabels={submission.subjectLabels}
               maxMarks={examCycle.markingScheme.maxMarks}
@@ -434,6 +436,45 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
         />
 
         {/* Contextual Status & Moderation Banners */}
+        {data.viewerAccess && !data.viewerAccess.canMutate && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent-border bg-accent-soft/55 px-4 py-2.5 text-xs text-accent-text">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              {!data.viewerAccess.isAuthenticated ? (
+                <span>
+                  Privacy-protected view (name, roll no., DOB &amp; venue
+                  hidden). Sign in to view full details, check final key
+                  updates, or edit this scorecard.
+                </span>
+              ) : !data.viewerAccess.isClaimed ? (
+                <span>
+                  This guest scorecard isn&apos;t linked to an account yet.
+                  Claim it on your profile to unlock full details and edits.
+                </span>
+              ) : (
+                <span>
+                  Read-only privacy view — personal details are hidden for
+                  non-owners.
+                </span>
+              )}
+            </div>
+            {!data.viewerAccess.isAuthenticated ? (
+              <Link
+                href={`/login?next=/scorecard/${submission.submissionId}`}
+                className="shrink-0 rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-foreground hover:opacity-90"
+              >
+                Sign In
+              </Link>
+            ) : !data.viewerAccess.isClaimed ? (
+              <Link
+                href="/profile#claim"
+                className="shrink-0 rounded-full bg-accent px-3 py-1 text-[11px] font-bold text-accent-foreground hover:opacity-90"
+              >
+                Claim in Profile
+              </Link>
+            ) : null}
+          </div>
+        )}
         {submission.isPartial ? (
           <div className="space-y-2 rounded-2xl border border-accent-border bg-accent-soft/90 px-4 py-3 text-xs text-accent-text">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -725,7 +766,9 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
           isPreview={false}
           isQuarantined={submission.isQuarantined}
           onRequestChange={
-            submission.isVerified !== false && !submission.isQuarantined
+            submission.isVerified !== false &&
+            !submission.isQuarantined &&
+            data.viewerAccess?.canMutate
               ? () => setChangeDialogOpen(true)
               : undefined
           }

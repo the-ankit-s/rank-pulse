@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { env } from "../../../env";
-import { readUnstrippedCapture } from "../../../lib/storage/capture-storage";
 import { and, desc, eq, getDb, schema } from "../../../lib/infra/db";
+import { readUnstrippedCapture } from "../../../lib/storage/capture-storage";
 import { type AuthVariables, requireRole } from "../../../middleware/rbac";
 import { uuidParamSchema } from "../../shared/params";
 

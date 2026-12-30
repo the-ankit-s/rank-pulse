@@ -8,13 +8,15 @@ import type {
 } from "@repo/shared";
 import { env } from "../../env";
 import { recordParseAttempt } from "../../ingestion/scoring/failure-tracker";
-import {
-  persistParsedSubmission,
-} from "../../ingestion/worker/persist";
-import { sha256Hex, storeUnstrippedCapture } from "../../lib/storage/capture-storage";
+import { persistParsedSubmission } from "../../ingestion/worker/persist";
 import { getDb, schema } from "../../lib/infra/db";
 import { hashPasswordArgon2id } from "../../lib/security/password";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
+import { storage } from "../../lib/storage/cache";
+import {
+  sha256Hex,
+  storeUnstrippedCapture,
+} from "../../lib/storage/capture-storage";
 import { logger } from "../../logger";
 import { createScopedRateLimiter } from "../../middleware/rate-limit";
 import {
@@ -49,9 +51,31 @@ export const profileChangeRateLimiter = createScopedRateLimiter({
   limit: async () => (await getRuntimeSettings()).rateLimitProfileChangePerMin,
 });
 
-export const refreshFinalKeyCooldown = new Map<string, number>();
 export const HARD_UPLOAD_BODY_CEILING_BYTES = 12 * 1024 * 1024;
 export const REFRESH_COOLDOWN_MS = 15 * 60_000;
+const REFRESH_COOLDOWN_PREFIX = "refresh-final-key:cooldown:";
+
+export async function getRemainingRefreshCooldownMs(
+  submissionId: string,
+  nowMs = Date.now(),
+): Promise<number> {
+  const entry = await storage.getItem<{ expiresAt?: number }>(
+    `${REFRESH_COOLDOWN_PREFIX}${submissionId}`,
+  );
+  if (!entry || typeof entry.expiresAt !== "number") return 0;
+  return Math.max(0, entry.expiresAt - nowMs);
+}
+
+export async function setRefreshCooldown(
+  submissionId: string,
+  nowMs = Date.now(),
+): Promise<void> {
+  await storage.setItem(
+    `${REFRESH_COOLDOWN_PREFIX}${submissionId}`,
+    { expiresAt: nowMs + REFRESH_COOLDOWN_MS },
+    { ttl: Math.ceil(REFRESH_COOLDOWN_MS / 1000) },
+  );
+}
 
 export function formatBytesMb(bytes: number): string {
   const mb = Math.round((bytes / (1024 * 1024)) * 10) / 10;
@@ -70,6 +94,7 @@ export interface IngestionMeta {
   sourceType: "URL" | "HTML_UPLOAD";
   sourceUrl?: string;
   fileName?: string;
+  userId?: string | null;
 }
 
 export function isAllowedHtmlFilename(filename: string): boolean {
@@ -251,6 +276,7 @@ export async function ingestHtml(
     sourceType: meta.sourceType,
     sourceUrl: meta.sourceUrl ?? null,
     isVerified,
+    userId: meta.userId ?? null,
   });
 
   return { ok: true, data: outcome };

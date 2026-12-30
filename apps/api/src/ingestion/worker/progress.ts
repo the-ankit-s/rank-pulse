@@ -22,6 +22,12 @@ export interface EnqueueMeta {
   extraFields: Record<string, unknown>;
   /** When true, bypasses local cached HTML once to fetch a newly republished SSC final key. */
   forceRefetch?: boolean;
+  /** When set (refresh-final-key), strictly binds the queued job & waiter to this candidateKey. */
+  expectedCandidateKey?: string;
+  /** Links a refresh-final-key waiter to its originating submission. */
+  refreshSubmissionId?: string;
+  /** Authenticated better-auth user.id to auto-link newly created submissions. */
+  userId?: string | null;
 }
 
 export function estimateWaitSeconds(

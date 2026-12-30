@@ -7,8 +7,8 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { HelpTooltip } from "@/components/ui/help-tooltip";
-import type { AdminOverviewResponse } from "@/lib/admin-api";
 import { computeNextNormalizationRun } from "@/lib/admin/prefs";
+import type { AdminOverviewResponse } from "@/lib/admin-api";
 import { cn } from "@/lib/utils";
 
 export function VelocityNormStrip({

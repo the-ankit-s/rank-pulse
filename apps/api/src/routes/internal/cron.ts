@@ -1,16 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import {
-  runStatsAggregatorTick,
-} from "../../analytics/aggregator/scheduler";
-import {
-  runLatestExamsMaintenancePass,
-} from "../../discovery/latest-exams/maintenance";
+import { runStatsAggregatorTick } from "../../analytics/aggregator/scheduler";
 import { runExamDiscoveryScan } from "../../discovery/answer-keys/scheduler";
+import { runLatestExamsMaintenancePass } from "../../discovery/latest-exams/maintenance";
 import { env } from "../../env";
-import {
-  runFetchWorkerDrainBatch,
-} from "../../ingestion/worker/runner";
+import { runFetchWorkerDrainBatch } from "../../ingestion/worker/runner";
 import { logger } from "../../logger";
 
 function verifyBearerSecret(

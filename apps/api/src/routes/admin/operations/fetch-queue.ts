@@ -14,15 +14,9 @@ import {
   releaseStaleFetchJobLock,
   retryFetchQueueJob,
 } from "../../../ingestion/queue/fetch-queue-admin";
-import {
-  getAdminFetchQueueStatus,
-} from "../../../ingestion/worker/enqueue-status";
-import {
-  hostController,
-} from "../../../ingestion/worker/controller";
-import {
-  wakeFetchWorker,
-} from "../../../ingestion/worker/runner";
+import { hostController } from "../../../ingestion/worker/controller";
+import { getAdminFetchQueueStatus } from "../../../ingestion/worker/enqueue-status";
+import { wakeFetchWorker } from "../../../ingestion/worker/runner";
 import { getDb, schema } from "../../../lib/infra/db";
 import {
   type AuthVariables,

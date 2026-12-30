@@ -59,12 +59,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import {
   type AdminExamCycle,
   adminApi,
   type ParserVersionRow,
 } from "@/lib/admin-api";
-import { isSuperAdmin } from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 import { createOptimisticCachePatch } from "@/lib/optimistic";
 import {

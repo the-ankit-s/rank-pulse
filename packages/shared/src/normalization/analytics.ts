@@ -4,7 +4,7 @@ import {
   horizontalCategorySchema,
   normalizedSubjectSchema,
   verticalCategorySchema,
-} from "../enums";
+} from "../core/enums";
 
 export const confidenceBandSchema = z.object({
   low: numericStringSchema,

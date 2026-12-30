@@ -80,9 +80,9 @@ export function HomeHero({
           </h1>
 
           <p className="max-w-lg text-sm leading-relaxed text-on-solid/85">
-            Paste your TCS iON or Eduquity response-sheet link — or upload saved
-            HTML — to unlock subject-wise ranks, shift difficulty curves, and
-            category standing.
+            Paste your official TCS iON or Eduquity response-sheet link to
+            unlock subject-wise ranks, shift difficulty curves, and category
+            standing.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-0.5">

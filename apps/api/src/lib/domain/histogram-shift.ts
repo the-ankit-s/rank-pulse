@@ -42,9 +42,7 @@ export function evaluateProfileChangeAutoApproval(params: {
   createdAt: Date;
   now?: Date;
   priorAutoOrApprovedCount: number;
-  hasPasscode: boolean;
-  passcodeVerified: boolean;
-  ownerTokenVerified: boolean;
+  ownerUserVerified: boolean;
   current: ProfileDetailsSnapshot;
   requested: ProfileDetailsSnapshot;
 }): { autoApprove: boolean; reason: string } {
@@ -62,18 +60,11 @@ export function evaluateProfileChangeAutoApproval(params: {
         "One-time automatic self-correction already used; admin review required.",
     };
   }
-  if (params.hasPasscode && !params.passcodeVerified) {
+  if (!params.ownerUserVerified) {
     return {
       autoApprove: false,
       reason:
-        "Passcode verification required for automatic update; routed to admin.",
-    };
-  }
-  if (!params.ownerTokenVerified && !params.passcodeVerified) {
-    return {
-      autoApprove: false,
-      reason:
-        "Submitted from a different device without passcode verification; routed to admin.",
+        "Authenticated account ownership is required for automatic update; routed to admin.",
     };
   }
 

@@ -1,22 +1,29 @@
 "use client";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { APP_NAME, APP_TAGLINE } from "@repo/shared";
+import { ADMIN_ROLES, APP_NAME, APP_TAGLINE } from "@repo/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Briefcase,
   Calculator,
   GitCompareArrows,
   HelpCircle,
   Home,
+  LogIn,
+  LogOut,
   Menu,
+  Shield,
+  User,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { QuickAuthModal } from "@/components/auth/quick-auth-modal";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionTooltip } from "@/components/ui/action-tooltip";
+import { signOut, useSession } from "@/lib/auth-client";
 import { cn, interactivePressClass } from "@/lib/utils";
 
 /** Backwards-compatible export for any remaining shared imports. */
@@ -26,8 +33,24 @@ export function BrandLogoPill() {
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const isHome = pathname === "/";
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const { data: sessionData } = useSession();
+  const signedInUser = sessionData?.user ?? null;
+  const isAdmin = Boolean(
+    signedInUser?.role &&
+      (ADMIN_ROLES as readonly string[]).includes(signedInUser.role),
+  );
+
+  const handleSignOut = async () => {
+    await signOut();
+    await queryClient.clear();
+    setMobileMenuOpen(false);
+    router.refresh();
+  };
 
   const mobileLinks = [
     { href: "/", label: "Home", icon: Home, active: pathname === "/" },
@@ -148,6 +171,40 @@ export function SiteHeader() {
             </Link>
           </ActionTooltip>
 
+          {signedInUser ? (
+            <ActionTooltip
+              content="Open your profile & saved scorecards"
+              side="bottom"
+            >
+              <Link
+                href="/profile"
+                className={cn(
+                  "hidden h-8 items-center gap-1.5 rounded-full bg-on-solid/15 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
+                  interactivePressClass,
+                  pathname === "/profile" &&
+                    "bg-accent text-accent-foreground ring-accent-border/60",
+                )}
+              >
+                <User className="h-3.5 w-3.5" />
+                <span className="max-w-[96px] truncate">
+                  {signedInUser.name || "Profile"}
+                </span>
+              </Link>
+            </ActionTooltip>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className={cn(
+                "hidden h-8 items-center gap-1.5 rounded-full bg-on-solid/15 px-3 text-xs font-semibold text-on-solid ring-1 ring-on-solid/25 transition-colors hover:bg-on-solid/25 sm:inline-flex",
+                interactivePressClass,
+              )}
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              Sign In
+            </button>
+          )}
+
           <ThemeToggle variant="glass" />
 
           {/* Mobile & compact-tablet navigation drawer trigger */}
@@ -204,6 +261,56 @@ export function SiteHeader() {
                       <span>{label}</span>
                     </Link>
                   ))}
+
+                  <div className="my-2 border-t border-border pt-2">
+                    {signedInUser ? (
+                      <>
+                        <Link
+                          href="/profile"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className={cn(
+                            "flex min-h-[42px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors",
+                            pathname === "/profile"
+                              ? "bg-accent-soft text-accent-text ring-1 ring-accent-border"
+                              : "text-foreground hover:bg-surface-muted",
+                          )}
+                        >
+                          <User className="h-4 w-4 shrink-0" />
+                          <span>My Profile</span>
+                        </Link>
+                        {isAdmin && (
+                          <Link
+                            href="/admin"
+                            onClick={() => setMobileMenuOpen(false)}
+                            className="flex min-h-[42px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-surface-muted"
+                          >
+                            <Shield className="h-4 w-4 shrink-0" />
+                            <span>Admin Console</span>
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleSignOut}
+                          className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-danger-text transition-colors hover:bg-surface-muted"
+                        >
+                          <LogOut className="h-4 w-4 shrink-0" />
+                          <span>Sign Out</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setAuthModalOpen(true);
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-3 rounded-xl bg-accent-soft px-3.5 py-2.5 text-left text-sm font-semibold text-accent-text transition-colors hover:opacity-90"
+                      >
+                        <LogIn className="h-4 w-4 shrink-0" />
+                        <span>Sign In / Quick Sign Up</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between border-t border-border bg-surface-muted/40 px-4 py-3">
@@ -217,6 +324,11 @@ export function SiteHeader() {
           </DialogPrimitive.Root>
         </nav>
       </div>
+      <QuickAuthModal
+        open={authModalOpen}
+        onOpenChange={setAuthModalOpen}
+        nextPath={pathname}
+      />
     </header>
   );
 }

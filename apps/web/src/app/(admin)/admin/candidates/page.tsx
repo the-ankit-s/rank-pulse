@@ -83,12 +83,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { QueryErrorState } from "@/components/ui/query-error-state";
-import { adminApi } from "@/lib/admin-api";
 import {
   canManageCandidates,
   canModerateCandidates,
   isSuperAdmin,
 } from "@/lib/admin/rbac";
+import { adminApi } from "@/lib/admin-api";
 import { extractApiError } from "@/lib/http";
 
 function copyRoll(roll: string) {

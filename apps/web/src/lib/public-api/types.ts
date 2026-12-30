@@ -70,6 +70,13 @@ export interface LiveScorecardResponse {
   minShiftSamplesForNorm?: number;
   shiftSampleCount?: number;
   normScheduleSummary?: string;
+  viewerAccess?: {
+    isAuthenticated: boolean;
+    isOwner: boolean;
+    isClaimed: boolean;
+    isAdmin: boolean;
+    canMutate: boolean;
+  };
   flags?: {
     chartsEnabled: boolean;
     championsEnabled: boolean;
@@ -86,7 +93,7 @@ export interface LiveScorecardResponse {
   };
   submission: {
     submissionId: string;
-    shareToken?: string;
+    shareToken?: string | null;
     isQuarantined: boolean;
     isVerified?: boolean;
     isPartial?: boolean;

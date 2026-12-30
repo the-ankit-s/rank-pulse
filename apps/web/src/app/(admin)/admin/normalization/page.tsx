@@ -75,13 +75,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import {
   type AdminExamCycle,
   adminApi,
   type GlobalFormulaTemplateRow,
   type NormalizationVersionRow,
 } from "@/lib/admin-api";
-import { isSuperAdmin } from "@/lib/admin/rbac";
 import { downloadTextFile } from "@/lib/download";
 import { extractApiError } from "@/lib/http";
 import { cn, interactivePressClass } from "@/lib/utils";

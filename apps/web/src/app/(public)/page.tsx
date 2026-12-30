@@ -258,7 +258,7 @@ export default async function HomePage() {
         <div className="min-w-0 lg:col-span-7">
           <VideoGuideCard
             id="video-guide"
-            subtitle="Step-by-step guide to copying your TCS iON / Eduquity link or uploading your saved HTML."
+            subtitle="Step-by-step guide to copying your official TCS iON / Eduquity response-sheet link."
           />
         </div>
         <div className="min-w-0 lg:col-span-5">

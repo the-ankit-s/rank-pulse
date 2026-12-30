@@ -11,10 +11,7 @@ import type {
 import { env } from "../../env";
 import { profileDetailsDiffer } from "../../lib/domain/histogram-shift";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
-import {
-  computeCandidateKey,
-  computeSubmissionOwnerToken,
-} from "../../lib/security/candidate-key";
+import { computeCandidateKey } from "../../lib/security/candidate-key";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
@@ -54,6 +51,8 @@ export async function persistParsedSubmission(params: {
   skipDuplicateCheckForSameDigest?: boolean;
   /** When set, atomically upgrades an existing partial submission row to complete inside one tx. */
   upgradeSubmissionId?: string | null;
+  /** Authenticated better-auth user.id to auto-link newly created or unowned upgraded submissions. */
+  userId?: string | null;
 }): Promise<SubmissionOutcome> {
   const { score, subjectBreakdown } = scoreParsedQuestions(
     params.parsed.questions,
@@ -108,7 +107,6 @@ export async function persistParsedSubmission(params: {
   let quarantineId: string | null = null;
   let histogramIncremented = false;
   let detailsUnchanged = false;
-  let issuedOwnerToken: string | undefined;
   let savedDetails:
     | {
         verticalCategory: VerticalCategory;
@@ -406,6 +404,7 @@ export async function persistParsedSubmission(params: {
           .insert(schema.submissions)
           .values({
             examCycleId: params.examCycleId,
+            userId: params.userId ?? null,
             rollNumber: params.parsed.metadata.rollNumber,
             candidateKey,
             passwordHash: params.passwordHash,
@@ -479,13 +478,9 @@ export async function persistParsedSubmission(params: {
           return;
         }
         targetSubId = inserted.id;
-        issuedOwnerToken = computeSubmissionOwnerToken(targetSubId);
       }
 
       submissionId = targetSubId;
-      if (!issuedOwnerToken && isUpgrade) {
-        issuedOwnerToken = computeSubmissionOwnerToken(targetSubId);
-      }
 
       // Store compact per-question answers for fast batch key re-scoring without reading raw HTML/options.
       if (params.parsed.questions.length > 0) {
@@ -642,7 +637,6 @@ export async function persistParsedSubmission(params: {
     ...(detailsUnchanged
       ? { detailsUnchanged: true, savedDetails, requestedDetails }
       : {}),
-    ...(issuedOwnerToken ? { ownerToken: issuedOwnerToken } : {}),
   };
 }
 

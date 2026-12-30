@@ -2,10 +2,12 @@
 
 import type { FetchJobStatusResponse } from "@repo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Loader2, Lock, RefreshCw, ShieldAlert } from "lucide-react";
 import { motion } from "motion/react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { QuickAuthModal } from "@/components/auth/quick-auth-modal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,15 +19,30 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiHttp, extractApiError } from "@/lib/http";
 
+export interface ScorecardViewerAccess {
+  isAuthenticated: boolean;
+  isOwner: boolean;
+  isClaimed: boolean;
+  isAdmin: boolean;
+  canMutate: boolean;
+}
+
 export function ScorecardRefreshKeyButton({
   submissionId,
+  viewerAccess,
 }: {
   submissionId: string;
+  viewerAccess?: ScorecardViewerAccess;
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
+
+  const isAuthenticated = Boolean(viewerAccess?.isAuthenticated);
+  const isClaimed = Boolean(viewerAccess?.isClaimed);
+  const canMutate = Boolean(viewerAccess?.canMutate);
 
   const jobQuery = useQuery({
     queryKey: ["final-key-refresh-job", jobId],
@@ -83,8 +100,23 @@ export function ScorecardRefreshKeyButton({
         queryKey: ["public", "scorecard", submissionId],
       });
     },
-    onError: (err) => toast.error(extractApiError(err).message),
+    onError: (err) => {
+      const parsed = extractApiError(err);
+      if (err instanceof Error && parsed.code === "CLAIM_REQUIRED") {
+        toast.error(parsed.message);
+        return;
+      }
+      toast.error(parsed.message);
+    },
   });
+
+  const handleOpenClick = () => {
+    if (!isAuthenticated) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setOpen(true);
+  };
 
   return (
     <>
@@ -100,7 +132,7 @@ export function ScorecardRefreshKeyButton({
           size="sm"
           className="group h-8.5 w-full justify-center gap-1.5 px-2 text-xs font-semibold hover:border-accent-border hover:bg-accent-soft/45 hover:text-accent-text sm:h-8 sm:w-auto sm:px-2.5"
           tooltip="Re-check the official portal for a revised or final answer key"
-          onClick={() => setOpen(true)}
+          onClick={handleOpenClick}
         >
           <RefreshCw
             className={
@@ -114,17 +146,55 @@ export function ScorecardRefreshKeyButton({
         </Button>
       </motion.div>
 
+      <QuickAuthModal
+        open={authModalOpen}
+        onOpenChange={setAuthModalOpen}
+        nextPath={`/scorecard/${submissionId}`}
+        title="Sign in to check final key updates"
+        description="Only the account that owns this scorecard can trigger final answer-key checks or request changes."
+      />
+
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md">
           <DialogTitle>Check for Final Answer Key Update</DialogTitle>
           <DialogDescription>
             If SSC/RRB republished a revised or final answer key, leave blank to
-            re-check your original link or paste the new official URL. Once
-            confirmed by verified students, marks update automatically for your
-            whole shift.
+            re-check your original link or paste your updated official URL. Only
+            sheets matching this candidate&apos;s roll number are accepted.
           </DialogDescription>
 
           <div className="mt-4 space-y-3">
+            {isAuthenticated && !isClaimed && (
+              <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2.5 text-xs text-warning-text">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">Claim this scorecard first</p>
+                  <p className="opacity-90">
+                    This scorecard was submitted as a guest. Link it to your
+                    account on{" "}
+                    <Link
+                      href="/profile#claim"
+                      className="font-semibold underline underline-offset-2"
+                      onClick={() => setOpen(false)}
+                    >
+                      your profile page
+                    </Link>{" "}
+                    to unlock key updates and edits.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {isAuthenticated && isClaimed && !canMutate && (
+              <div className="flex items-start gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-xs text-muted-foreground">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>
+                  This scorecard is linked to another account. Only the owner
+                  can check for final key updates.
+                </p>
+              </div>
+            )}
+
             <div className="space-y-1">
               <Label htmlFor="final-key-url-input" className="text-xs">
                 New Official URL (optional)
@@ -134,7 +204,7 @@ export function ScorecardRefreshKeyButton({
                 type="url"
                 placeholder="https://ssc.gov.in/... (optional)"
                 value={url}
-                disabled={Boolean(jobId)}
+                disabled={Boolean(jobId) || !canMutate}
                 onChange={(e) => setUrl(e.target.value)}
               />
             </div>
@@ -161,7 +231,9 @@ export function ScorecardRefreshKeyButton({
               <Button
                 type="button"
                 size="sm"
-                disabled={refreshMutation.isPending || Boolean(jobId)}
+                disabled={
+                  refreshMutation.isPending || Boolean(jobId) || !canMutate
+                }
                 onClick={() => refreshMutation.mutate()}
               >
                 {refreshMutation.isPending || jobId ? (

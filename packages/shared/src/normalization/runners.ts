@@ -3,7 +3,7 @@ import { numericStringSchema } from "../contracts";
 import {
   normalizationFormulaSlotSchema,
   normalizedSubjectSchema,
-} from "../enums";
+} from "../core/enums";
 import {
   compatNormalizationConfigSchema,
   normalizationGuardFlagSchema,

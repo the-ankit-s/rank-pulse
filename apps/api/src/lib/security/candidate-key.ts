@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { env } from "../../env";
 
 const DEV_FALLBACK_HMAC_SECRET = "dev-only-rankmitra-candidate-hmac-secret";
@@ -25,35 +25,4 @@ export function computeCandidateKey(
   return createHmac("sha256", getHmacSecret(secretOverride))
     .update(normalized)
     .digest("hex");
-}
-
-/**
- * Issues a deterministic server-signed owner token proving a browser submitted
- * this scorecard originally (used for one-time 24h self-correction auto-approval).
- */
-export function computeSubmissionOwnerToken(
-  submissionId: string,
-  secretOverride?: string,
-): string {
-  return createHmac("sha256", getHmacSecret(secretOverride))
-    .update(`owner:${submissionId}`)
-    .digest("hex");
-}
-
-export function verifySubmissionOwnerToken(
-  submissionId: string,
-  token: string | undefined | null,
-  secretOverride?: string,
-): boolean {
-  if (!token || typeof token !== "string") return false;
-  const expected = computeSubmissionOwnerToken(submissionId, secretOverride);
-  if (token.length !== expected.length) return false;
-  try {
-    return timingSafeEqual(
-      Buffer.from(token, "hex"),
-      Buffer.from(expected, "hex"),
-    );
-  } catch {
-    return false;
-  }
 }

@@ -7,6 +7,7 @@ import {
   isRegionCodeValidForType,
   profileChangeRequestInputSchema,
   type RegionCode,
+  resetPasscodeByUrlSchema,
   rollNumberLoginSchema,
 } from "@repo/shared";
 import { Hono } from "hono";
@@ -14,39 +15,55 @@ import { bodyLimit } from "hono/body-limit";
 import { defineHandler } from "hono/handler";
 import { env } from "../../env";
 import {
+  SsrfBlockedError,
+  validateOutboundUrl,
+} from "../../ingestion/fetch/ssrf";
+import { canonicalizeSheetUrl } from "../../ingestion/fetch/url-canonical";
+import { calculateGenericScore } from "../../ingestion/scoring/scoring";
+import {
   enqueueUrlFetchJob,
   getFetchJobStatus,
 } from "../../ingestion/worker/enqueue-status";
-import { calculateGenericScore } from "../../ingestion/scoring/scoring";
-import { SsrfBlockedError, validateOutboundUrl } from "../../ingestion/fetch/ssrf";
-import { verifySubmissionOwnerToken } from "../../lib/security/candidate-key";
-import { sha256Hex } from "../../lib/storage/capture-storage";
-import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
 import {
   evaluateProfileChangeAutoApproval,
   profileDetailsDiffer,
   shiftSubmissionHistogramBucket,
 } from "../../lib/domain/histogram-shift";
 import { runWithIdempotency } from "../../lib/domain/idempotency";
-import { verifyPasswordArgon2id } from "../../lib/security/password";
+import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
+import { computeCandidateKey } from "../../lib/security/candidate-key";
+import {
+  hashPasswordArgon2id,
+  verifyPasswordArgon2id,
+} from "../../lib/security/password";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
 } from "../../lib/storage/cache";
+import { sha256Hex } from "../../lib/storage/capture-storage";
+import {
+  getAuthUser,
+  getOptionalSessionUser,
+  requireSession,
+} from "../../middleware/rbac";
 import { getActiveExamCycleContext } from "../../parser/profile-cache";
+import {
+  maskPublicCandidateName,
+  maskPublicRollNumber,
+} from "../shared/masking";
 import { uuidParamSchema } from "../shared/params";
 import {
   formatBytesMb,
   getEffectiveAllowedHosts,
+  getRemainingRefreshCooldownMs,
   HARD_UPLOAD_BODY_CEILING_BYTES,
   ingestHtml,
   isAllowedHtmlFilename,
   jobPollRateLimiter,
   loginRateLimiter,
   profileChangeRateLimiter,
-  REFRESH_COOLDOWN_MS,
-  refreshFinalKeyCooldown,
+  setRefreshCooldown,
   submissionRateLimiter,
 } from "./helpers";
 
@@ -149,6 +166,8 @@ export const submissionsRouter = new Hono()
         return c.json({ error: "Database is not configured" }, 503);
       }
 
+      const sessionUser = await getOptionalSessionUser(c);
+
       return runWithIdempotency({
         c,
         scope: "fetch_url",
@@ -167,7 +186,15 @@ export const submissionsRouter = new Hono()
             paperLanguage: json.paperLanguage,
             password: json.password,
             extraFields: json.extraFields,
+            userId: sessionUser?.id ?? null,
           });
+
+          if (enqueued.kind === "rejected") {
+            return {
+              status: enqueued.status,
+              body: { error: enqueued.error, code: enqueued.code },
+            };
+          }
 
           if (enqueued.kind === "completed_local") {
             return {
@@ -303,6 +330,7 @@ export const submissionsRouter = new Hono()
       const htmlPages = await Promise.all(uploadedFiles.map((f) => f.text()));
       const primaryHtml = htmlPages[0] ?? "";
       const additionalHtmlPages = htmlPages.slice(1);
+      const sessionUser = await getOptionalSessionUser(c);
       return runWithIdempotency({
         c,
         scope: "upload",
@@ -326,6 +354,7 @@ export const submissionsRouter = new Hono()
               ...fieldsCheck.data,
               sourceType: "HTML_UPLOAD",
               fileName: uploadedFiles.map((f) => f.name).join(", "),
+              userId: sessionUser?.id ?? null,
             },
             additionalHtmlPages,
           );
@@ -354,7 +383,9 @@ export const submissionsRouter = new Hono()
         .select({
           id: schema.submissions.id,
           examCycleId: schema.submissions.examCycleId,
+          userId: schema.submissions.userId,
           rollNumber: schema.submissions.rollNumber,
+          dob: schema.submissions.dob,
           passwordHash: schema.submissions.passwordHash,
           candidateName: schema.submissions.candidateName,
           shiftKey: schema.submissions.shiftKey,
@@ -377,9 +408,16 @@ export const submissionsRouter = new Hono()
         return c.json({ error: "Submission not found" }, 404);
       }
 
+      let passwordVerified = false;
       if (submission.passwordHash) {
         if (!json.password) {
-          return c.json({ error: "Password required" }, 401);
+          return c.json(
+            {
+              error: "Passcode required for this scorecard",
+              code: "PASSCODE_REQUIRED",
+            },
+            401,
+          );
         }
         const valid = await verifyPasswordArgon2id(
           json.password,
@@ -388,18 +426,148 @@ export const submissionsRouter = new Hono()
         if (!valid) {
           return c.json({ error: "Invalid credentials" }, 401);
         }
+        passwordVerified = true;
+      } else {
+        // When no passcode was set, require Roll No. + DOB match (no bare roll lookups).
+        const savedDob = submission.dob
+          ? submission.dob.toISOString().slice(0, 10)
+          : null;
+        if (!json.dob) {
+          return c.json(
+            {
+              error:
+                "Date of Birth (YYYY-MM-DD) is required when no passcode is set",
+              code: "DOB_REQUIRED",
+            },
+            401,
+          );
+        }
+        if (!savedDob || savedDob !== json.dob) {
+          return c.json({ error: "Invalid credentials" }, 401);
+        }
       }
 
-      // Never return passwordHash or raw HTML in API payloads.
-      const { passwordHash: _omitted, ...publicRecord } = submission;
-      return c.json({ submission: publicRecord }, 200);
+      const viewer = await getOptionalSessionUser(c);
+      const isOwnerOrVerifiedPasscode =
+        passwordVerified ||
+        Boolean(viewer && submission.userId && viewer.id === submission.userId);
+
+      // Never return passwordHash, raw HTML, or unmasked PII to unauthenticated DOB-only lookups.
+      const {
+        passwordHash: _omitted,
+        dob: _omittedDob,
+        userId: _omittedUser,
+        ...publicRecord
+      } = submission;
+      return c.json(
+        {
+          submission: isOwnerOrVerifiedPasscode
+            ? publicRecord
+            : {
+                ...publicRecord,
+                candidateName: maskPublicCandidateName(
+                  publicRecord.candidateName,
+                ),
+                rollNumber: maskPublicRollNumber(publicRecord.rollNumber),
+              },
+        },
+        200,
+      );
+    }),
+  )
+  .post(
+    "/reset-passcode",
+    loginRateLimiter,
+    defineHandler({ json: resetPasscodeByUrlSchema })(async (c, { json }) => {
+      const db = getDb();
+      if (!db) {
+        return c.json({ error: "Database is not configured" }, 503);
+      }
+
+      let incomingHash: string;
+      try {
+        incomingHash = canonicalizeSheetUrl(json.sourceUrl).canonicalUrlHash;
+      } catch {
+        return c.json({ error: "Invalid official response-sheet URL" }, 400);
+      }
+
+      const candidates = await db
+        .select({
+          id: schema.submissions.id,
+          sourceUrl: schema.submissions.sourceUrl,
+          isQuarantined: schema.submissions.isQuarantined,
+        })
+        .from(schema.submissions)
+        .where(
+          and(
+            eq(schema.submissions.examCycleId, json.examCycleId),
+            eq(schema.submissions.sourceType, "URL"),
+            eq(schema.submissions.isQuarantined, false),
+          ),
+        );
+
+      const matched = candidates.find((row) => {
+        if (!row.sourceUrl) return false;
+        try {
+          return (
+            canonicalizeSheetUrl(row.sourceUrl).canonicalUrlHash ===
+            incomingHash
+          );
+        } catch {
+          return false;
+        }
+      });
+
+      if (!matched) {
+        return c.json(
+          {
+            error:
+              "No verified URL submission matches that exact official link. Contact support if your link expired.",
+            code: "URL_NOT_FOUND",
+          },
+          404,
+        );
+      }
+
+      const nextHash = json.newPassword
+        ? await hashPasswordArgon2id(json.newPassword)
+        : null;
+      const requestId = c.res.headers.get("x-request-id") ?? null;
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.submissions)
+          .set({
+            passwordHash: nextHash,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.submissions.id, matched.id));
+
+        await tx.insert(schema.auditLogs).values({
+          actorUserId: "self:url-passcode-reset",
+          actorRole: "SUPPORT",
+          action: "CANDIDATE_PASSCODE_RESET_BY_URL",
+          targetType: "submission",
+          targetId: matched.id,
+          beforeJson: { passcodeResetRequested: true },
+          afterJson: { passcodeSet: Boolean(nextHash) },
+          requestId,
+        });
+      });
+
+      return c.json({
+        submissionId: matched.id,
+        passcodeSet: Boolean(nextHash),
+      });
     }),
   )
   .post(
     "/:submissionId/refresh-final-key",
+    requireSession,
     submissionRateLimiter,
     defineHandler({ json: finalKeyRefreshRequestSchema })(
       async (c, { json }) => {
+        const authUser = getAuthUser(c);
         const submissionId = c.req.param("submissionId");
         if (!submissionId || !uuidParamSchema.safeParse(submissionId).success) {
           return c.json({ error: "Invalid submissionId UUID" }, 400);
@@ -417,30 +585,51 @@ export const submissionsRouter = new Hono()
           );
         }
 
-        const lastRefreshAt = refreshFinalKeyCooldown.get(submissionId) ?? 0;
-        const remainingMs = REFRESH_COOLDOWN_MS - (Date.now() - lastRefreshAt);
-        if (remainingMs > 0) {
-          return c.json(
-            {
-              error: `Already checked recently. Try again in ${Math.ceil(remainingMs / 60_000)} minute(s).`,
-              code: "REFRESH_COOLDOWN",
-            },
-            429,
-          );
-        }
-
         const db = getDb();
         if (!db) {
           return c.json({ error: "Database is not configured" }, 503);
         }
 
         const [sub] = await db
-          .select()
+          .select({
+            id: schema.submissions.id,
+            examCycleId: schema.submissions.examCycleId,
+            userId: schema.submissions.userId,
+            candidateKey: schema.submissions.candidateKey,
+            rollNumber: schema.submissions.rollNumber,
+            sourceUrl: schema.submissions.sourceUrl,
+            verticalCategory: schema.submissions.verticalCategory,
+            horizontalCategory: schema.submissions.horizontalCategory,
+            gender: schema.submissions.gender,
+            regionCode: schema.submissions.regionCode,
+            paperLanguage: schema.submissions.paperLanguage,
+            extraFields: schema.submissions.extraFields,
+          })
           .from(schema.submissions)
           .where(eq(schema.submissions.id, submissionId))
           .limit(1);
         if (!sub) {
           return c.json({ error: "Submission not found" }, 404);
+        }
+
+        if (!sub.userId) {
+          return c.json(
+            {
+              error:
+                "Claim this scorecard in your profile before checking for final answer key updates.",
+              code: "CLAIM_REQUIRED",
+            },
+            403,
+          );
+        }
+        if (sub.userId !== authUser.id) {
+          return c.json(
+            {
+              error: "This scorecard belongs to a different account.",
+              code: "NOT_SUBMISSION_OWNER",
+            },
+            403,
+          );
         }
 
         const targetUrl = json.url?.trim() || sub.sourceUrl;
@@ -485,7 +674,17 @@ export const submissionsRouter = new Hono()
           );
         }
 
-        refreshFinalKeyCooldown.set(submissionId, Date.now());
+        const remainingMs = await getRemainingRefreshCooldownMs(submissionId);
+        if (remainingMs > 0) {
+          return c.json(
+            {
+              error: `Already checked recently. Try again in ${Math.ceil(remainingMs / 60_000)} minute(s).`,
+              code: "REFRESH_COOLDOWN",
+            },
+            429,
+          );
+        }
+
         const enqueued = await enqueueUrlFetchJob({
           examCycleId: sub.examCycleId,
           url: targetUrl,
@@ -496,7 +695,22 @@ export const submissionsRouter = new Hono()
           paperLanguage: sub.paperLanguage,
           extraFields: (sub.extraFields as Record<string, unknown>) ?? {},
           forceRefetch: true,
+          expectedCandidateKey:
+            sub.candidateKey ?? computeCandidateKey(sub.rollNumber),
+          refreshSubmissionId: sub.id,
         });
+
+        if (enqueued.kind === "rejected") {
+          return c.json(
+            {
+              error: enqueued.error,
+              code: enqueued.code,
+            },
+            enqueued.status,
+          );
+        }
+
+        await setRefreshCooldown(submissionId);
 
         if (enqueued.kind === "completed_local") {
           return c.json({ queued: false, outcome: enqueued.outcome }, 200);
@@ -520,9 +734,11 @@ export const submissionsRouter = new Hono()
   )
   .post(
     "/:submissionId/request-profile-change",
+    requireSession,
     profileChangeRateLimiter,
     defineHandler({ json: profileChangeRequestInputSchema })(
       async (c, { json }) => {
+        const authUser = getAuthUser(c);
         const submissionId = c.req.param("submissionId");
         if (!submissionId || !uuidParamSchema.safeParse(submissionId).success) {
           return c.json({ error: "Invalid submissionId UUID" }, 400);
@@ -537,9 +753,9 @@ export const submissionsRouter = new Hono()
           .select({
             id: schema.submissions.id,
             examCycleId: schema.submissions.examCycleId,
+            userId: schema.submissions.userId,
             rollNumber: schema.submissions.rollNumber,
             shiftKey: schema.submissions.shiftKey,
-            passwordHash: schema.submissions.passwordHash,
             verticalCategory: schema.submissions.verticalCategory,
             horizontalCategory: schema.submissions.horizontalCategory,
             gender: schema.submissions.gender,
@@ -557,6 +773,26 @@ export const submissionsRouter = new Hono()
 
         if (!sub) {
           return c.json({ error: "Submission not found" }, 404);
+        }
+
+        if (!sub.userId) {
+          return c.json(
+            {
+              error:
+                "Claim this scorecard in your profile before requesting profile changes.",
+              code: "CLAIM_REQUIRED",
+            },
+            403,
+          );
+        }
+        if (sub.userId !== authUser.id) {
+          return c.json(
+            {
+              error: "This scorecard belongs to a different account.",
+              code: "NOT_SUBMISSION_OWNER",
+            },
+            403,
+          );
         }
 
         const [cycleRow] = await db
@@ -650,27 +886,13 @@ export const submissionsRouter = new Hono()
                 ),
               );
 
-            const ownerTokenVerified = verifySubmissionOwnerToken(
-              submissionId,
-              json.ownerToken,
-            );
-            const passcodeVerified =
-              sub.passwordHash && json.password
-                ? await verifyPasswordArgon2id(
-                    json.password as string,
-                    sub.passwordHash as string,
-                  )
-                : false;
-
             const decision = evaluateProfileChangeAutoApproval({
               isVerified: sub.isVerified,
               isQuarantined: sub.isQuarantined,
               isPartial: sub.isPartial,
               createdAt: sub.createdAt,
               priorAutoOrApprovedCount: priorCountRow?.count ?? 0,
-              hasPasscode: Boolean(sub.passwordHash),
-              passcodeVerified,
-              ownerTokenVerified,
+              ownerUserVerified: true,
               current: currentDetails,
               requested: requestedDetails,
             });

@@ -6,7 +6,7 @@ import type {
 } from "@repo/shared";
 import { env } from "../../env";
 import { and, eq, getDb, inArray, schema, sql } from "../../lib/infra/db";
-import { computeSubmissionOwnerToken } from "../../lib/security/candidate-key";
+import { computeCandidateKey } from "../../lib/security/candidate-key";
 import { hashPasswordArgon2id } from "../../lib/security/password";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
@@ -27,6 +27,12 @@ import {
 
 export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
   | { kind: "completed_local"; outcome: SubmissionOutcome }
+  | {
+      kind: "rejected";
+      status: 403;
+      code: "CANDIDATE_MISMATCH";
+      error: string;
+    }
   | {
       kind: "enqueued";
       jobId: string;
@@ -78,6 +84,19 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
           [storedHtml],
           context.profile,
         );
+        if (
+          meta.expectedCandidateKey &&
+          computeCandidateKey(parsed.metadata.rollNumber) !==
+            meta.expectedCandidateKey
+        ) {
+          return {
+            kind: "rejected",
+            status: 403,
+            code: "CANDIDATE_MISMATCH",
+            error:
+              "This URL belongs to a different candidate than this scorecard.",
+          };
+        }
         const outcome = await persistParsedSubmission({
           examCycleId: meta.examCycleId,
           parsed,
@@ -99,6 +118,7 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
           sourceUrl: existing.canonicalUrl,
           isVerified: true,
           skipDuplicateCheckForSameDigest: true,
+          userId: meta.userId ?? null,
         });
         return { kind: "completed_local", outcome };
       } catch (err) {
@@ -134,6 +154,55 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
   let attemptCount = 0;
 
   if (existing) {
+    // Reject refresh-final-key requests targeting another candidate's existing job before mutating the queue.
+    if (meta.expectedCandidateKey) {
+      if (existing.primarySubmissionId) {
+        const [existingSub] = await db
+          .select({ candidateKey: schema.submissions.candidateKey })
+          .from(schema.submissions)
+          .where(eq(schema.submissions.id, existing.primarySubmissionId))
+          .limit(1);
+        if (
+          existingSub &&
+          existingSub.candidateKey !== meta.expectedCandidateKey
+        ) {
+          return {
+            kind: "rejected",
+            status: 403,
+            code: "CANDIDATE_MISMATCH",
+            error:
+              "This URL belongs to a different candidate than this scorecard.",
+          };
+        }
+      }
+      if (
+        existing.status === "QUEUED" ||
+        existing.status === "FETCHING" ||
+        existing.status === "REQUEUED"
+      ) {
+        const existingWaiters = await db
+          .select({
+            expectedCandidateKey: schema.fetchJobWaiters.expectedCandidateKey,
+          })
+          .from(schema.fetchJobWaiters)
+          .where(eq(schema.fetchJobWaiters.jobId, existing.id));
+        const hasConflictingOwner = existingWaiters.some(
+          (w) =>
+            w.expectedCandidateKey !== null &&
+            w.expectedCandidateKey !== meta.expectedCandidateKey,
+        );
+        if (hasConflictingOwner) {
+          return {
+            kind: "rejected",
+            status: 403,
+            code: "CANDIDATE_MISMATCH",
+            error:
+              "This URL is already queued for a different candidate than this scorecard.",
+          };
+        }
+      }
+    }
+
     deduplicated = true;
     jobId = existing.id;
     attemptCount = existing.attemptCount;
@@ -216,6 +285,9 @@ export async function enqueueUrlFetchJob(meta: EnqueueMeta): Promise<
     paperLanguage: meta.paperLanguage,
     passwordHash,
     extraFields: meta.extraFields,
+    expectedCandidateKey: meta.expectedCandidateKey ?? null,
+    refreshSubmissionId: meta.refreshSubmissionId ?? null,
+    userId: meta.userId ?? null,
   });
 
   const position = await getQueuePosition(jobId, targetHost);
@@ -291,31 +363,17 @@ export async function getFetchJobStatus(
 
   let isQuarantined = false;
   let isPartial = false;
-  let ownerToken: string | undefined;
   if (job.primarySubmissionId) {
     const [sub] = await db
       .select({
         isQuarantined: schema.submissions.isQuarantined,
         isPartial: schema.submissions.isPartial,
-        isVerified: schema.submissions.isVerified,
-        hasPasscode: sql<boolean>`(${schema.submissions.passwordHash} IS NOT NULL)`,
-        createdAt: schema.submissions.createdAt,
       })
       .from(schema.submissions)
       .where(eq(schema.submissions.id, job.primarySubmissionId))
       .limit(1);
     isQuarantined = sub?.isQuarantined ?? false;
     isPartial = sub?.isPartial ?? false;
-    if (
-      sub &&
-      (job.status === "COMPLETED" || isPartial) &&
-      sub.isVerified &&
-      !sub.isQuarantined &&
-      !sub.hasPasscode &&
-      Date.now() - sub.createdAt.getTime() < 10 * 60_000
-    ) {
-      ownerToken = computeSubmissionOwnerToken(job.primarySubmissionId);
-    }
   }
 
   return {
@@ -348,7 +406,6 @@ export async function getFetchJobStatus(
     isPartial,
     loadedParts: job.loadedParts,
     totalParts: job.totalParts,
-    ...(ownerToken ? { ownerToken } : {}),
     fallbackRecommended:
       job.status === "FAILED" ||
       job.requeueRound >= 1 ||

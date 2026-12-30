@@ -4,9 +4,7 @@ import {
   getOrLoadLatestExamDetailBySlug,
   toLatestExamListItemDto,
 } from "../../discovery/latest-exams/queries";
-import {
-  getCycleSlugMap,
-} from "../../discovery/latest-exams/settings";
+import { getCycleSlugMap } from "../../discovery/latest-exams/settings";
 import {
   and,
   desc,

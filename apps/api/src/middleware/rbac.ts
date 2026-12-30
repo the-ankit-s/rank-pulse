@@ -35,6 +35,30 @@ export function getAuthUser(c: Context): AuthUser {
   return user;
 }
 
+/**
+ * Best-effort session reader for public/guest endpoints that unlock extra fields
+ * or auto-link submissions when a valid better-auth session cookie is present.
+ */
+export async function getOptionalSessionUser(
+  c: Context,
+): Promise<AuthUser | null> {
+  if (!auth) return null;
+  try {
+    const sessionResult = await auth.api.getSession({
+      headers: c.req.raw.headers,
+    });
+    if (!sessionResult) return null;
+    return {
+      id: sessionResult.user.id,
+      email: sessionResult.user.email,
+      name: sessionResult.user.name,
+      role: sessionResult.user.role ?? "USER",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const requireSession = createMiddleware<{ Variables: AuthVariables }>(
   async (c, next) => {
     if (!auth) {

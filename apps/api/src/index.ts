@@ -1,23 +1,18 @@
-import {
-  startStatsAggregator,
-} from "./analytics/aggregator/scheduler";
+import { startStatsAggregator } from "./analytics/aggregator/scheduler";
 import { app } from "./app";
 import { startExamDiscoveryScheduler } from "./discovery/answer-keys/scheduler";
 import { env } from "./env";
-import {
-  hostController,
-} from "./ingestion/worker/controller";
-import {
-  startFetchWorker,
-} from "./ingestion/worker/runner";
+import { hostController } from "./ingestion/worker/controller";
+import { startFetchWorker } from "./ingestion/worker/runner";
+import { startUptimeMonitor } from "./lib/alerts/monitor";
 import { disconnectDb } from "./lib/infra/db";
 import { markShuttingDown } from "./lib/infra/lifecycle";
 import { disconnectRedis } from "./lib/infra/redis";
 import { getRuntimeSettings } from "./lib/settings/runtime-settings";
-import { cacheDriverName, startCacheInvalidationListener } from "./lib/storage/cache";
 import {
-  startUptimeMonitor,
-} from "./lib/alerts/monitor";
+  cacheDriverName,
+  startCacheInvalidationListener,
+} from "./lib/storage/cache";
 import { logger } from "./logger";
 
 let stopInvalidationListener: (() => Promise<void>) | null = null;

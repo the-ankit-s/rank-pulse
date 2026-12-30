@@ -10,11 +10,9 @@ import { defineHandler } from "hono/handler";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { env } from "./env";
+import { computeReadinessSnapshot } from "./lib/alerts/readiness";
 import { auth } from "./lib/security/auth";
 import { isAllowedCorsOriginSync } from "./lib/settings/runtime-settings";
-import {
-  computeReadinessSnapshot,
-} from "./lib/alerts/readiness";
 import { logger } from "./logger";
 import {
   adminApiRateLimiter,
@@ -26,6 +24,7 @@ import { requireRole } from "./middleware/rbac";
 import { adminRouter } from "./routes/admin";
 import { analyticsRouter } from "./routes/analytics";
 import { internalCronRouter } from "./routes/internal/cron";
+import { meRouter } from "./routes/me";
 import { publicRouter } from "./routes/public";
 import { submissionsRouter } from "./routes/submissions";
 
@@ -187,6 +186,7 @@ const app = new Hono()
       }),
   )
   .route("/api/public", publicRouter)
+  .route("/api/me", meRouter)
   .route("/api/internal/cron", internalCronRouter)
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
