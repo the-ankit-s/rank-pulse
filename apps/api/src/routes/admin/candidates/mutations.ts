@@ -9,7 +9,7 @@ import { env } from "../../../env";
 import { scoreParsedQuestions } from "../../../ingestion/scoring";
 import { readUnstrippedCapture, sha256Hex } from "../../../lib/capture-storage";
 import { and, desc, eq, getDb, inArray, schema } from "../../../lib/db";
-import { parseMultiPartResponseSheets } from "../../../parser/engine";
+import { parseMultiPartResponseSheets } from "../../../parser";
 import { getActiveExamCycleContext } from "../../../parser/profile-cache";
 
 export async function toggleSingleCandidateQuarantine(params: {

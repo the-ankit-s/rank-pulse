@@ -3,7 +3,7 @@ import {
   buildInspectorSrcDoc,
   parsePickedElementEvent,
   stripUntrustedHtmlForInspector,
-} from "../../../web/src/lib/dom-inspector-sanitize";
+} from "../../../../web/src/lib/dom-inspector-sanitize";
 
 describe("DOM Inspector sanitizer & postMessage validator", () => {
   it("strips scripts, iframes, objects, embeds, inline on* handlers, and javascript: URIs", () => {

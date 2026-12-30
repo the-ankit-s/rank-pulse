@@ -37,7 +37,7 @@ import {
   extractMultiPartLinks,
   parseMultiPartResponseSheets,
   parseSingleNestedBlockHtml,
-} from "../parser/engine";
+} from "../parser";
 import { getActiveExamCycleContext } from "../parser/profile-cache";
 import { dispatchParseStrategy } from "../parser/strategies/registry";
 import { recordVerifiedKeyObservationsAndMaybeRescore } from "./auto-key-sync";

@@ -4,7 +4,7 @@ import type {
   ParserProfileConfig,
   QuestionStatus,
 } from "@repo/shared";
-import { replaceSafeRegex } from "./safe-regex";
+import { replaceSafeRegex } from "../selectors/safe-regex";
 
 export function tryNormalizeSection(
   rawSection: string,

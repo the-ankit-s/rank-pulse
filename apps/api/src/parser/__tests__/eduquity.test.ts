@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { evaluateQuarantine } from "../ingestion/quarantine";
-import { scoreParsedQuestions } from "../ingestion/scoring";
+import { evaluateQuarantine } from "../../ingestion/quarantine";
+import { scoreParsedQuestions } from "../../ingestion/scoring";
 import {
   extractMultiPartLinks,
   parseMultiPartResponseSheets,
   parseResponseSheetHtml,
-  parseResponseSheetHtmlWithTrace,
-} from "./engine";
-import { SSC_EDUQUITY_PROFILE_V1 } from "./presets/ssc-eduquity";
+} from "../core/multi-part";
+import { parseResponseSheetHtmlWithTrace } from "../core/trace";
+import { SSC_EDUQUITY_PROFILE_V1 } from "../presets/ssc-eduquity";
 
 const EDUQUITY_PART_A_8ROW = `
 <!doctype html>

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { eq, getDb, inArray, schema } from "../lib/db";
-import { BUILTIN_PARSER_PRESETS } from "./presets";
-import { invalidateParserProfileCache } from "./profile-cache";
+import { eq, getDb, inArray, schema } from "../../lib/db";
+import { BUILTIN_PARSER_PRESETS } from "../presets";
+import { invalidateParserProfileCache } from "../profile-cache";
 
 /**
  * Idempotently seeds the 3 tested global nested_block template rows (`is_global_template = true`)

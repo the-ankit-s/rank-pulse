@@ -5,7 +5,7 @@ import {
   type ParserStrategyType,
   parserProfileConfigSchema,
 } from "@repo/shared";
-import type { TracedParseResult } from "../engine";
+import type { TracedParseResult } from "../core/trace";
 import { nestedBlockStrategy } from "./nested-block";
 import type { ParserStrategyHandler, StrategyContext } from "./types";
 

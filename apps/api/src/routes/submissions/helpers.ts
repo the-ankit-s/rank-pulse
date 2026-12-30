@@ -19,7 +19,7 @@ import {
   ParseFailureError,
   parseMultiPartResponseSheets,
   parseResponseSheetHtmlWithTrace,
-} from "../../parser/engine";
+} from "../../parser";
 import { getActiveExamCycleContext } from "../../parser/profile-cache";
 import { dispatchParseStrategy } from "../../parser/strategies/registry";
 

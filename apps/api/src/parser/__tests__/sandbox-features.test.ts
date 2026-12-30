@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { parseResponseSheetHtmlWithTrace } from "./engine";
-import { BUILTIN_PARSER_PRESETS, TCS_ION_SSC_PRESET } from "./presets";
+import { parseResponseSheetHtmlWithTrace } from "../core/trace";
+import { BUILTIN_PARSER_PRESETS, TCS_ION_SSC_PRESET } from "../presets";
 
 describe("Parser Sandbox trace & presets", () => {
   it("exposes the 3 tested built-in declarative presets with valid Zod structures", () => {

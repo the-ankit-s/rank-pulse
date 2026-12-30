@@ -1,8 +1,6 @@
 import type { ParserProfileConfig } from "@repo/shared";
-import {
-  parseResponseSheetHtml,
-  parseResponseSheetHtmlWithTrace,
-} from "../engine";
+import { parseResponseSheetHtml } from "../core/multi-part";
+import { parseResponseSheetHtmlWithTrace } from "../core/trace";
 import type { ParserStrategyHandler } from "./types";
 
 type NestedBlockProfile = Extract<

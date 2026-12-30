@@ -24,7 +24,7 @@ import {
   ParseFailureError,
   parseMultiPartResponseSheets,
   parseResponseSheetHtmlWithTrace,
-} from "../parser/engine";
+} from "../parser";
 import { getActiveExamCycleContext } from "../parser/profile-cache";
 import { evaluateQuarantine } from "./quarantine";
 import { scoreParsedQuestions } from "./scoring";

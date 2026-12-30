@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { eq, getDb, schema } from "../lib/db";
-import { SSC_EDUQUITY_PROFILE_V1 } from "./presets/ssc-eduquity";
-import { invalidateParserProfileCache } from "./profile-cache";
+import { eq, getDb, schema } from "../../lib/db";
+import { SSC_EDUQUITY_PROFILE_V1 } from "../presets/ssc-eduquity";
+import { invalidateParserProfileCache } from "../profile-cache";
 
 const SSC_CPO_CYCLE_ID = "00000000-0000-4000-8000-000000000102";
 const SSC_CPO_PROFILE_ID = "00000000-0000-4000-8000-000000000202";

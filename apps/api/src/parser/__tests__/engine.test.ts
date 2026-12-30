@@ -1,19 +1,23 @@
 import { describe, expect, it } from "bun:test";
 import type { ParserProfileConfig } from "@repo/shared";
-import { fetchResponseSheetSafely } from "../ingestion/fetcher";
-import { SsrfBlockedError } from "../ingestion/ssrf";
-import { ParseFailureError, parseResponseSheetHtml } from "./engine";
-import { applyHtmlPreTransforms } from "./pre-transforms";
+import { fetchResponseSheetSafely } from "../../ingestion/fetcher";
+import { SsrfBlockedError } from "../../ingestion/ssrf";
+import { parseResponseSheetHtml } from "../core/multi-part";
+import { ParseFailureError } from "../errors";
 import {
   clearCycleContextOverrides,
   getActiveExamCycleContext,
   invalidateParserProfileCache,
   registerCycleContextForTesting,
-} from "./profile-cache";
-import { assertSafeRegexPattern, UnsafeRegexError } from "./safe-regex";
-import { generateDomSkeleton } from "./skeleton";
-import { applyFieldTransforms } from "./transforms";
-import { validateSectionCounts } from "./validate";
+} from "../profile-cache";
+import {
+  assertSafeRegexPattern,
+  UnsafeRegexError,
+} from "../selectors/safe-regex";
+import { generateDomSkeleton } from "../skeleton";
+import { applyFieldTransforms } from "../transforms/field-transforms";
+import { applyHtmlPreTransforms } from "../transforms/html-pre-transforms";
+import { validateSectionCounts } from "../validate";
 
 const BASE_PROFILE_V1: ParserProfileConfig = {
   schemaVersion: 1,

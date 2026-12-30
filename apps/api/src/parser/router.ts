@@ -8,8 +8,9 @@ import type {
 } from "@repo/shared";
 import { load } from "cheerio";
 import { isHostAllowed } from "../ingestion/ssrf";
+import { querySelectorEntry, roundMs } from "./selectors/query";
 import { dispatchTraceStrategy } from "./strategies/registry";
-import { queryEntry, roundMs, type StrategyContext } from "./strategies/types";
+import type { StrategyContext } from "./strategies/types";
 
 export interface RoutableParserVariant {
   variantId: string;
@@ -48,7 +49,7 @@ export function scoreVariantFingerprint(
   sourceUrl?: string,
 ): FingerprintScoreResult {
   for (const forbidden of fingerprint.forbiddenSelectors) {
-    const matched = queryEntry($, forbidden);
+    const matched = querySelectorEntry($, forbidden);
     if (matched.elements.length > 0) {
       return {
         score: null,
@@ -71,7 +72,7 @@ export function scoreVariantFingerprint(
   }
 
   for (const req of fingerprint.requiredSelectors) {
-    const matched = queryEntry($, req);
+    const matched = querySelectorEntry($, req);
     if (matched.elements.length === 0) {
       return {
         score: null,
