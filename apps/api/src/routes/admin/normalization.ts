@@ -19,18 +19,18 @@ import {
   getAuthUser,
   requireRole,
 } from "../../middleware/rbac";
-import { AstValidationError } from "../../normalization/ast";
-import {
-  hydrateFormulaRowConfig,
-  invalidateFormulaCache,
-} from "../../normalization/formula-cache";
-import { runGoldenDataset } from "../../normalization/golden-runner";
-import { runShadowDryRun } from "../../normalization/shadow-dry-run";
 import {
   buildCohortDryRunCandidates,
   validateNormalizationConfig,
-} from "../../normalization/strategy-engine";
-import { GLOBAL_FORMULA_TEMPLATES } from "../../normalization/templates";
+} from "../../normalization";
+import { AstValidationError } from "../../normalization/core/ast";
+import { GLOBAL_FORMULA_TEMPLATES } from "../../normalization/presets/templates";
+import { runGoldenDataset } from "../../normalization/runners/golden-runner";
+import { runShadowDryRun } from "../../normalization/runners/shadow-dry-run";
+import {
+  hydrateFormulaRowConfig,
+  invalidateFormulaCache,
+} from "../../normalization/runtime/formula-cache";
 
 const validateBodySchema = z.object({
   config: compatNormalizationConfigSchema,

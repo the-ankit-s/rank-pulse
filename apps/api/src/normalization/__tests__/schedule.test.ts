@@ -3,7 +3,7 @@ import {
   computeNextScheduledRefreshLabel,
   getIstDateAndTime,
   isDailyRunDue,
-} from "./schedule";
+} from "../runtime/schedule";
 
 describe("normalization IST scheduler helpers", () => {
   it("converts UTC timestamp to IST date and time accurately", () => {

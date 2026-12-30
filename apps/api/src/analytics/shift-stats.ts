@@ -11,7 +11,7 @@ import {
   subDecimal,
   toInternal,
 } from "@repo/shared";
-import { computeConfidenceBand } from "../normalization/confidence";
+import { computeConfidenceBand } from "../normalization/core/confidence";
 
 export interface ShiftScoreInput {
   shiftKey: string;

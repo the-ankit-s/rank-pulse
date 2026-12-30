@@ -5,15 +5,18 @@ import {
   type NormalizationVariables,
   parseDecimal,
 } from "@repo/shared";
-import { AstValidationError, parseNormalizationAst } from "./ast";
-import { computeConfidenceBand } from "./confidence";
-import { runPercentileOnly, runSsc2025Equipercentile } from "./equipercentile";
-import { evaluateNormalizationFormula } from "./evaluator";
-import { runGoldenDataset } from "./golden-runner";
-import { NORMALIZATION_PRESET_CONFIGS } from "./presets";
-import { runShadowDryRun } from "./shadow-dry-run";
-import { evaluateSingleStrategyCase } from "./strategy-engine";
-import { GLOBAL_FORMULA_TEMPLATES } from "./templates";
+import { AstValidationError, parseNormalizationAst } from "../core/ast";
+import { computeConfidenceBand } from "../core/confidence";
+import { evaluateNormalizationFormula } from "../core/evaluator";
+import { NORMALIZATION_PRESET_CONFIGS } from "../presets/presets";
+import { GLOBAL_FORMULA_TEMPLATES } from "../presets/templates";
+import { runGoldenDataset } from "../runners/golden-runner";
+import { runShadowDryRun } from "../runners/shadow-dry-run";
+import { evaluateSingleStrategyCase } from "../strategies/dispatch";
+import {
+  runPercentileOnly,
+  runSsc2025Equipercentile,
+} from "../strategies/equipercentile";
 
 function makeVars(
   overrides: Partial<NormalizationVariables>,

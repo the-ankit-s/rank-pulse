@@ -2,7 +2,7 @@ import type {
   NormalizationFormulaConfig,
   NormalizationPreset,
 } from "@repo/shared";
-import { parseNormalizationAst } from "./ast";
+import { parseNormalizationAst } from "../core/ast";
 
 const BASE_STAGE_DEFAULTS = {
   scope: "overall" as const,

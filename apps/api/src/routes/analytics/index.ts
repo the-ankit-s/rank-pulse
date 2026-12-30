@@ -19,7 +19,7 @@ import {
   getCachedObjectionSummary,
 } from "../../analytics/wrong-question";
 import { and, eq, getDb, schema, sql } from "../../lib/db";
-import { NORMALIZATION_PRESET_CONFIGS } from "../../normalization/presets";
+import { NORMALIZATION_PRESET_CONFIGS } from "../../normalization/presets/presets";
 import { uuidParamSchema } from "../shared/params";
 
 const tieBreakerPreviewBodySchema = z.object({

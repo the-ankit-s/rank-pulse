@@ -1,11 +1,11 @@
 import type { Database } from "@repo/db";
-import { eq, schema, sql } from "../lib/db";
-import { logger } from "../logger";
-import { runGoldenDataset } from "./golden-runner";
+import { eq, schema, sql } from "../../lib/db";
+import { logger } from "../../logger";
 import {
   GLOBAL_FORMULA_TEMPLATES,
   type GlobalFormulaTemplateDef,
-} from "./templates";
+} from "../presets/templates";
+import { runGoldenDataset } from "../runners/golden-runner";
 
 type DbOrTx = Pick<Database, "select" | "insert" | "update">;
 

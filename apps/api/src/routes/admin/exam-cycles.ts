@@ -12,7 +12,7 @@ import {
   getAuthUser,
   requireRole,
 } from "../../middleware/rbac";
-import { ensureCycleHasPrimaryFormula } from "../../normalization/auto-provision";
+import { ensureCycleHasPrimaryFormula } from "../../normalization/runtime/auto-provision";
 
 import { uuidParamSchema } from "../shared/params";
 

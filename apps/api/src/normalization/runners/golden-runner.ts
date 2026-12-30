@@ -12,7 +12,7 @@ import {
   evaluateStrategyBatch,
   type StrategyCandidateInput,
   validateNormalizationConfig,
-} from "./strategy-engine";
+} from "../strategies/dispatch";
 
 /** Exact 0.00001 tolerance: at 10^5 scale, abs(actual - expected) MUST be < 1n (exact match). */
 export const GOLDEN_TOLERANCE_SCALED = 1n;

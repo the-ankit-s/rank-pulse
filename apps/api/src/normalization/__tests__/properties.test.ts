@@ -10,7 +10,7 @@ import {
   type EquipercentileCandidate,
   runPercentileOnly,
   runSsc2025Equipercentile,
-} from "./equipercentile";
+} from "../strategies/equipercentile";
 
 function makeShiftScores(
   shiftKey: string,

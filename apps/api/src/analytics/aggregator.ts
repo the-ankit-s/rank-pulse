@@ -33,10 +33,13 @@ import {
   registerAnalyticsInvalidationHook,
 } from "../lib/storage";
 import { logger } from "../logger";
-import { ensureCycleHasPrimaryFormula } from "../normalization/auto-provision";
-import { computeConfidenceBand } from "../normalization/confidence";
-import { getIstDateAndTime, isDailyRunDue } from "../normalization/schedule";
-import { evaluateSingleStrategyCase } from "../normalization/strategy-engine";
+import { computeConfidenceBand } from "../normalization/core/confidence";
+import { ensureCycleHasPrimaryFormula } from "../normalization/runtime/auto-provision";
+import {
+  getIstDateAndTime,
+  isDailyRunDue,
+} from "../normalization/runtime/schedule";
+import { evaluateSingleStrategyCase } from "../normalization/strategies/dispatch";
 
 const snapshotMemoryCache = new Map<
   string,

@@ -11,7 +11,7 @@ import {
   evaluateStrategyBatch,
   type StrategyCandidateInput,
   validateNormalizationConfig,
-} from "./strategy-engine";
+} from "../strategies/dispatch";
 
 export interface DryRunCandidate extends StrategyCandidateInput {
   variables: NormalizationVariables;

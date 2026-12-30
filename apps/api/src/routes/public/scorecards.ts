@@ -8,7 +8,7 @@ import { getCachedObjectionSummary } from "../../analytics/wrong-question";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/db";
 import { getRuntimeSettings } from "../../lib/runtime-settings";
 import { signShareToken, verifyShareToken } from "../../lib/share-token";
-import { computeNextScheduledRefreshLabel } from "../../normalization/schedule";
+import { computeNextScheduledRefreshLabel } from "../../normalization/runtime/schedule";
 import {
   maskPublicCandidateName,
   maskPublicRollNumber,

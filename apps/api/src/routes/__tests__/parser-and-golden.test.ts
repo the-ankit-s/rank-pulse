@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ParserProfileConfig } from "@repo/shared";
 import { app } from "../../app";
-import { runGoldenDataset } from "../../normalization/golden-runner";
+import { runGoldenDataset } from "../../normalization/runners/golden-runner";
 import { runParserFixtureSuite } from "../admin/parser";
 
 const sampleProfile: ParserProfileConfig = {

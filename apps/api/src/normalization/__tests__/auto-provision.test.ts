@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { selectDefaultTemplateForExam } from "./auto-provision";
+import { selectDefaultTemplateForExam } from "../runtime/auto-provision";
 
 describe("selectDefaultTemplateForExam", () => {
   it("maps SSC exams to SSC Equipercentile New", () => {

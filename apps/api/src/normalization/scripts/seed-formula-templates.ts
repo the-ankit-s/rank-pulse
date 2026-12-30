@@ -1,5 +1,5 @@
-import { eq, getDb, schema } from "../lib/db";
-import { GLOBAL_FORMULA_TEMPLATES } from "./templates";
+import { eq, getDb, schema } from "../../lib/db";
+import { GLOBAL_FORMULA_TEMPLATES } from "../presets/templates";
 
 /**
  * Idempotently seeds all 6 global normalization formula templates (`is_global_template = true`).
