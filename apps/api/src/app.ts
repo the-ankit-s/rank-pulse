@@ -21,18 +21,9 @@ import {
   publicCatalogRateLimiter,
 } from "./middleware/rate-limit";
 import { requireRole } from "./middleware/rbac";
-import { adminCandidatesRouter } from "./routes/admin-candidates";
-import { adminExamBlueprintsRouter } from "./routes/admin-exam-blueprints";
-import { adminExamCyclesRouter } from "./routes/admin-exam-cycles";
-import { adminExamDiscoveryRouter } from "./routes/admin-exam-discovery";
-import { adminFinalKeyRouter } from "./routes/admin-final-key";
-import { adminLatestExamsRouter } from "./routes/admin-latest-exams";
-import { adminNormalizationRouter } from "./routes/admin-normalization";
-import { adminObjectionsRouter } from "./routes/admin-objections";
-import { adminOperationsRouter } from "./routes/admin-operations";
-import { adminParserRouter } from "./routes/admin-parser";
+import { adminRouter } from "./routes/admin";
 import { analyticsRouter } from "./routes/analytics";
-import { internalCronRouter } from "./routes/internal-cron";
+import { internalCronRouter } from "./routes/internal/cron";
 import { publicRouter } from "./routes/public";
 import { submissionsRouter } from "./routes/submissions";
 
@@ -197,16 +188,7 @@ const app = new Hono()
   .route("/api/internal/cron", internalCronRouter)
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
-  .route("/api/admin/exam-cycles", adminExamCyclesRouter)
-  .route("/api/admin/exam-blueprints", adminExamBlueprintsRouter)
-  .route("/api/admin/exam-discovery", adminExamDiscoveryRouter)
-  .route("/api/admin/latest-exams", adminLatestExamsRouter)
-  .route("/api/admin/parser", adminParserRouter)
-  .route("/api/admin/normalization", adminNormalizationRouter)
-  .route("/api/admin/final-key", adminFinalKeyRouter)
-  .route("/api/admin/objections", adminObjectionsRouter)
-  .route("/api/admin/candidates", adminCandidatesRouter)
-  .route("/api/admin", adminOperationsRouter)
+  .route("/api/admin", adminRouter)
   .get(
     "/api/hello",
     defineHandler({

@@ -3,7 +3,7 @@ import { computeCandidateKey } from "../lib/candidate-key";
 import {
   maskPublicCandidateName,
   maskPublicRollNumber,
-} from "../routes/public";
+} from "../routes/shared/masking";
 import {
   binarySearchRank,
   buildCumulativeCurve,
