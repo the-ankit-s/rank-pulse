@@ -1,7 +1,9 @@
 import { createExamCycleSchema, updateExamCycleSchema } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
-import { buildStatsSnapshot } from "../../analytics/aggregator";
+import {
+  buildStatsSnapshot,
+} from "../../analytics/aggregator/snapshot-builder";
 import { and, desc, eq, getDb, inArray, schema, sql } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,

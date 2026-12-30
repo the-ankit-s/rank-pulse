@@ -14,7 +14,7 @@
 import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { createDb, schema, sql } from "../apps/api/src/lib/db";
+import { createDb, schema, sql } from "../apps/api/src/lib/infra/db";
 
 const CAPTURE_ROOT = resolve(process.cwd(), ".private-captures");
 

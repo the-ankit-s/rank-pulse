@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { computeCandidateKey } from "../lib/security/candidate-key";
+import { computeCandidateKey } from "../../lib/security/candidate-key";
 import {
   maskPublicCandidateName,
   maskPublicRollNumber,
-} from "../routes/shared/masking";
+} from "../../routes/shared/masking";
 import {
   binarySearchRank,
   buildCumulativeCurve,
   computeStrategyBuckets,
-} from "./aggregator";
+} from "../aggregator/curves";
 
 describe("Histogram cumulative curve & O(log N) binary-search rank", () => {
   it("computes exact ranks and percentiles on tied and untied score buckets", () => {

@@ -11,9 +11,9 @@ import { performance } from "node:perf_hooks";
 import {
   binarySearchRank,
   buildCumulativeCurve,
-} from "../apps/api/src/analytics/aggregator";
-import { HostController } from "../apps/api/src/ingestion/host-controller";
-import { createDb, eq, schema, sql } from "../apps/api/src/lib/db";
+} from "../apps/api/src/analytics/aggregator/curves";
+import { HostController } from "../apps/api/src/ingestion/fetch/host-controller";
+import { createDb, eq, schema, sql } from "../apps/api/src/lib/infra/db";
 import { stripUntrustedHtmlForPreview } from "../packages/shared/src/html-sanitize";
 import { createMockSscHandler } from "./mock-ssc-server/server";
 

@@ -8,7 +8,7 @@ import {
   isIstPeakWindow,
   isSourceDue,
   rollSourceStats24h,
-} from "./schedule";
+} from "../answer-keys/schedule";
 
 describe("adaptive IST discovery scheduler", () => {
   test("computes IST hours and peak/off-peak windows including wraparound", () => {

@@ -7,8 +7,8 @@
  *
  * Run: bun scripts/test-ssc-chaos.ts
  */
-import { inspectRawHtmlIntegrity } from "../apps/api/src/ingestion/completeness";
-import { HostController } from "../apps/api/src/ingestion/host-controller";
+import { inspectRawHtmlIntegrity } from "../apps/api/src/ingestion/fetch/completeness";
+import { HostController } from "../apps/api/src/ingestion/fetch/host-controller";
 import { createMockSscHandler } from "./mock-ssc-server/server";
 
 const handler = createMockSscHandler({

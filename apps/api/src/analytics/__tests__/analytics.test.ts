@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { buildHistogramBuckets, queryHistogram } from "./histograms";
-import { projectOverallRankRange } from "./projection";
-import { computeRanks } from "./ranks";
-import { computeShiftDifficulty } from "./shift-stats";
-import { computeTieBreakerPreview } from "./tie-breaker";
+import { buildHistogramBuckets, queryHistogram } from "../core/histograms";
+import { projectOverallRankRange } from "../core/projection";
+import { computeRanks } from "../core/ranks";
+import { computeShiftDifficulty } from "../core/shift-stats";
+import { computeTieBreakerPreview } from "../core/tie-breaker";
 import {
   detectWrongQuestions,
   type ObjectionSubmissionInput,
-} from "./wrong-question";
+} from "../core/wrong-question";
 
 describe("Core analytics and wrong-question detector", () => {
   it("computes raw/normalized ranks excluding quarantined rows and flags low-sample horizontal tags", () => {

@@ -9,15 +9,15 @@ import { z } from "zod";
 import {
   getOrBuildCachedHistogram,
   queryHistogram,
-} from "../../analytics/histograms";
-import { computeShiftDifficulty } from "../../analytics/shift-stats";
-import { computeTieBreakerPreview } from "../../analytics/tie-breaker";
+} from "../../analytics/core/histograms";
+import { computeShiftDifficulty } from "../../analytics/core/shift-stats";
+import { computeTieBreakerPreview } from "../../analytics/core/tie-breaker";
 import {
   cacheObjectionSummary,
   DEFAULT_OBJECTION_THRESHOLDS,
   detectWrongQuestions,
   getCachedObjectionSummary,
-} from "../../analytics/wrong-question";
+} from "../../analytics/core/wrong-question";
 import { and, eq, getDb, schema, sql } from "../../lib/infra/db";
 import { NORMALIZATION_PRESET_CONFIGS } from "../../normalization/presets/presets";
 import { uuidParamSchema } from "../shared/params";

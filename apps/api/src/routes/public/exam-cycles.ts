@@ -1,5 +1,7 @@
 import { Hono } from "hono";
-import { getOrLoadStatsSnapshot } from "../../analytics/aggregator";
+import {
+  getOrLoadStatsSnapshot,
+} from "../../analytics/aggregator/snapshot-cache";
 import { eq, getDb, schema } from "../../lib/infra/db";
 import { getPublicSiteConfig } from "../../lib/alerts/telegram-settings";
 import { uuidParamSchema } from "../shared/params";

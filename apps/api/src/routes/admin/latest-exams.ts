@@ -10,15 +10,19 @@ import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import {
   computeLatestExamsKpis,
+  toLatestExamDetailDto,
+} from "../../discovery/latest-exams/queries";
+import {
   getCycleSlugMap,
   getLatestExamSettings,
+  purgeExpiredLatestExams,
+} from "../../discovery/latest-exams/settings";
+import {
   getLatestExamsScanStatus,
   ingestLatestExamDetailUrl,
-  purgeExpiredLatestExams,
   startLatestExamsBackfillJob,
   stopLatestExamsScan,
-  toLatestExamDetailDto,
-} from "../../discovery/latest-exams-service";
+} from "../../discovery/latest-exams/sync";
 import { desc, eq, getDb, inArray, schema, sql } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,

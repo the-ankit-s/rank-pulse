@@ -1,6 +1,8 @@
-import { startStatsAggregator } from "./analytics/aggregator";
+import {
+  startStatsAggregator,
+} from "./analytics/aggregator/scheduler";
 import { app } from "./app";
-import { startExamDiscoveryScheduler } from "./discovery/scheduler";
+import { startExamDiscoveryScheduler } from "./discovery/answer-keys/scheduler";
 import { env } from "./env";
 import {
   hostController,

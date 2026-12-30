@@ -5,7 +5,7 @@ import type {
   PaperLanguage,
   TieBreakerRule,
 } from "@repo/shared";
-import { asc, eq, getDb, schema } from "../lib/infra/db";
+import { asc, eq, getDb, schema } from "../../lib/infra/db";
 
 const DEFAULT_TIE_BREAKERS: TieBreakerRule[] = [
   { order: 1, rule: "SECTION_SCORE", subject: "Subject-1" },

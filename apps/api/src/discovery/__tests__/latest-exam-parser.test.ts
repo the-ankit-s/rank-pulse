@@ -26,13 +26,13 @@ import {
   parseIndianDateToIso,
   parseLatestJobDetailHtml,
   parseLatestJobListingHtml,
-} from "./latest-exam-parser";
+} from "../latest-exams/parser";
+import { isNoiseUpdateNote } from "../latest-exams/queries";
 import {
   buildFreshListingUrl,
   buildUpdateNote,
   isLikelyListingYearTypo,
-  isNoiseUpdateNote,
-} from "./latest-exams-service";
+} from "../latest-exams/sync";
 
 const MOCK_RRB_DETAIL = `<!doctype html>
 <html>

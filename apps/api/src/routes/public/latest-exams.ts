@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import {
   computeLatestExamsFacetCounts,
-  getCycleSlugMap,
   getOrLoadLatestExamDetailBySlug,
   toLatestExamListItemDto,
-} from "../../discovery/latest-exams-service";
+} from "../../discovery/latest-exams/queries";
+import {
+  getCycleSlugMap,
+} from "../../discovery/latest-exams/settings";
 import {
   and,
   desc,

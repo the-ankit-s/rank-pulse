@@ -1,8 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import { runStatsAggregatorTick } from "../../analytics/aggregator";
-import { runLatestExamsMaintenancePass } from "../../discovery/latest-exams-service";
-import { runExamDiscoveryScan } from "../../discovery/scheduler";
+import {
+  runStatsAggregatorTick,
+} from "../../analytics/aggregator/scheduler";
+import {
+  runLatestExamsMaintenancePass,
+} from "../../discovery/latest-exams/maintenance";
+import { runExamDiscoveryScan } from "../../discovery/answer-keys/scheduler";
 import { env } from "../../env";
 import {
   runFetchWorkerDrainBatch,

@@ -11,14 +11,14 @@ import {
   parseFlexibleNoticeDateToIso,
 } from "@repo/shared";
 import * as cheerio from "cheerio";
-import { sha256Hex } from "../lib/storage/capture-storage";
+import { sha256Hex } from "../../lib/storage/capture-storage";
 import {
   buildCanonicalExamKey,
   inferBoardAndRegion,
   isOfficialPortalHost,
   slugifyExamTitle,
-} from "./classifier";
-import { parseSarkariPostDate } from "./sources";
+} from "../answer-keys/classifier";
+import { parseSarkariPostDate } from "../sources/sources";
 
 export interface ParsedLatestExamListingItem {
   title: string;

@@ -1,78 +1,39 @@
 import {
   computeLatestExamExpiresAt,
-  computeLatestExamLifecycle,
   extractAdmitCardInfo,
   extractLatestExamFilterFacets,
-  extractResultInfo,
   formatReadableNoticeDate,
-  type LatestExamDetailDto,
-  type LatestExamListItemDto,
   type LatestExamScanMode,
   type LatestExamStatus,
-  type LatestExamsFacetCountsDto,
-  type LatestExamsKpiCountsDto,
   type LatestExamsScanStatusDto,
-  type LatestExamsSettingsDto,
 } from "@repo/shared";
-import { sha256Hex } from "../lib/storage/capture-storage";
-import { and, desc, eq, getDb, isNull, lte, schema } from "../lib/infra/db";
+import { eq, getDb, schema } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
-  cacheKeys,
   publishCacheInvalidation,
-  registerAnalyticsInvalidationHook,
-  storage,
-} from "../lib/storage/cache";
-import { logger } from "../logger";
-import { buildCanonicalExamKey, slugifyExamTitle } from "./classifier";
+} from "../../lib/storage/cache";
+import { sha256Hex } from "../../lib/storage/capture-storage";
+import { logger } from "../../logger";
+import {
+  buildCanonicalExamKey,
+  slugifyExamTitle,
+} from "../answer-keys/classifier";
+import { fetchPublicHtml, parseSarkariRssAllItems } from "../sources/sources";
 import {
   classifyNoticeBoard,
   cleanJobHeadline,
   isLatestJobTitle,
   parseLatestJobDetailHtml,
   parseLatestJobListingHtml,
-} from "./latest-exam-parser";
-import { fetchPublicHtml, parseSarkariRssAllItems } from "./sources";
+} from "./parser";
+import {
+  getLatestExamSettings,
+  type LatestExamRow,
+  POLITE_DELAY_MS,
+  RECHECK_PLACEHOLDER_INTERVAL_MS,
+  RUNTIME_SETTINGS_ID,
+} from "./settings";
 
-const RUNTIME_SETTINGS_ID = 1;
-const RECENT_UPDATE_WINDOW_MS = 72 * 3_600_000;
-const EXPIRING_SOON_WINDOW_MS = 7 * 86_400_000;
-const RECHECK_PLACEHOLDER_INTERVAL_MS = 24 * 3_600_000;
-const PURGE_INTERVAL_MS = 6 * 3_600_000;
-const POLITE_DELAY_MS = 750;
-const DETAIL_CACHE_TTL_MS = 10 * 60_000;
-const DETAIL_NEGATIVE_CACHE_TTL_MS = 60_000;
-const CYCLE_SLUG_MAP_TTL_MS = 60_000;
-
-export type LatestExamRow = typeof schema.latestExams.$inferSelect;
-
-export interface CachedLatestExamDetailEntry {
-  notFound?: boolean;
-  item?: LatestExamDetailDto;
-  related?: LatestExamListItemDto[];
-  etag?: string;
-  expiresAtMs: number;
-}
-
-const inFlightDetailFetches = new Map<
-  string,
-  Promise<{
-    item: LatestExamDetailDto;
-    related: LatestExamListItemDto[];
-    etag: string;
-  } | null>
->();
-
-let cachedCycleSlugMap: {
-  map: Map<string, string>;
-  loadedAtMs: number;
-} | null = null;
-
-registerAnalyticsInvalidationHook(() => {
-  cachedCycleSlugMap = null;
-});
-
-let lastAutoPurgeCheckMs = 0;
 let activeScanAbort: AbortController | null = null;
 let activeScanPromise: Promise<void> | null = null;
 let scanStatus: LatestExamsScanStatusDto = {
@@ -89,6 +50,14 @@ let scanStatus: LatestExamsScanStatusDto = {
   lastMessage: null,
 };
 
+export function getActiveScanPromise(): Promise<void> | null {
+  return activeScanPromise;
+}
+
+export function abortActiveScan(): void {
+  activeScanAbort?.abort();
+}
+
 export function getLatestExamsScanStatus(): LatestExamsScanStatusDto {
   return { ...scanStatus, errors: [...scanStatus.errors] };
 }
@@ -102,259 +71,6 @@ export function stopLatestExamsScan(): LatestExamsScanStatusDto {
   return getLatestExamsScanStatus();
 }
 
-export function toLatestExamListItemDto(
-  row: LatestExamRow,
-  cycleSlugMap?: Map<string, string>,
-  nowMs: number = Date.now(),
-): LatestExamListItemDto {
-  const status: LatestExamStatus =
-    row.status === "DRAFT" || row.status === "HIDDEN"
-      ? row.status
-      : "PUBLISHED";
-  const lastUpdateMs = row.lastSourceUpdateAt?.getTime() ?? 0;
-  const isRecentlyUpdated =
-    Boolean(row.updateNote) &&
-    !isNoiseUpdateNote(row.updateNote) &&
-    lastUpdateMs > 0 &&
-    nowMs - lastUpdateMs <= RECENT_UPDATE_WINDOW_MS;
-  const isExpiringSoon = Boolean(
-    row.expiresAt &&
-      row.expiresAt.getTime() >= nowMs &&
-      row.expiresAt.getTime() - nowMs <= EXPIRING_SOON_WINDOW_MS,
-  );
-
-  return {
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    examBody: row.examBody,
-    advertisementNo: row.advertisementNo,
-    totalVacancies: row.totalVacancies,
-    applicationBeginAt: row.applicationBeginAt,
-    lastDateApply: row.lastDateApply,
-    examDateIso: row.examDateIso,
-    publishedAtSource: row.publishedAtSource
-      ? row.publishedAtSource.toISOString()
-      : null,
-    lastSourceUpdateAt: row.lastSourceUpdateAt
-      ? row.lastSourceUpdateAt.toISOString()
-      : null,
-    updateNote: isNoiseUpdateNote(row.updateNote)
-      ? null
-      : (row.updateNote ?? null),
-    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-    detailLoaded: row.detailLoaded,
-    qualifications: row.qualifications ?? [],
-    minAgeYears: row.minAgeYears ?? null,
-    maxAgeYears: row.maxAgeYears ?? null,
-    feeGeneralInr: row.feeGeneralInr ?? null,
-    hasZeroFee: Boolean(row.hasZeroFee),
-    femaleExempt: Boolean(row.femaleExempt),
-    stateTags: row.stateTags ?? [],
-    hasExamDate: Boolean(row.examDateIso),
-    hasBreakdown:
-      (row.extraTables?.length ?? 0) > 0 ||
-      (row.categoryVacancies?.length ?? 0) > 0,
-    hasLiveApplyLink: (row.officialLinks ?? []).some(
-      (l) => l.kind === "APPLY" && Boolean(l.url),
-    ),
-    admitCard: extractAdmitCardInfo({
-      importantDates: row.importantDates ?? [],
-      officialLinks: row.officialLinks ?? [],
-    }),
-    resultInfo: extractResultInfo({
-      importantDates: row.importantDates ?? [],
-      officialLinks: row.officialLinks ?? [],
-    }),
-    isRecentlyUpdated,
-    isExpiringSoon,
-    lifecycle: computeLatestExamLifecycle(
-      row.applicationBeginAt,
-      row.lastDateApply,
-      nowMs,
-    ),
-    status,
-    linkedExamCycleId: row.linkedExamCycleId,
-    linkedExamCycleSlug: row.linkedExamCycleId
-      ? (cycleSlugMap?.get(row.linkedExamCycleId) ?? null)
-      : null,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
-export function toLatestExamDetailDto(
-  row: LatestExamRow,
-  cycleSlugMap?: Map<string, string>,
-  nowMs: number = Date.now(),
-): LatestExamDetailDto {
-  return {
-    ...toLatestExamListItemDto(row, cycleSlugMap, nowMs),
-    sourceUrl: row.sourceUrl,
-    rawTitle: row.rawTitle,
-    shortSummary: row.shortSummary,
-    importantDates: row.importantDates,
-    applicationFees: row.applicationFees,
-    ageLimit: row.ageLimit,
-    vacancyRows: row.vacancyRows,
-    categoryVacancies: row.categoryVacancies,
-    extraTables: row.extraTables,
-    faqs: row.faqs,
-    officialLinks: row.officialLinks,
-    detailFetchedAt: row.detailFetchedAt
-      ? row.detailFetchedAt.toISOString()
-      : null,
-    lastCheckedAt: row.lastCheckedAt ? row.lastCheckedAt.toISOString() : null,
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-export function computeLatestExamsKpis(
-  items: LatestExamListItemDto[],
-): LatestExamsKpiCountsDto {
-  const counts: LatestExamsKpiCountsDto = {
-    total: items.length,
-    published: 0,
-    draft: 0,
-    hidden: 0,
-    open: 0,
-    upcoming: 0,
-    closingSoon: 0,
-    closed: 0,
-    updatedRecently: 0,
-    expiringSoon: 0,
-  };
-  for (const item of items) {
-    if (item.status === "PUBLISHED") counts.published++;
-    else if (item.status === "DRAFT") counts.draft++;
-    else counts.hidden++;
-
-    if (item.lifecycle === "OPEN") counts.open++;
-    else if (item.lifecycle === "UPCOMING") counts.upcoming++;
-    else if (item.lifecycle === "CLOSING_SOON") counts.closingSoon++;
-    else counts.closed++;
-
-    if (item.isRecentlyUpdated) counts.updatedRecently++;
-    if (item.isExpiringSoon) counts.expiringSoon++;
-  }
-  return counts;
-}
-
-export function computeLatestExamsFacetCounts(
-  items: LatestExamListItemDto[],
-): LatestExamsFacetCountsDto {
-  const qualifications: Record<string, number> = {};
-  const states: Record<string, number> = {};
-  let freeCount = 0;
-  let femaleFreeCount = 0;
-  let examDateCount = 0;
-  let breakdownCount = 0;
-  let liveApplyCount = 0;
-  let linkedCalculatorCount = 0;
-  let detailLoadedCount = 0;
-  let recentlyUpdatedCount = 0;
-  let admitCardReadyCount = 0;
-
-  for (const item of items) {
-    for (const q of item.qualifications) {
-      qualifications[q] = (qualifications[q] ?? 0) + 1;
-    }
-    for (const st of item.stateTags) {
-      states[st] = (states[st] ?? 0) + 1;
-    }
-    if (item.hasZeroFee) freeCount++;
-    if (item.femaleExempt) femaleFreeCount++;
-    if (item.hasExamDate) examDateCount++;
-    if (item.hasBreakdown) breakdownCount++;
-    if (item.hasLiveApplyLink) liveApplyCount++;
-    if (item.linkedExamCycleSlug) linkedCalculatorCount++;
-    if (item.detailLoaded) detailLoadedCount++;
-    if (item.isRecentlyUpdated) recentlyUpdatedCount++;
-    if (
-      item.admitCard &&
-      (item.admitCard.status === "LIVE_LINK" ||
-        item.admitCard.status === "DATED" ||
-        item.admitCard.status === "RELATIVE")
-    ) {
-      admitCardReadyCount++;
-    }
-  }
-
-  return {
-    qualifications,
-    states,
-    freeCount,
-    femaleFreeCount,
-    examDateCount,
-    breakdownCount,
-    liveApplyCount,
-    linkedCalculatorCount,
-    detailLoadedCount,
-    recentlyUpdatedCount,
-    admitCardReadyCount,
-  };
-}
-
-export async function getLatestExamSettings(): Promise<LatestExamsSettingsDto> {
-  const db = getDb();
-  if (!db) {
-    return {
-      enabled: false,
-      autoPublish: true,
-      supportedOnly: false,
-      listingUrl: "https://www.sarkariresult.com/latestjob/",
-      topListSyncEnabled: true,
-      topListIntervalHours: 6,
-      postExamGraceDays: 15,
-      awaitingExamGraceDays: 120,
-      backfillClosedWindowDays: 60,
-      keepLinkedCycles: true,
-      lastListSyncAt: null,
-      lastPurgeAt: null,
-      lastPurgeCount: 0,
-    };
-  }
-  const [row] = await db
-    .select({
-      enabled: schema.runtimeSettings.latestExamsEnabled,
-      autoPublish: schema.runtimeSettings.latestExamsAutoPublish,
-      supportedOnly: schema.runtimeSettings.latestExamsSupportedOnly,
-      listingUrl: schema.runtimeSettings.latestExamsListingUrl,
-      topListSyncEnabled: schema.runtimeSettings.latestExamsTopListSyncEnabled,
-      topListIntervalHours:
-        schema.runtimeSettings.latestExamsTopListIntervalHours,
-      postExamGraceDays: schema.runtimeSettings.latestExamsPostExamGraceDays,
-      awaitingExamGraceDays:
-        schema.runtimeSettings.latestExamsAwaitingExamGraceDays,
-      backfillClosedWindowDays:
-        schema.runtimeSettings.latestExamsBackfillClosedWindowDays,
-      keepLinkedCycles: schema.runtimeSettings.latestExamsKeepLinkedCycles,
-      lastListSyncAt: schema.runtimeSettings.latestExamsLastListSyncAt,
-      lastPurgeAt: schema.runtimeSettings.latestExamsLastPurgeAt,
-      lastPurgeCount: schema.runtimeSettings.latestExamsLastPurgeCount,
-    })
-    .from(schema.runtimeSettings)
-    .where(eq(schema.runtimeSettings.id, RUNTIME_SETTINGS_ID))
-    .limit(1);
-
-  return {
-    enabled: row?.enabled ?? false,
-    autoPublish: row?.autoPublish ?? true,
-    supportedOnly: row?.supportedOnly ?? false,
-    listingUrl: row?.listingUrl ?? "https://www.sarkariresult.com/latestjob/",
-    topListSyncEnabled: row?.topListSyncEnabled ?? true,
-    topListIntervalHours: row?.topListIntervalHours ?? 6,
-    postExamGraceDays: row?.postExamGraceDays ?? 15,
-    awaitingExamGraceDays: row?.awaitingExamGraceDays ?? 120,
-    backfillClosedWindowDays: row?.backfillClosedWindowDays ?? 60,
-    keepLinkedCycles: row?.keepLinkedCycles ?? true,
-    lastListSyncAt: row?.lastListSyncAt
-      ? row.lastListSyncAt.toISOString()
-      : null,
-    lastPurgeAt: row?.lastPurgeAt ? row.lastPurgeAt.toISOString() : null,
-    lastPurgeCount: row?.lastPurgeCount ?? 0,
-  };
-}
-
 function rowHasPendingPlaceholders(row: LatestExamRow): boolean {
   if (!row.detailLoaded) return false;
   if (!row.examDateIso) return true;
@@ -364,16 +80,6 @@ function rowHasPendingPlaceholders(row: LatestExamRow): boolean {
   return row.extraTables.length === 0 && row.categoryVacancies.length === 0;
 }
 
-export function isNoiseUpdateNote(note: string | null | undefined): boolean {
-  if (!note) return true;
-  return /breakdown\s+tables\s+added|refreshed\s+from\s+source/i.test(note);
-}
-
-/**
- * Evaluates whether an upstream refresh contains a material, student-facing change.
- * Cosmetic/HTML/table-only diffs return `isMaterial: false` so they never push
- * or spam "Updated" badges.
- */
 export function buildUpdateNote(
   before: Pick<
     LatestExamRow,
@@ -802,221 +508,6 @@ export async function ingestLatestExamDetailUrl(params: {
   return { outcome: "INSERTED", row: inserted };
 }
 
-function computeDetailEtag(row: LatestExamRow): string {
-  const seed = `${row.id}:${row.contentSha256 ?? row.updatedAt.toISOString()}:${row.detailLoaded ? "1" : "0"}`;
-  return `W/"${sha256Hex(seed).slice(0, 16)}"`;
-}
-
-async function computeRelatedForRow(
-  target: LatestExamRow,
-  cycleSlugMap: Map<string, string>,
-): Promise<LatestExamListItemDto[]> {
-  const db = getDb();
-  if (!db) return [];
-  const rows = await db
-    .select()
-    .from(schema.latestExams)
-    .where(eq(schema.latestExams.status, "PUBLISHED"))
-    .orderBy(desc(schema.latestExams.publishedAtSource))
-    .limit(100);
-
-  const targetQuals = new Set(target.qualifications ?? []);
-  const targetStates = new Set(
-    (target.stateTags ?? []).filter((s) => s !== "ALL_INDIA"),
-  );
-  const scored = rows
-    .filter((r) => r.id !== target.id)
-    .map((r) => {
-      let score = 0;
-      if (r.examBody === target.examBody && target.examBody !== "OTHER") {
-        score += 6;
-      }
-      // Strongly boost same-state relevance (e.g. UP school notices -> UP school/education notices).
-      for (const st of r.stateTags ?? []) {
-        if (st !== "ALL_INDIA" && targetStates.has(st)) {
-          score += 5;
-        }
-      }
-      // Boost matching teaching/medical/ITI specializations.
-      for (const q of r.qualifications ?? []) {
-        if (targetQuals.has(q)) {
-          score += q === "TEACHING" || q === "MEDICAL" || q === "ITI" ? 3 : 1;
-        }
-      }
-      const lc = computeLatestExamLifecycle(
-        r.applicationBeginAt,
-        r.lastDateApply,
-      );
-      if (lc === "OPEN" || lc === "CLOSING_SOON") score += 2;
-      if (lc === "CLOSED") score -= 3;
-      return { row: r, score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
-
-  return scored.map((s) => toLatestExamListItemDto(s.row, cycleSlugMap));
-}
-
-/**
- * Multi-tier cached + single-flight lazy detail loader:
- * 1) Checks unstorage (Redis L2 / LRU L1) first -> instant ~1ms hit!
- * 2) On miss, loads DB row. If `detail_loaded === false`, fetches upstream once
- *    (single-flight deduplicated across concurrent viewers), saves to Postgres,
- *    and caches in unstorage so every subsequent student sees instant results.
- */
-export async function getOrLoadLatestExamDetailBySlug(slug: string): Promise<{
-  item: LatestExamDetailDto;
-  related: LatestExamListItemDto[];
-  etag: string;
-} | null> {
-  const cleanSlug = slug.trim();
-  if (!cleanSlug) return null;
-
-  const key = cacheKeys.latestExamDetail(cleanSlug);
-  const nowMs = Date.now();
-  const cached = (await storage.getItem(
-    key,
-  )) as CachedLatestExamDetailEntry | null;
-  if (cached && cached.expiresAtMs > nowMs) {
-    if (cached.notFound) return null;
-    if (cached.item && cached.etag) {
-      return {
-        item: cached.item,
-        related: cached.related ?? [],
-        etag: cached.etag,
-      };
-    }
-  }
-
-  const inflight = inFlightDetailFetches.get(cleanSlug);
-  if (inflight) return inflight;
-
-  const loader = (async () => {
-    const db = getDb();
-    if (!db) return null;
-
-    const [row] = await db
-      .select()
-      .from(schema.latestExams)
-      .where(
-        and(
-          eq(schema.latestExams.slug, cleanSlug),
-          eq(schema.latestExams.status, "PUBLISHED"),
-        ),
-      )
-      .limit(1);
-
-    if (!row) {
-      await storage.setItem(key, {
-        notFound: true,
-        expiresAtMs: Date.now() + DETAIL_NEGATIVE_CACHE_TTL_MS,
-      } satisfies CachedLatestExamDetailEntry);
-      return null;
-    }
-
-    let finalRow = row;
-    let shortCache = false;
-    if (!row.detailLoaded) {
-      const settings = await getLatestExamSettings();
-      const res = await ingestLatestExamDetailUrl({
-        url: row.sourceUrl,
-        fallbackTitle: row.rawTitle,
-        fallbackPublishedAt: row.publishedAtSource,
-        refreshIfExists: true,
-        existingRow: row,
-        postExamGraceDays: settings.postExamGraceDays,
-        awaitingExamGraceDays: settings.awaitingExamGraceDays,
-      });
-      if (res.row) {
-        finalRow = res.row;
-      }
-      if (!finalRow.detailLoaded) {
-        // Upstream transiently failed/blocked — return card summary gracefully with short cache.
-        shortCache = true;
-        logger.warn(
-          { slug: cleanSlug, outcome: res.outcome, reason: res.reason },
-          "Lazy detail fetch failed; serving card summary temporarily",
-        );
-      } else {
-        // Invalidate catalog cache so updated facets/badges appear immediately.
-        await publishCacheInvalidation(
-          CACHE_INVALIDATION_CHANNELS.analytics,
-          "latest-exams",
-        );
-      }
-    }
-
-    const cycleSlugMap = await getCycleSlugMap();
-    const item = toLatestExamDetailDto(finalRow, cycleSlugMap);
-    const related = await computeRelatedForRow(finalRow, cycleSlugMap);
-    const etag = computeDetailEtag(finalRow);
-
-    await storage.setItem(key, {
-      item,
-      related,
-      etag,
-      expiresAtMs: Date.now() + (shortCache ? 30_000 : DETAIL_CACHE_TTL_MS),
-    } satisfies CachedLatestExamDetailEntry);
-
-    return { item, related, etag };
-  })().finally(() => {
-    inFlightDetailFetches.delete(cleanSlug);
-  });
-
-  inFlightDetailFetches.set(cleanSlug, loader);
-  return loader;
-}
-
-/**
- * Self-cleaning retention sweeper: hard-deletes expired notices automatically
- * so the table remains compact (<~120 rows) with zero manual maintenance.
- */
-export async function purgeExpiredLatestExams(): Promise<{
-  purgedCount: number;
-}> {
-  const db = getDb();
-  if (!db) return { purgedCount: 0 };
-
-  const settings = await getLatestExamSettings();
-  const now = new Date();
-  const whereClause = settings.keepLinkedCycles
-    ? and(
-        lte(schema.latestExams.expiresAt, now),
-        isNull(schema.latestExams.linkedExamCycleId),
-      )
-    : lte(schema.latestExams.expiresAt, now);
-
-  const deleted = await db
-    .delete(schema.latestExams)
-    .where(whereClause)
-    .returning({ id: schema.latestExams.id });
-
-  const purgedCount = deleted.length;
-  lastAutoPurgeCheckMs = now.getTime();
-
-  await db
-    .update(schema.runtimeSettings)
-    .set({
-      latestExamsLastPurgeAt: now,
-      latestExamsLastPurgeCount: purgedCount,
-      updatedAt: now,
-    })
-    .where(eq(schema.runtimeSettings.id, RUNTIME_SETTINGS_ID));
-
-  if (purgedCount > 0) {
-    await publishCacheInvalidation(
-      CACHE_INVALIDATION_CHANNELS.analytics,
-      "latest-exams",
-    );
-    logger.info({ purgedCount }, "Purged expired latest exam notices");
-  }
-  return { purgedCount };
-}
-
-/**
- * Lazy RSS ingestion: stores compact card metadata (`detail_loaded: false`) for new jobs,
- * and only re-fetches full detail immediately when an existing loaded notice reports a correction/update.
- */
 export async function runLatestExamsFromRssXml(
   rssXml: string,
   options?: { maxDetailFetches?: number; signal?: AbortSignal },
@@ -1399,123 +890,4 @@ export function startLatestExamsBackfillJob(mode: LatestExamScanMode): {
   };
   activeScanPromise = executeScanJob(mode, controller);
   return { started: true, status: getLatestExamsScanStatus() };
-}
-
-export async function runLatestExamsMaintenanceTick(): Promise<void> {
-  const nowMs = Date.now();
-  if (nowMs - lastAutoPurgeCheckMs >= PURGE_INTERVAL_MS) {
-    await purgeExpiredLatestExams().catch((err) =>
-      logger.warn({ err }, "Latest exams auto-purge tick failed"),
-    );
-  }
-
-  const settings = await getLatestExamSettings();
-  if (!settings.enabled || !settings.topListSyncEnabled) return;
-  if (activeScanPromise) return;
-
-  const intervalMs = Math.max(1, settings.topListIntervalHours) * 3_600_000;
-  const lastSyncMs = settings.lastListSyncAt
-    ? Date.parse(settings.lastListSyncAt)
-    : 0;
-  if (nowMs - lastSyncMs >= intervalMs) {
-    startLatestExamsBackfillJob("FULL_ACTIVE");
-  }
-}
-
-/**
- * Serverless-safe awaited maintenance pass (used by POST /api/internal/cron/*).
- * Runs purge + listing sync inline with an abort ceiling instead of firing an
- * unawaited background promise that Lambda/Amplify SSR would freeze.
- */
-export async function runLatestExamsMaintenancePass(options?: {
-  forceSync?: boolean;
-  maxSyncMs?: number;
-}): Promise<{
-  purgedAttempted: boolean;
-  syncRan: boolean;
-  status: LatestExamsScanStatusDto;
-}> {
-  let purgedAttempted = false;
-  const nowMs = Date.now();
-  if (options?.forceSync || nowMs - lastAutoPurgeCheckMs >= PURGE_INTERVAL_MS) {
-    purgedAttempted = true;
-    await purgeExpiredLatestExams().catch((err) =>
-      logger.warn({ err }, "Latest exams auto-purge pass failed"),
-    );
-  }
-
-  const settings = await getLatestExamSettings();
-  if (!settings.enabled || !settings.topListSyncEnabled) {
-    return {
-      purgedAttempted,
-      syncRan: false,
-      status: getLatestExamsScanStatus(),
-    };
-  }
-  if (activeScanPromise) {
-    return {
-      purgedAttempted,
-      syncRan: false,
-      status: getLatestExamsScanStatus(),
-    };
-  }
-
-  const intervalMs = Math.max(1, settings.topListIntervalHours) * 3_600_000;
-  const lastSyncMs = settings.lastListSyncAt
-    ? Date.parse(settings.lastListSyncAt)
-    : 0;
-  const due = Boolean(options?.forceSync) || nowMs - lastSyncMs >= intervalMs;
-  if (!due) {
-    return {
-      purgedAttempted,
-      syncRan: false,
-      status: getLatestExamsScanStatus(),
-    };
-  }
-
-  const maxSyncMs = Math.min(
-    45_000,
-    Math.max(3_000, options?.maxSyncMs ?? 20_000),
-  );
-  const started = startLatestExamsBackfillJob("FULL_ACTIVE");
-  if (!started.started || !activeScanPromise) {
-    return {
-      purgedAttempted,
-      syncRan: false,
-      status: started.status,
-    };
-  }
-
-  const timeoutHandle = setTimeout(() => {
-    activeScanAbort?.abort();
-  }, maxSyncMs);
-  try {
-    await activeScanPromise;
-  } finally {
-    clearTimeout(timeoutHandle);
-  }
-
-  return {
-    purgedAttempted,
-    syncRan: true,
-    status: getLatestExamsScanStatus(),
-  };
-}
-
-export async function getCycleSlugMap(): Promise<Map<string, string>> {
-  if (
-    cachedCycleSlugMap &&
-    Date.now() - cachedCycleSlugMap.loadedAtMs < CYCLE_SLUG_MAP_TTL_MS
-  ) {
-    return cachedCycleSlugMap.map;
-  }
-  const db = getDb();
-  if (!db) return new Map();
-  const rows = await db
-    .select({ id: schema.examCycles.id, slug: schema.examCycles.slug })
-    .from(schema.examCycles)
-    .orderBy(desc(schema.examCycles.createdAt));
-  const map = new Map(rows.map((r) => [r.id, r.slug]));
-  cachedCycleSlugMap = { map, loadedAtMs: Date.now() };
-  return map;
 }

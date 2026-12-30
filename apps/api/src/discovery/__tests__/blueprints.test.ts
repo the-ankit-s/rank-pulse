@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ExamBlueprintDto } from "@repo/shared";
+import { classifyDiscoveredExam } from "../answer-keys/classifier";
 import {
   applyBlueprintToDiscoveryPayload,
   matchExamBlueprint,
   STARTER_EXAM_BLUEPRINTS,
-} from "./blueprints";
-import { classifyDiscoveredExam } from "./classifier";
+} from "../blueprints/blueprints";
 
 function toDtoList(): ExamBlueprintDto[] {
   return STARTER_EXAM_BLUEPRINTS.map((bp, idx) => ({

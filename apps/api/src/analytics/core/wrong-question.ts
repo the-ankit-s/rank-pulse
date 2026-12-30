@@ -7,7 +7,7 @@ import {
   parseDecimal,
   SCALE_FACTOR,
 } from "@repo/shared";
-import { cacheKeys, storage } from "../lib/storage/cache";
+import { cacheKeys, storage } from "../../lib/storage/cache";
 
 export interface ObjectionQuestionAttempt {
   questionId: string;

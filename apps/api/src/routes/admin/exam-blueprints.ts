@@ -9,7 +9,7 @@ import {
   listEnabledExamBlueprints,
   matchExamBlueprint,
   toExamBlueprintDto,
-} from "../../discovery/blueprints";
+} from "../../discovery/blueprints/blueprints";
 import { asc, eq, getDb, schema } from "../../lib/infra/db";
 import {
   type AuthVariables,

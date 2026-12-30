@@ -26,8 +26,8 @@ import {
   buildCumulativeCurve,
   buildStatsSnapshot,
   clearSnapshotMemoryCache,
-} from "../apps/api/src/analytics/aggregator";
-import { createDb, eq, schema, sql } from "../apps/api/src/lib/db";
+} from "../apps/api/src/analytics";
+import { createDb, eq, schema, sql } from "../apps/api/src/lib/infra/db";
 import {
   divBigIntRoundHalfUp,
   formatDecimal,

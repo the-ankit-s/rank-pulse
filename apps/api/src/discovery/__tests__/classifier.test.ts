@@ -8,14 +8,14 @@ import {
   extractOfficialLinks,
   mergeOfficialLinks,
   slugifyExamTitle,
-} from "./classifier";
+} from "../answer-keys/classifier";
 import {
   parseDetailPageLinksHtml,
   parseSarkariAnswerKeyListingHtml,
   parseSarkariPostDate,
   parseSarkariRssFeedXml,
   parseTelegramChannelPreviewHtml,
-} from "./sources";
+} from "../sources/sources";
 
 describe("exam discovery classifier & parsers", () => {
   test("normalizes Telegram channel URLs and @handles cleanly", () => {

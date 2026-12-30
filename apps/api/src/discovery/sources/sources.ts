@@ -1,7 +1,7 @@
 import { normalizeTelegramChannelHandle } from "@repo/shared";
 import * as cheerio from "cheerio";
 import { ofetch } from "ofetch";
-import { sha256Hex } from "../lib/storage/capture-storage";
+import { sha256Hex } from "../../lib/storage/capture-storage";
 
 export interface RawDiscoveredItem {
   sourceType: "SARKARI_WEB" | "TELEGRAM_WEB" | "MANUAL_URL";

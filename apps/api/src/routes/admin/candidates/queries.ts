@@ -4,7 +4,9 @@ import type {
   CandidateExplorerSummary,
   CandidateSort,
 } from "@repo/shared";
-import { getOrLoadStatsSnapshot } from "../../../analytics/aggregator";
+import {
+  getOrLoadStatsSnapshot,
+} from "../../../analytics/aggregator/snapshot-cache";
 import { getDb, sql } from "../../../lib/infra/db";
 import { escapeLikePattern, uuidParamSchema } from "../../shared/params";
 

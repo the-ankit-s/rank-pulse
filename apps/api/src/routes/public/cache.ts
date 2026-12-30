@@ -1,6 +1,6 @@
 import { resolveSubjectDisplayLabels } from "@repo/shared";
-import { getOrLoadStatsSnapshot } from "../../analytics/aggregator";
-import type { toLatestExamListItemDto } from "../../discovery/latest-exams-service";
+import { getOrLoadStatsSnapshot } from "../../analytics/aggregator/snapshot-cache";
+import type { toLatestExamListItemDto } from "../../discovery/latest-exams/queries";
 import { desc, eq, getDb, schema, sql } from "../../lib/infra/db";
 import { registerAnalyticsInvalidationHook } from "../../lib/storage/cache";
 

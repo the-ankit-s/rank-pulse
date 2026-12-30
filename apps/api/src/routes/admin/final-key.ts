@@ -9,7 +9,7 @@ import { defineHandler } from "hono/handler";
 import {
   buildStatsSnapshot,
   rebuildCycleHistograms,
-} from "../../analytics/aggregator";
+} from "../../analytics/aggregator/snapshot-builder";
 import {
   computeFinalKeyImpactPreview,
   runChunkedFinalKeyRescore,

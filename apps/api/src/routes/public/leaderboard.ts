@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { getOrLoadStatsSnapshot } from "../../analytics/aggregator";
+import {
+  getOrLoadStatsSnapshot,
+} from "../../analytics/aggregator/snapshot-cache";
 import { getDb } from "../../lib/infra/db";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import { createScopedRateLimiter } from "../../middleware/rate-limit";

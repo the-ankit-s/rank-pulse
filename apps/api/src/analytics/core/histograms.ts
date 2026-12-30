@@ -4,7 +4,7 @@ import {
   type HistogramResponse,
   parseDecimal,
 } from "@repo/shared";
-import { cacheKeys, storage } from "../lib/storage/cache";
+import { cacheKeys, storage } from "../../lib/storage/cache";
 
 export interface HistogramScoreRow {
   score: string;

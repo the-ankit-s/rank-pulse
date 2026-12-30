@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, isAbsolute, relative, resolve } from "node:path";
-import { classifyDiscoveredExam } from "../../apps/api/src/discovery/classifier";
+import { classifyDiscoveredExam } from "../../apps/api/src/discovery/answer-keys/classifier";
 import {
   fetchManualDiscoveryUrl,
   fetchSarkariAnswerKeys,
   looksLikeAntiBotBlock,
   parseTelegramChannelPreviewHtml,
-} from "../../apps/api/src/discovery/sources";
+} from "../../apps/api/src/discovery/sources/sources";
 import { renderMockDashboardHtml } from "./dashboard";
 import {
   type MockDiscoveryMode,

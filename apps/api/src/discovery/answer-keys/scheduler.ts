@@ -10,26 +10,32 @@ import {
   discoverySourceStateSchema,
 } from "@repo/shared";
 import { ofetch } from "ofetch";
-import { sha256Hex } from "../lib/storage/capture-storage";
-import { desc, eq, getDb, schema } from "../lib/infra/db";
-import { getResolvedTelegramConfig } from "../lib/alerts/telegram-settings";
-import { logger } from "../logger";
+import { getResolvedTelegramConfig } from "../../lib/alerts/telegram-settings";
+import { desc, eq, getDb, schema } from "../../lib/infra/db";
+import { sha256Hex } from "../../lib/storage/capture-storage";
+import { logger } from "../../logger";
 import {
   applyBlueprintToDiscoveryPayload,
   listEnabledExamBlueprints,
   matchExamBlueprint,
-} from "./blueprints";
+} from "../blueprints/blueprints";
+import { runLatestExamsMaintenanceTick } from "../latest-exams/maintenance";
+import {
+  runLatestExamsFromRssXml,
+  stopLatestExamsScan,
+} from "../latest-exams/sync";
+import {
+  fetchSarkariAnswerKeys,
+  fetchSarkariRssFeed,
+  fetchTelegramPublicChannel,
+  type RawDiscoveredItem,
+} from "../sources/sources";
 import {
   buildCanonicalExamKey,
   classifyDiscoveredExam,
   inferBoardAndRegion,
   mergeOfficialLinks,
 } from "./classifier";
-import {
-  runLatestExamsFromRssXml,
-  runLatestExamsMaintenanceTick,
-  stopLatestExamsScan,
-} from "./latest-exams-service";
 import {
   computeBaseIntervalMs,
   computeNextRunAtMs,
@@ -38,12 +44,6 @@ import {
   isSourceDue,
   rollSourceStats24h,
 } from "./schedule";
-import {
-  fetchSarkariAnswerKeys,
-  fetchSarkariRssFeed,
-  fetchTelegramPublicChannel,
-  type RawDiscoveredItem,
-} from "./sources";
 
 const RUNTIME_SETTINGS_ID = 1;
 const TICK_MS = 60_000;
