@@ -13,12 +13,12 @@ import {
   formatDecisionNote,
   retryParseQuarantineRecord,
 } from "../../../ingestion/retry-parse";
-import { readUnstrippedCapture } from "../../../lib/capture-storage";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/db";
+import { readUnstrippedCapture } from "../../../lib/storage/capture-storage";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../../lib/storage";
+} from "../../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

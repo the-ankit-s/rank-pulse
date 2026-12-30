@@ -10,7 +10,7 @@ import {
   matchExamBlueprint,
   toExamBlueprintDto,
 } from "../../discovery/blueprints";
-import { asc, eq, getDb, schema } from "../../lib/db";
+import { asc, eq, getDb, schema } from "../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

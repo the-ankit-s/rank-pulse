@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getParseFailureWindowStats } from "../../../ingestion/failure-tracker";
 import { hostController } from "../../../ingestion/fetch-worker";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/db";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

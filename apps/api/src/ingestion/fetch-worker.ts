@@ -17,21 +17,21 @@ import { env } from "../env";
 import {
   computeCandidateKey,
   computeSubmissionOwnerToken,
-} from "../lib/candidate-key";
+} from "../lib/security/candidate-key";
 import {
   readUnstrippedCapture,
   sha256Hex,
   storeUnstrippedCapture,
-} from "../lib/capture-storage";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/db";
-import { profileDetailsDiffer } from "../lib/histogram-shift";
-import { recordWorkerHeartbeat } from "../lib/lifecycle";
-import { hashPasswordArgon2id } from "../lib/password";
-import { getRuntimeSettings } from "../lib/runtime-settings";
+} from "../lib/storage/capture-storage";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/infra/db";
+import { profileDetailsDiffer } from "../lib/domain/histogram-shift";
+import { recordWorkerHeartbeat } from "../lib/infra/lifecycle";
+import { hashPasswordArgon2id } from "../lib/security/password";
+import { getRuntimeSettings } from "../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import { logger } from "../logger";
 import {
   extractMultiPartLinks,

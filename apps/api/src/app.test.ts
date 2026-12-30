@@ -7,7 +7,7 @@ import {
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { app, handleError } from "./app";
-import { cacheKeys, storage } from "./lib/storage";
+import { cacheKeys, storage } from "./lib/storage/cache";
 import { createScopedRateLimiter } from "./middleware/rate-limit";
 
 describe("API", () => {

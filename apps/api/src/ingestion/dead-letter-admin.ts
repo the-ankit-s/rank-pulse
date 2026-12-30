@@ -19,7 +19,7 @@ import {
   or,
   schema,
   sql,
-} from "../lib/db";
+} from "../lib/infra/db";
 import { logger } from "../logger";
 
 type DbOrTx = Pick<

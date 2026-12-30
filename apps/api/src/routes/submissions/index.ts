@@ -19,21 +19,21 @@ import {
 } from "../../ingestion/fetch-worker";
 import { calculateGenericScore } from "../../ingestion/scoring";
 import { SsrfBlockedError, validateOutboundUrl } from "../../ingestion/ssrf";
-import { verifySubmissionOwnerToken } from "../../lib/candidate-key";
-import { sha256Hex } from "../../lib/capture-storage";
-import { and, desc, eq, getDb, schema, sql } from "../../lib/db";
+import { verifySubmissionOwnerToken } from "../../lib/security/candidate-key";
+import { sha256Hex } from "../../lib/storage/capture-storage";
+import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
 import {
   evaluateProfileChangeAutoApproval,
   profileDetailsDiffer,
   shiftSubmissionHistogramBucket,
-} from "../../lib/histogram-shift";
-import { runWithIdempotency } from "../../lib/idempotency";
-import { verifyPasswordArgon2id } from "../../lib/password";
-import { getRuntimeSettings } from "../../lib/runtime-settings";
+} from "../../lib/domain/histogram-shift";
+import { runWithIdempotency } from "../../lib/domain/idempotency";
+import { verifyPasswordArgon2id } from "../../lib/security/password";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import { getActiveExamCycleContext } from "../../parser/profile-cache";
 import { uuidParamSchema } from "../shared/params";
 import {

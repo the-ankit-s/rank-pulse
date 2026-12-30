@@ -15,7 +15,7 @@ import {
   or,
   schema,
   sql,
-} from "../../lib/db";
+} from "../../lib/infra/db";
 import { CATALOG_CACHE_TTL_MS, latestExamsCatalogCache } from "./cache";
 
 export const publicLatestExamsRouter = new Hono()

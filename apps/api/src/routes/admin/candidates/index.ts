@@ -16,7 +16,7 @@ import {
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { env } from "../../../env";
-import { readUnstrippedCapture } from "../../../lib/capture-storage";
+import { readUnstrippedCapture } from "../../../lib/storage/capture-storage";
 import {
   and,
   desc,
@@ -26,12 +26,12 @@ import {
   or,
   schema,
   sql,
-} from "../../../lib/db";
-import { shiftSubmissionHistogramBucket } from "../../../lib/histogram-shift";
+} from "../../../lib/infra/db";
+import { shiftSubmissionHistogramBucket } from "../../../lib/domain/histogram-shift";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../../lib/storage";
+} from "../../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

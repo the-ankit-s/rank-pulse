@@ -52,7 +52,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { type AnswerKeyReleaseRow, adminApi } from "@/lib/admin-api";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 import { cn } from "@/lib/utils";
 

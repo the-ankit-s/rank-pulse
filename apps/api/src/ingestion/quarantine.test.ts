@@ -7,7 +7,7 @@ import type { ParserProfileConfig } from "@repo/shared";
 import {
   readUnstrippedCapture,
   storeUnstrippedCapture,
-} from "../lib/capture-storage";
+} from "../lib/storage/capture-storage";
 import {
   recordParseAttempt,
   resetMemoryFailureWindows,

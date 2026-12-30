@@ -19,7 +19,7 @@ import {
   hostController,
   wakeFetchWorker,
 } from "../../../ingestion/fetch-worker";
-import { getDb, schema } from "../../../lib/db";
+import { getDb, schema } from "../../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

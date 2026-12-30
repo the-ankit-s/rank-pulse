@@ -4,18 +4,22 @@ import {
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
-import { getDb, schema } from "../../../lib/db";
+import { getDb, schema } from "../../../lib/infra/db";
 import {
   getResolvedTelegramConfig,
   toTelegramSettingsDto,
   updateTelegramSettings,
   verifyTelegramBotToken,
-} from "../../../lib/telegram-settings";
+} from "../../../lib/alerts/telegram-settings";
 import {
   computeReadinessSnapshot,
+} from "../../../lib/alerts/readiness";
+import {
   isTelegramAlertConfigured,
+} from "../../../lib/alerts/telegram-sender";
+import {
   uptimeAlerts,
-} from "../../../lib/uptime-alerts";
+} from "../../../lib/alerts/dispatcher";
 import {
   type AuthVariables,
   getAuthUser,

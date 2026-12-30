@@ -5,9 +5,9 @@ import {
   getOrLoadStatsSnapshot,
 } from "../../analytics/aggregator";
 import { getCachedObjectionSummary } from "../../analytics/wrong-question";
-import { and, desc, eq, getDb, schema, sql } from "../../lib/db";
-import { getRuntimeSettings } from "../../lib/runtime-settings";
-import { signShareToken, verifyShareToken } from "../../lib/share-token";
+import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
+import { signShareToken, verifyShareToken } from "../../lib/security/share-token";
 import { computeNextScheduledRefreshLabel } from "../../normalization/runtime/schedule";
 import {
   maskPublicCandidateName,

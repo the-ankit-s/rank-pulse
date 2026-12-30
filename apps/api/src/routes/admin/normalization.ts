@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 import { buildStatsSnapshot } from "../../analytics/aggregator";
-import { and, desc, eq, getDb, schema, sql } from "../../lib/db";
+import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

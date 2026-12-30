@@ -14,12 +14,12 @@ import {
   verticalCategorySchema,
 } from "@repo/shared";
 import { env } from "../env";
-import { readUnstrippedCapture, sha256Hex } from "../lib/capture-storage";
-import { and, desc, eq, getDb, schema } from "../lib/db";
+import { readUnstrippedCapture, sha256Hex } from "../lib/storage/capture-storage";
+import { and, desc, eq, getDb, schema } from "../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import {
   ParseFailureError,
   parseMultiPartResponseSheets,

@@ -5,7 +5,7 @@ import type {
   CandidateSort,
 } from "@repo/shared";
 import { getOrLoadStatsSnapshot } from "../../../analytics/aggregator";
-import { getDb, sql } from "../../../lib/db";
+import { getDb, sql } from "../../../lib/infra/db";
 import { escapeLikePattern, uuidParamSchema } from "../../shared/params";
 
 export interface ExplorerCursorPayload {

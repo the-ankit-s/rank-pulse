@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { getOrLoadStatsSnapshot } from "../../analytics/aggregator";
-import { getDb } from "../../lib/db";
-import { getRuntimeSettings } from "../../lib/runtime-settings";
+import { getDb } from "../../lib/infra/db";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import { createScopedRateLimiter } from "../../middleware/rate-limit";
 import {
   maskPublicCandidateName,

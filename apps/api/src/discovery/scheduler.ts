@@ -10,9 +10,9 @@ import {
   discoverySourceStateSchema,
 } from "@repo/shared";
 import { ofetch } from "ofetch";
-import { sha256Hex } from "../lib/capture-storage";
-import { desc, eq, getDb, schema } from "../lib/db";
-import { getResolvedTelegramConfig } from "../lib/telegram-settings";
+import { sha256Hex } from "../lib/storage/capture-storage";
+import { desc, eq, getDb, schema } from "../lib/infra/db";
+import { getResolvedTelegramConfig } from "../lib/alerts/telegram-settings";
 import { logger } from "../logger";
 import {
   applyBlueprintToDiscoveryPayload,

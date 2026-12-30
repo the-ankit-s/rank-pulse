@@ -20,7 +20,7 @@ import {
   runExamDiscoveryScan,
 } from "../../discovery/scheduler";
 import { fetchManualDiscoveryUrl } from "../../discovery/sources";
-import { sha256Hex } from "../../lib/capture-storage";
+import { sha256Hex } from "../../lib/storage/capture-storage";
 import {
   and,
   asc,
@@ -31,11 +31,11 @@ import {
   isNull,
   schema,
   sql,
-} from "../../lib/db";
+} from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

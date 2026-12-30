@@ -22,8 +22,8 @@ import {
   or,
   schema,
   sql,
-} from "../lib/db";
-import { getRuntimeSettings } from "../lib/runtime-settings";
+} from "../lib/infra/db";
+import { getRuntimeSettings } from "../lib/settings/runtime-settings";
 import { archiveFetchJobToDlq } from "./dead-letter-admin";
 import { hostController, wakeFetchWorker } from "./fetch-worker";
 

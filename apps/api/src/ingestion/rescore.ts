@@ -15,11 +15,11 @@ import {
   subDecimal,
   ZERO_DECIMAL,
 } from "@repo/shared";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/db";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import { scoreParsedQuestions } from "./scoring";
 
 export interface QuestionTransitionDiff {

@@ -4,8 +4,8 @@ import {
   rateLimiter,
   type Store,
 } from "hono-rate-limiter";
-import { getRedisClient } from "../lib/redis";
-import { getRuntimeSettings } from "../lib/runtime-settings";
+import { getRedisClient } from "../lib/infra/redis";
+import { getRuntimeSettings } from "../lib/settings/runtime-settings";
 
 function createStore(prefix: string): Store {
   const redis = getRedisClient();

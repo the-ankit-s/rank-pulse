@@ -5,7 +5,7 @@ import { MAX_HTML_BYTES } from "../../ingestion/fetcher";
 import {
   hashPasswordArgon2id,
   verifyPasswordArgon2id,
-} from "../../lib/password";
+} from "../../lib/security/password";
 import {
   clearCycleContextOverrides,
   invalidateParserProfileCache,

@@ -4,7 +4,7 @@ import {
   hashPasswordScrypt,
   verifyPasswordArgon2id,
   verifyPasswordScrypt,
-} from "../../lib/password";
+} from "../../lib/security/password";
 
 describe("AWS Amplify Node.js compatibility helpers", () => {
   it("hashes and verifies passwords via Node crypto.scrypt fallback", async () => {

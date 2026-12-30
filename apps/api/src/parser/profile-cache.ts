@@ -6,13 +6,13 @@ import {
   parserProfileConfigSchema,
   type RegionType,
 } from "@repo/shared";
-import { eq, getDb, schema } from "../lib/db";
+import { eq, getDb, schema } from "../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
   configStorage,
   publishCacheInvalidation,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import type { RoutableParserVariant } from "./router";
 
 export interface ActiveExamCycleContext {

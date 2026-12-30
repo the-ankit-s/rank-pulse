@@ -10,9 +10,11 @@ import { defineHandler } from "hono/handler";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { env } from "./env";
-import { auth } from "./lib/auth";
-import { isAllowedCorsOriginSync } from "./lib/runtime-settings";
-import { computeReadinessSnapshot } from "./lib/uptime-alerts";
+import { auth } from "./lib/security/auth";
+import { isAllowedCorsOriginSync } from "./lib/settings/runtime-settings";
+import {
+  computeReadinessSnapshot,
+} from "./lib/alerts/readiness";
 import { logger } from "./logger";
 import {
   adminApiRateLimiter,

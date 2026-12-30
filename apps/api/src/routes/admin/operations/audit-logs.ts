@@ -16,7 +16,7 @@ import {
   or,
   schema,
   sql,
-} from "../../../lib/db";
+} from "../../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

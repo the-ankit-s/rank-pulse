@@ -18,7 +18,7 @@ import {
   detectWrongQuestions,
   getCachedObjectionSummary,
 } from "../../analytics/wrong-question";
-import { and, eq, getDb, schema, sql } from "../../lib/db";
+import { and, eq, getDb, schema, sql } from "../../lib/infra/db";
 import { NORMALIZATION_PRESET_CONFIGS } from "../../normalization/presets/presets";
 import { uuidParamSchema } from "../shared/params";
 

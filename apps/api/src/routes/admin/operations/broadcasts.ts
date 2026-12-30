@@ -4,7 +4,7 @@ import {
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
-import { desc, eq, getDb, schema } from "../../../lib/db";
+import { desc, eq, getDb, schema } from "../../../lib/infra/db";
 import { broadcastRateLimiter } from "../../../middleware/rate-limit";
 import {
   type AuthVariables,

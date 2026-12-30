@@ -1,8 +1,8 @@
 import { resolveSubjectDisplayLabels } from "@repo/shared";
 import { getOrLoadStatsSnapshot } from "../../analytics/aggregator";
 import type { toLatestExamListItemDto } from "../../discovery/latest-exams-service";
-import { desc, eq, getDb, schema, sql } from "../../lib/db";
-import { registerAnalyticsInvalidationHook } from "../../lib/storage";
+import { desc, eq, getDb, schema, sql } from "../../lib/infra/db";
+import { registerAnalyticsInvalidationHook } from "../../lib/storage/cache";
 
 export const broadcastCache = new Map<
   string,

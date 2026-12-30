@@ -8,8 +8,8 @@ import {
 } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
-import { sha256Hex } from "../../../lib/capture-storage";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/db";
+import { sha256Hex } from "../../../lib/storage/capture-storage";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/infra/db";
 import {
   type AuthVariables,
   getAuthUser,

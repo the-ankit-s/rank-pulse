@@ -7,8 +7,8 @@ import {
   buildStatsSnapshot,
   rebuildCycleHistograms,
 } from "../analytics/aggregator";
-import { and, eq, getDb, inArray, schema, sql } from "../lib/db";
-import { getRuntimeSettings } from "../lib/runtime-settings";
+import { and, eq, getDb, inArray, schema, sql } from "../lib/infra/db";
+import { getRuntimeSettings } from "../lib/settings/runtime-settings";
 import { logger } from "../logger";
 import { runChunkedFinalKeyRescore } from "./rescore";
 

@@ -2,11 +2,11 @@ import { createExamCycleSchema, updateExamCycleSchema } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { buildStatsSnapshot } from "../../analytics/aggregator";
-import { and, desc, eq, getDb, inArray, schema, sql } from "../../lib/db";
+import { and, desc, eq, getDb, inArray, schema, sql } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

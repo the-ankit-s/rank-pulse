@@ -64,7 +64,7 @@ import {
   adminApi,
   type ParserVersionRow,
 } from "@/lib/admin-api";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 import { createOptimisticCachePatch } from "@/lib/optimistic";
 import {

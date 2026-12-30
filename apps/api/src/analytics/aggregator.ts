@@ -21,17 +21,17 @@ import {
   toInternal,
   VERTICAL_CATEGORIES,
 } from "@repo/shared";
-import { and, desc, eq, getDb, schema, sql } from "../lib/db";
-import { recordAggregatorHeartbeat } from "../lib/lifecycle";
+import { and, desc, eq, getDb, schema, sql } from "../lib/infra/db";
+import { recordAggregatorHeartbeat } from "../lib/infra/lifecycle";
 import {
   getRuntimeSettings,
   markDailyNormRunCompleted,
-} from "../lib/runtime-settings";
+} from "../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
   registerAnalyticsInvalidationHook,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import { logger } from "../logger";
 import { computeConfidenceBand } from "../normalization/core/confidence";
 import { ensureCycleHasPrimaryFormula } from "../normalization/runtime/auto-provision";

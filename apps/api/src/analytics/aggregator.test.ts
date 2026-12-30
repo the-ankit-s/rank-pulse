@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { computeCandidateKey } from "../lib/candidate-key";
+import { computeCandidateKey } from "../lib/security/candidate-key";
 import {
   maskPublicCandidateName,
   maskPublicRollNumber,

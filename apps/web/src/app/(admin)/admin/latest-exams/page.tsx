@@ -11,7 +11,7 @@ import { LatestExamsPanel } from "@/components/admin/latest-exams-panel";
 import { ActionTooltip } from "@/components/ui/action-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 
 function LatestExamsAdminContent() {
   const { user, examCycles } = useAdminContext();

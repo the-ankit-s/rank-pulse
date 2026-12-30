@@ -14,15 +14,15 @@ import {
   type LatestExamsScanStatusDto,
   type LatestExamsSettingsDto,
 } from "@repo/shared";
-import { sha256Hex } from "../lib/capture-storage";
-import { and, desc, eq, getDb, isNull, lte, schema } from "../lib/db";
+import { sha256Hex } from "../lib/storage/capture-storage";
+import { and, desc, eq, getDb, isNull, lte, schema } from "../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
   publishCacheInvalidation,
   registerAnalyticsInvalidationHook,
   storage,
-} from "../lib/storage";
+} from "../lib/storage/cache";
 import { logger } from "../logger";
 import { buildCanonicalExamKey, slugifyExamTitle } from "./classifier";
 import {

@@ -9,7 +9,7 @@ import { TelegramSettingsForm } from "@/components/admin/telegram-settings-drawe
 import { UptimeAlertsCard } from "@/components/admin/uptime-alerts-card";
 import { ActionTooltip } from "@/components/ui/action-tooltip";
 import { Badge } from "@/components/ui/badge";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 
 function TelegramSettingsPageContent() {
   const { user } = useAdminContext();

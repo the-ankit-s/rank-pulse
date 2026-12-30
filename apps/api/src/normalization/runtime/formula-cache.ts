@@ -4,13 +4,13 @@ import {
   normalizationFormulaConfigSchema,
   normalizeLegacyNormalizationConfig,
 } from "@repo/shared";
-import { and, eq, getDb, schema } from "../../lib/db";
+import { and, eq, getDb, schema } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
   configStorage,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 
 export interface ActiveFormulaContext {
   examCycleId: string;

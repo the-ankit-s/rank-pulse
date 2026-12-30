@@ -14,12 +14,12 @@ import {
   computeFinalKeyImpactPreview,
   runChunkedFinalKeyRescore,
 } from "../../ingestion/rescore";
-import { and, desc, eq, getDb, schema } from "../../lib/db";
-import { getRuntimeSettings } from "../../lib/runtime-settings";
+import { and, desc, eq, getDb, schema } from "../../lib/infra/db";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import { rescoreRateLimiter } from "../../middleware/rate-limit";
 import {
   type AuthVariables,

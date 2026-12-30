@@ -19,11 +19,11 @@ import {
   stopLatestExamsScan,
   toLatestExamDetailDto,
 } from "../../discovery/latest-exams-service";
-import { desc, eq, getDb, inArray, schema, sql } from "../../lib/db";
+import { desc, eq, getDb, inArray, schema, sql } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   publishCacheInvalidation,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

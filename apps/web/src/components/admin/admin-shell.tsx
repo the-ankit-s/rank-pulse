@@ -76,13 +76,13 @@ import {
   ADMIN_POLL_INTERVALS,
   ADMIN_PREF_KEYS,
   usePersistedNumber,
-} from "@/lib/admin-prefs";
+} from "@/lib/admin/prefs";
 import {
   type AdminSection,
   canAccessSection,
   parseAdminRole,
   ROLE_LABELS,
-} from "@/lib/admin-rbac";
+} from "@/lib/admin/rbac";
 import { signOut, useSession } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 

@@ -2,13 +2,13 @@ import { objectionThresholdsSchema } from "@repo/shared";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
-import { and, eq, getDb, schema } from "../../lib/db";
+import { and, eq, getDb, schema } from "../../lib/infra/db";
 import {
   CACHE_INVALIDATION_CHANNELS,
   cacheKeys,
   publishCacheInvalidation,
   storage,
-} from "../../lib/storage";
+} from "../../lib/storage/cache";
 import {
   type AuthVariables,
   getAuthUser,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq, getDb, schema } from "../../lib/db";
+import { eq, getDb, schema } from "../../lib/infra/db";
 import { SSC_EDUQUITY_PROFILE_V1 } from "../presets/ssc-eduquity";
 import { invalidateParserProfileCache } from "../profile-cache";
 

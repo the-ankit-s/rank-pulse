@@ -57,8 +57,8 @@ import {
   ADMIN_PREF_KEYS,
   usePersistedBoolean,
   usePersistedEnum,
-} from "@/lib/admin-prefs";
-import { canAccessSection, isSuperAdmin, ROLE_LABELS } from "@/lib/admin-rbac";
+} from "@/lib/admin/prefs";
+import { canAccessSection, isSuperAdmin, ROLE_LABELS } from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 import { cn } from "@/lib/utils";
 

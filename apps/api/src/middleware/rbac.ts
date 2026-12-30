@@ -1,7 +1,7 @@
 import { type AdminRole, adminRoleSchema } from "@repo/shared";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { auth } from "../lib/auth";
+import { auth } from "../lib/security/auth";
 
 export interface AuthUser {
   id: string;

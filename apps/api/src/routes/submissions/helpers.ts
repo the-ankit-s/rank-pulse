@@ -9,10 +9,10 @@ import type {
 import { env } from "../../env";
 import { recordParseAttempt } from "../../ingestion/failure-tracker";
 import { persistParsedSubmission } from "../../ingestion/fetch-worker";
-import { sha256Hex, storeUnstrippedCapture } from "../../lib/capture-storage";
-import { getDb, schema } from "../../lib/db";
-import { hashPasswordArgon2id } from "../../lib/password";
-import { getRuntimeSettings } from "../../lib/runtime-settings";
+import { sha256Hex, storeUnstrippedCapture } from "../../lib/storage/capture-storage";
+import { getDb, schema } from "../../lib/infra/db";
+import { hashPasswordArgon2id } from "../../lib/security/password";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import { logger } from "../../logger";
 import { createScopedRateLimiter } from "../../middleware/rate-limit";
 import {

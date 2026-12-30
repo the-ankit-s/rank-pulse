@@ -1,5 +1,5 @@
 import type { Database } from "@repo/db";
-import { eq, schema, sql } from "../../lib/db";
+import { eq, schema, sql } from "../../lib/infra/db";
 import { logger } from "../../logger";
 import {
   GLOBAL_FORMULA_TEMPLATES,

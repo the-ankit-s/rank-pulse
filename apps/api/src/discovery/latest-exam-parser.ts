@@ -11,7 +11,7 @@ import {
   parseFlexibleNoticeDateToIso,
 } from "@repo/shared";
 import * as cheerio from "cheerio";
-import { sha256Hex } from "../lib/capture-storage";
+import { sha256Hex } from "../lib/storage/capture-storage";
 import {
   buildCanonicalExamKey,
   inferBoardAndRegion,

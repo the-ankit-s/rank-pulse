@@ -79,8 +79,8 @@ import {
   ADMIN_POLL_INTERVALS,
   ADMIN_PREF_KEYS,
   usePersistedNumber,
-} from "@/lib/admin-prefs";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+} from "@/lib/admin/prefs";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 import { createOptimisticCachePatch } from "@/lib/optimistic";
 import { cn, interactivePressClass } from "@/lib/utils";

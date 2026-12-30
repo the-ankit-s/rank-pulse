@@ -88,7 +88,7 @@ import {
   canManageCandidates,
   canModerateCandidates,
   isSuperAdmin,
-} from "@/lib/admin-rbac";
+} from "@/lib/admin/rbac";
 import { extractApiError } from "@/lib/http";
 
 function copyRoll(roll: string) {

@@ -67,7 +67,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { type AuditLogRow, adminApi } from "@/lib/admin-api";
-import { isSuperAdmin } from "@/lib/admin-rbac";
+import { isSuperAdmin } from "@/lib/admin/rbac";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;

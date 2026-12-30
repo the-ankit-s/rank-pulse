@@ -4,7 +4,7 @@ import {
   parseDecimal,
   SCALE_FACTOR,
 } from "@repo/shared";
-import { getRedisClient } from "../lib/redis";
+import { getRedisClient } from "../lib/infra/redis";
 
 export const FAILURE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 

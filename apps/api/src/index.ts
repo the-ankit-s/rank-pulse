@@ -3,12 +3,14 @@ import { app } from "./app";
 import { startExamDiscoveryScheduler } from "./discovery/scheduler";
 import { env } from "./env";
 import { hostController, startFetchWorker } from "./ingestion/fetch-worker";
-import { disconnectDb } from "./lib/db";
-import { markShuttingDown } from "./lib/lifecycle";
-import { disconnectRedis } from "./lib/redis";
-import { getRuntimeSettings } from "./lib/runtime-settings";
-import { cacheDriverName, startCacheInvalidationListener } from "./lib/storage";
-import { startUptimeMonitor } from "./lib/uptime-alerts";
+import { disconnectDb } from "./lib/infra/db";
+import { markShuttingDown } from "./lib/infra/lifecycle";
+import { disconnectRedis } from "./lib/infra/redis";
+import { getRuntimeSettings } from "./lib/settings/runtime-settings";
+import { cacheDriverName, startCacheInvalidationListener } from "./lib/storage/cache";
+import {
+  startUptimeMonitor,
+} from "./lib/alerts/monitor";
 import { logger } from "./logger";
 
 let stopInvalidationListener: (() => Promise<void>) | null = null;

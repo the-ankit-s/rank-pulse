@@ -1,4 +1,4 @@
-import { eq, getDb, schema } from "../../lib/db";
+import { eq, getDb, schema } from "../../lib/infra/db";
 import { GLOBAL_FORMULA_TEMPLATES } from "../presets/templates";
 
 /**

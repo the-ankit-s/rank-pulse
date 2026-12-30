@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { getDb } from "../../lib/db";
+import { getDb } from "../../lib/infra/db";
 import { buildSafeSharedSummary } from "./scorecards";
 
 export const publicCompareRouter = new Hono().get("/compare", async (c) => {

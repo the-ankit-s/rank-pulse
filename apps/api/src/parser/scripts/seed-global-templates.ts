@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq, getDb, inArray, schema } from "../../lib/db";
+import { eq, getDb, inArray, schema } from "../../lib/infra/db";
 import { BUILTIN_PARSER_PRESETS } from "../presets";
 import { invalidateParserProfileCache } from "../profile-cache";
 
