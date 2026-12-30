@@ -69,6 +69,20 @@ export interface LiveScorecardResponse {
   snapshotBuiltAt?: string;
   minShiftSamplesForNorm?: number;
   shiftSampleCount?: number;
+  eligibleShiftCount?: number;
+  totalShiftCount?: number;
+  overallUnweightedShiftAvgRaw?: string | null;
+  primaryFormulaMeta?: {
+    strategyType: string;
+    tieRule: string | null;
+    percentileDecimals: number | null;
+    baseShiftRule: string | null;
+    minSampleCount: number;
+  } | null;
+  userShiftPercentileInclusive?: string | null;
+  exactOverallAtOrAbove?: number;
+  exactOverallBelow?: number;
+  exactOverallBand?: number;
   normScheduleSummary?: string;
   viewerAccess?: {
     isAuthenticated: boolean;

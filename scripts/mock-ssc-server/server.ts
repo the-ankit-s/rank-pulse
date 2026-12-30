@@ -7,6 +7,22 @@ import {
   looksLikeAntiBotBlock,
   parseTelegramChannelPreviewHtml,
 } from "../../apps/api/src/discovery/sources/sources";
+import {
+  runCpo2025VerificationSuite,
+  type VerificationReport,
+} from "./analytics-verifier";
+import {
+  getCpo2025LabStatus,
+  resetCpo2025Lab,
+  seedCpo2025Cohort,
+  switchLabPrimaryFormula,
+} from "./cpo-2025-seeder";
+import {
+  getCpo2026BenchStatus,
+  resetCpo2026Bench,
+  runCpo2026RankMitraBenchmark,
+  seedCpo2026BenchCohort,
+} from "./cpo-2026-real-lab";
 import { renderMockDashboardHtml } from "./dashboard";
 import {
   type MockDiscoveryMode,
@@ -257,6 +273,7 @@ export function createMockSscHandler(options?: {
   const hitsByUrl = new Map<string, number>();
   const requestLogs: MockRequestLogEntry[] = [];
   const discoveryDetailHits: Array<{ slug: string; ts: number }> = [];
+  let lastVerificationReport: VerificationReport | null = null;
 
   const pushLog = (entry: MockRequestLogEntry) => {
     requestLogs.unshift(entry);
@@ -1207,6 +1224,146 @@ export function createMockSscHandler(options?: {
     }
 
     // Built-in self-test verifying every scenario deterministically
+    // --- Testing Dashboard & SSC CPO 2025 Calibration Lab (dev-only) ---
+    if (pathname.startsWith("/__testing/")) {
+      if (process.env.NODE_ENV === "production") {
+        return Response.json(
+          { error: "Testing Lab endpoints are disabled in production." },
+          { status: 403 },
+        );
+      }
+      try {
+        if (pathname === "/__testing/status" && req.method === "GET") {
+          const status = await getCpo2025LabStatus();
+          return Response.json({
+            ...status,
+            hasReport: Boolean(lastVerificationReport),
+            lastReportSummary: lastVerificationReport
+              ? {
+                  generatedAt: lastVerificationReport.generatedAt,
+                  passed: lastVerificationReport.passed,
+                  total: lastVerificationReport.total,
+                  formulaLabel: lastVerificationReport.formulaLabel,
+                }
+              : null,
+          });
+        }
+        if (pathname === "/__testing/cpo-2025/seed" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as {
+            cohortSize?: number;
+          };
+          const seeded = await seedCpo2025Cohort(body.cohortSize);
+          lastVerificationReport = null;
+          return Response.json(seeded);
+        }
+        if (pathname === "/__testing/cpo-2025/reset" && req.method === "POST") {
+          const result = await resetCpo2025Lab();
+          lastVerificationReport = null;
+          return Response.json(result);
+        }
+        if (
+          pathname === "/__testing/cpo-2025/switch-formula" &&
+          req.method === "POST"
+        ) {
+          const body = (await req.json().catch(() => ({}))) as {
+            target?: string;
+          };
+          const target =
+            body.target === "old_mean_sd" ? "old_mean_sd" : "equipercentile";
+          const result = await switchLabPrimaryFormula(target);
+          lastVerificationReport = null;
+          return Response.json(result);
+        }
+        if (pathname === "/__testing/verify" && req.method === "POST") {
+          const report = await runCpo2025VerificationSuite();
+          lastVerificationReport = report;
+          return Response.json(report);
+        }
+        if (pathname === "/__testing/cpo-2026/status" && req.method === "GET") {
+          return Response.json(await getCpo2026BenchStatus());
+        }
+        if (pathname === "/__testing/cpo-2026/seed" && req.method === "POST") {
+          const body = (await req.json().catch(() => ({}))) as {
+            cohortSize?: number;
+          };
+          return Response.json(await seedCpo2026BenchCohort(body.cohortSize));
+        }
+        if (
+          pathname === "/__testing/cpo-2026/verify" &&
+          req.method === "POST"
+        ) {
+          return Response.json(await runCpo2026RankMitraBenchmark());
+        }
+        if (pathname === "/__testing/cpo-2026/reset" && req.method === "POST") {
+          return Response.json(await resetCpo2026Bench());
+        }
+        if (pathname === "/__testing/report" && req.method === "GET") {
+          if (!lastVerificationReport) {
+            return Response.json(
+              { error: "Run the verification suite first." },
+              { status: 404 },
+            );
+          }
+          const format = searchParams.get("format") === "csv" ? "csv" : "json";
+          if (format === "csv") {
+            const escCsv = (v: unknown) =>
+              `"${String(v ?? "").replaceAll('"', '""')}"`;
+            const lines = [
+              ["check_id", "name", "pass", "metric", "detail"].join(","),
+              ...lastVerificationReport.checks.map((c) =>
+                [c.id, c.name, c.pass, c.metric, c.detail]
+                  .map(escCsv)
+                  .join(","),
+              ),
+              "",
+              ["shift_key", "count", "raw_mean", "norm_mean", "delta_avg"].join(
+                ",",
+              ),
+              ...lastVerificationReport.shiftComparison.map((s) =>
+                [
+                  s.shiftKey,
+                  s.candidateCount,
+                  s.rawMean,
+                  s.normMean ?? "",
+                  s.deltaAvg ?? "",
+                ]
+                  .map(escCsv)
+                  .join(","),
+              ),
+            ];
+            return new Response(lines.join("\n"), {
+              headers: {
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition":
+                  'attachment; filename="cpo-2025-verification-report.csv"',
+              },
+            });
+          }
+          return new Response(JSON.stringify(lastVerificationReport, null, 2), {
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Disposition":
+                'attachment; filename="cpo-2025-verification-report.json"',
+            },
+          });
+        }
+        return Response.json(
+          { error: "Unknown testing endpoint" },
+          { status: 404 },
+        );
+      } catch (err) {
+        return Response.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "Testing Lab operation failed",
+          },
+          { status: 500 },
+        );
+      }
+    }
+
     if (pathname === "/__self-test") {
       const [p1, p2] = findPairedEnckeysSameShift("selftest");
       const base = generateSheetPayload(p1.enckey, 1, { keyMode: "TENTATIVE" });

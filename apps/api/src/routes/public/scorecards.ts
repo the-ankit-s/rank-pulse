@@ -5,7 +5,11 @@ import {
   subDecimal,
 } from "@repo/shared";
 import { Hono } from "hono";
-import { binarySearchRank } from "../../analytics/aggregator/curves";
+import {
+  binarySearchRank,
+  computeExactScoreCounts,
+  computeInclusivePercentileFormatted,
+} from "../../analytics/aggregator/curves";
 import { getOrLoadStatsSnapshot } from "../../analytics/aggregator/snapshot-cache";
 import { getCachedObjectionSummary } from "../../analytics/core/wrong-question";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";
@@ -86,7 +90,7 @@ export async function buildSafeSharedSummary(
   const snapshot = await getOrLoadStatsSnapshot(cycle.id);
   const snapshotNormScore =
     snapshot.normByShift[submission.shiftKey]?.[latestSnap.rawScore] ?? null;
-  const effectiveNormScore = latestSnap.normalizedScore ?? snapshotNormScore;
+  const effectiveNormScore = snapshotNormScore;
   const zeroRank = { rank: 0, total: 0, percentile: "0.00000" };
 
   const computeRank = (
@@ -279,25 +283,47 @@ export const publicScorecardsRouter = new Hono()
         ? histGenderRaw
         : "ALL";
 
-    // Only show normalized score once the shift crosses the minimum sample gate (default 500).
+    // Prefer active PRIMARY formula output so stale pre-change scores never leak when gated out.
     const snapshotNormScore =
       snapshot.normByShift[submission.shiftKey]?.[latestSnap.rawScore] ?? null;
-    const effectiveNormScore = latestSnap.normalizedScore ?? snapshotNormScore;
+    const effectiveNormScore = snapshotNormScore;
     const useNorm = viewParam === "normalized" && effectiveNormScore !== null;
     const targetScoreStr = useNorm ? effectiveNormScore : latestSnap.rawScore;
-    const targetRawScaled = parseDecimal(latestSnap.rawScore);
+    const targetScoreScaled = parseDecimal(targetScoreStr);
 
-    const allAvg = snapshot.overallAvgRaw;
-    const shiftAvg = snapshot.shiftAverages[submission.shiftKey] ?? null;
-    const catAvg =
-      snapshot.categoryAverages[submission.verticalCategory] ?? null;
+    const allAvg = useNorm
+      ? (snapshot.normOverallAvg ?? null)
+      : snapshot.overallAvgRaw;
+    const shiftAvg = useNorm
+      ? (snapshot.normShiftAverages?.[submission.shiftKey] ?? null)
+      : (snapshot.shiftAverages[submission.shiftKey] ?? null);
+    const catAvg = useNorm
+      ? (snapshot.normCategoryAverages?.[submission.verticalCategory] ?? null)
+      : (snapshot.categoryAverages[submission.verticalCategory] ?? null);
 
     const deltaOrNull = (avg: string | null) =>
       avg === null
         ? null
-        : formatDecimal(subDecimal(targetRawScaled, parseDecimal(avg)));
+        : formatDecimal(subDecimal(targetScoreScaled, parseDecimal(avg)));
 
     const activeCurves = useNorm ? snapshot.normCurves : snapshot.rawCurves;
+    const pctPlaces =
+      snapshot.primaryFormulaMeta?.percentileDecimals === 5 ? 5 : 7;
+    const userShiftPercentileInclusive = submission.isVerified
+      ? computeInclusivePercentileFormatted(
+          snapshot.rawCurves.byShift[submission.shiftKey],
+          latestSnap.rawScore,
+          pctPlaces,
+        )
+      : null;
+    const exactCounts = submission.isVerified
+      ? computeExactScoreCounts(activeCurves.overall, targetScoreStr)
+      : {
+          atOrAbove: 0,
+          below: 0,
+          exact: 0,
+          total: snapshot.rawCurves.overall.total,
+        };
     const sgKey = `${submission.shiftKey}||${submission.gender}`;
     const cgKey = `${submission.verticalCategory}||${submission.gender}`;
 
@@ -591,11 +617,27 @@ export const publicScorecardsRouter = new Hono()
     c.header("Cache-Control", "private, no-store");
     c.header("X-Robots-Tag", "noindex, nofollow");
 
+    const eligibleShiftCount =
+      snapshot.eligibleShiftCount ??
+      snapshot.shifts.filter(
+        (s) => s.candidateCount >= snapshot.minShiftSamplesForNorm,
+      ).length;
+    const totalShiftCount = snapshot.totalShiftCount ?? snapshot.shifts.length;
+
     return c.json({
       provisional: true,
       snapshotBuiltAt: snapshot.builtAt,
       minShiftSamplesForNorm: snapshot.minShiftSamplesForNorm,
       shiftSampleCount: snapshot.shiftCounts[submission.shiftKey] ?? 0,
+      eligibleShiftCount,
+      totalShiftCount,
+      overallUnweightedShiftAvgRaw:
+        snapshot.overallUnweightedShiftAvgRaw ?? null,
+      primaryFormulaMeta: snapshot.primaryFormulaMeta ?? null,
+      userShiftPercentileInclusive,
+      exactOverallAtOrAbove: exactCounts.atOrAbove,
+      exactOverallBelow: exactCounts.below,
+      exactOverallBand: exactCounts.exact,
       normScheduleSummary: computeNextScheduledRefreshLabel({
         mode: runtimeSettings.normScheduleMode,
         dailyRunTimeIst: runtimeSettings.normDailyRunTimeIst,
@@ -676,7 +718,10 @@ export const publicScorecardsRouter = new Hono()
         subjectLabels: parserMeta.subjectLabels,
       },
       ranks: computeRankSet(activeCurves, targetScoreStr),
-      normalizedRanks: computeRankSet(snapshot.normCurves, effectiveNormScore),
+      normalizedRanks:
+        effectiveNormScore !== null && snapshot.normCurves.overall.total > 0
+          ? computeRankSet(snapshot.normCurves, effectiveNormScore)
+          : undefined,
       averages: {
         all: { avg: allAvg, delta: deltaOrNull(allAvg) },
         shift: { avg: shiftAvg, delta: deltaOrNull(shiftAvg) },

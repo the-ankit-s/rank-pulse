@@ -1,16 +1,21 @@
 /**
- * Deterministic display-time masking for the public Top Rankers leaderboard.
- * Raw unstripped student records stay untouched in Postgres and visible to admins.
+ * Deterministic display-time masking for public views (Top Rankers leaderboard,
+ * shared preview links, and unauthenticated guest previews).
+ * Reveals at most the first character of up to two words followed by a fixed-length
+ * mask so suffixes, inner letters, word lengths, and extra name parts cannot be guessed.
+ * Raw unstripped student records stay untouched in Postgres and visible to admins and owners.
  */
 export function maskPublicCandidateName(fullName: string): string {
   const words = fullName.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return "****";
   return words
+    .slice(0, 2)
     .map((word) => {
-      if (word.length <= 2) return `${word[0] ?? "*"}*`;
-      if (word.length <= 4)
-        return `${word.slice(0, 1)}${"*".repeat(word.length - 2)}${word.slice(-1)}`;
-      return `${word.slice(0, 2)}${"*".repeat(Math.min(4, word.length - 3))}${word.slice(-2)}`;
+      const clean = word.replace(/^[^A-Za-z0-9]+/, "");
+      const first = clean[0]?.toUpperCase();
+      if (!first) return "****";
+      if (words.length === 1 && clean.length <= 1) return "****";
+      return `${first}****`;
     })
     .join(" ");
 }

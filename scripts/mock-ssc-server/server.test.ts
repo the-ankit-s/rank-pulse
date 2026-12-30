@@ -1,5 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
+import {
+  CPO_2025_PROFILE,
+  formatExactCpo2025Score,
+  generateCpo2025CalibratedCohort,
+  WRONG_QUESTION_SEED_ID,
+  WRONG_QUESTION_SEED_SHIFT,
+} from "./cpo-2025-profile";
+import {
+  generateCpo2026RankMitraCohort,
+  RANKMITRA_CPO_2026_REAL,
+} from "./cpo-2026-real-profile";
 import { generateSheetPayload, SSC_PARTS } from "./generator";
 import { createMockSscHandler } from "./server";
 import { OFFICIAL_BASE_PATH } from "./template-patcher";
@@ -532,4 +543,105 @@ describe("mock SSC CPO answer-key server", () => {
       srv.stop(true);
     }
   }, 20_000);
+
+  it("generates deterministic SSC CPO 2025 calibrated cohorts with exact scoring, ties, wrong-Q, and quarantine", () => {
+    const a = generateCpo2025CalibratedCohort(480);
+    const b = generateCpo2025CalibratedCohort(480);
+    expect(a.candidates.length).toBe(481); // 480 verified + 1 quarantined
+    expect(a.quarantinedCount).toBe(1);
+    expect(a.tiedPairRawScore).toBe(b.tiedPairRawScore);
+    expect(a.candidates[0]?.rawScore).toBe(b.candidates[0]?.rawScore);
+
+    // Every candidate matches exact BigInt quarter-mark math & 50 Qs/subject.
+    for (const c of a.candidates) {
+      const bonusInt = Math.round(Number(c.bonusMarks));
+      expect(
+        formatExactCpo2025Score(c.rightCount, c.wrongCount, bonusInt),
+      ).toBe(c.rawScore);
+      expect(c.subjectBreakdown.length).toBe(4);
+      for (const s of c.subjectBreakdown) {
+        expect(s.right + s.wrong + s.unattempted + s.bonus + s.dropped).toBe(
+          50,
+        );
+      }
+    }
+
+    // Wrong question consensus seeded on hardest shift (40 attempts).
+    const wrongQAttempts = a.candidates.filter(
+      (c) =>
+        !c.isQuarantined &&
+        c.shiftKey === WRONG_QUESTION_SEED_SHIFT &&
+        c.responses.some((r) => r.questionId === WRONG_QUESTION_SEED_ID),
+    );
+    expect(wrongQAttempts.length).toBe(40);
+    expect(CPO_2025_PROFILE.shifts.length).toBe(12);
+    expect(CPO_2025_PROFILE.totalVacancies).toBe(3073);
+  });
+
+  it("guards /__testing/* endpoints in production mode", async () => {
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const mockHandler = createMockSscHandler({ port: 4019 });
+      const res = await mockHandler(
+        new Request("http://localhost:4019/__testing/status"),
+      );
+      expect(res.status).toBe(403);
+      const rm26Res = await mockHandler(
+        new Request("http://localhost:4019/__testing/cpo-2026/status"),
+      );
+      expect(rm26Res.status).toBe(403);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
+  });
+
+  it("generates deterministic SSC CPO 2026 RankMitra benchmark cohorts with exact real totals and anchor candidate", () => {
+    const shiftSum = RANKMITRA_CPO_2026_REAL.shifts.reduce(
+      (sum, s) => sum + s.realCount,
+      0,
+    );
+    const catSum = RANKMITRA_CPO_2026_REAL.categories.reduce(
+      (sum, c) => sum + c.realCount,
+      0,
+    );
+    const genderSum = RANKMITRA_CPO_2026_REAL.genders.reduce(
+      (sum, g) => sum + g.realCount,
+      0,
+    );
+    expect(shiftSum).toBe(49_733);
+    expect(catSum).toBe(49_733);
+    expect(genderSum).toBe(49_733);
+
+    const a = generateCpo2026RankMitraCohort(1200);
+    const b = generateCpo2026RankMitraCohort(1200);
+    expect(a.length).toBe(1200);
+    expect(a.map((r) => `${r.id}:${r.rawScore}`)).toEqual(
+      b.map((r) => `${r.id}:${r.rawScore}`),
+    );
+
+    const byShift = new Map<string, number>();
+    for (const r of a) {
+      byShift.set(r.shiftKey, (byShift.get(r.shiftKey) ?? 0) + 1);
+    }
+    expect(byShift.size).toBe(12);
+    for (const cnt of byShift.values()) {
+      expect(cnt).toBeGreaterThanOrEqual(35);
+    }
+
+    const anchor = a.find((r) => r.rollNumber === "226130049110");
+    expect(anchor).toBeDefined();
+    expect(anchor?.isAnchor).toBe(true);
+    expect(anchor?.rawScore).toBe("60.25000");
+    expect(anchor?.subjectBreakdown.map((s) => s.marks)).toEqual([
+      "19.00000",
+      "5.75000",
+      "19.50000",
+      "16.00000",
+    ]);
+    const subjSum =
+      anchor?.subjectBreakdown.reduce((sum, s) => sum + Number(s.marks), 0) ??
+      0;
+    expect(subjSum).toBe(60.25);
+  });
 });

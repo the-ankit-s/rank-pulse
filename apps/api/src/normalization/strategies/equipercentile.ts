@@ -36,7 +36,7 @@ export interface EquipercentileResult {
   flags: NormalizationGuardFlag[];
 }
 
-interface ShiftCurvePoint {
+export interface ShiftCurvePoint {
   percentile10: bigint;
   score10: bigint;
 }
@@ -115,7 +115,7 @@ function buildShiftCurve(
   return { total: n, mean5, scoreToPercentile10, pointsAsc };
 }
 
-function interpolateShiftScore(
+export function interpolateShiftScore(
   pointsAsc: ShiftCurvePoint[],
   targetP10: bigint,
   boundaryClamp = true,
@@ -228,7 +228,7 @@ function selectTargetShiftKey(
   return null;
 }
 
-function formatPercentileAtPlaces(
+export function formatPercentileAtPlaces(
   p10: bigint,
   places: 5 | 7,
   mode: NormalizationRoundingMode,

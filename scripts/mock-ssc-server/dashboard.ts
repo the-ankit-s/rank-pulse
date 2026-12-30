@@ -630,14 +630,14 @@ export function renderMockDashboardHtml(
         <div>
           <div class="brand-title">
             <span class="rp-word">RankPulse<span class="rp-dot">.</span></span>
-            <span class="rp-bench-tag">Mock Bench</span>
+            <span class="rp-bench-tag">Testing Dashboard</span>
             <span id="topModePill" class="pill p-green">TENTATIVE</span>
             <span id="topTplPill" class="pill p-blue">4/4 templates</span>
             <span id="topDirtyPill" class="pill p-amber" style="display:none;">Unsaved draft</span>
           </div>
           <p class="topbar-sub">
             <span id="liveDot" class="dot-live" title="Live polling active"></span>
-            <span>Mock SSC CPO 2026</span>
+            <span>CPO 2026 RankMitra Bench · CPO 2025 Lab &amp; Mock SSC</span>
             <span>·</span>
             <code>${origin}</code>
           </p>
@@ -713,6 +713,10 @@ export function renderMockDashboardHtml(
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="traffic">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
         Live Traffic <span class="tab-badge" id="tabLogCount">0</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="testing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 9.5V3"/></svg>
+        Testing Lab
       </button>
     </nav>
 
@@ -1369,6 +1373,164 @@ export function renderMockDashboardHtml(
               <tr><td colspan="8" class="empty-state">No requests logged yet. Try a Burst run or open a response sheet link.</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 7: TESTING LAB (SSC CPO 2026 REAL BENCHMARK & CPO 2025 CALIBRATION) -->
+    <section class="tab-panel" id="panel-testing">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-head">
+          <div>
+            <h2>SSC CPO Tier-I 2026 — Real RankMitra Benchmark</h2>
+            <p class="sub">Calibrated against real published aggregates from <code>rankmitra.in/ssc/cpo/pre/rank.php</code> (20 Dec 2026, 08:20 PM) inside isolated cycle <code>ssc-cpo-2026-real-bench</code>. Leaves <code>ssc-cpo-tier-1-2026</code> untouched.</p>
+          </div>
+          <span class="pill p-blue" id="rm26StatusPill">Checking bench...</span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="card" style="margin:0;padding:14px;background:var(--bg-soft, rgba(148,163,184,0.06));">
+            <h3 style="margin-top:0;">Real RankMitra Reference</h3>
+            <p class="sub" style="margin-bottom:8px;">49,733 candidates (45,938 with 30+ marks) · 12 shifts · 100 marks (4×25, +1 / −0.25) · Overall Raw Avg: <strong>51.47</strong> · Equal-Topper Law: <strong>89.33</strong></p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Metric</th><th>Real Value</th></tr></thead>
+                <tbody>
+                  <tr><td>Anchor Candidate</td><td class="mono">ANKIT SINGH · 226130049110</td></tr>
+                  <tr><td>Shift / Category</td><td>25 Nov S2 (55.51 avg) · SC · Male</td></tr>
+                  <tr><td>Raw Score</td><td class="mono">60.25 (63R / 11W / 26S · 85% acc)</td></tr>
+                  <tr><td>Normalized (Formula-2)</td><td class="mono"><strong>55.68</strong> (−4.57 shift pull)</td></tr>
+                  <tr><td>Raw Ranks</td><td class="mono">13,552/49,733 (72.75%ile) · Shift 1,617/3,957</td></tr>
+                  <tr><td>Norm Ranks</td><td class="mono">20,572/49,733 (58.64%ile) · Shift 1,617/3,957</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin:0;padding:14px;background:var(--bg-soft, rgba(148,163,184,0.06));display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+            <div>
+              <h3 style="margin-top:0;">Benchmark Controls</h3>
+              <p class="sub" id="rm26MetricsLine">Loading benchmark status...</p>
+              <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+                <label class="sub" for="rm26CohortSize">Cohort:</label>
+                <select id="rm26CohortSize" class="select" style="width:auto;">
+                  <option value="600">600 candidates</option>
+                  <option value="1200" selected>1,200 candidates</option>
+                  <option value="2400">2,400 candidates</option>
+                  <option value="4800">4,800 candidates</option>
+                </select>
+                <button class="btn btn-primary" id="btnRm26Seed">Seed CPO 2026 Real Benchmark</button>
+                <button class="btn" id="btnRm26Verify">Run RankMitra Parity Check</button>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button class="btn btn-danger" id="btnRm26Reset">Reset CPO 2026 Bench</button>
+                <a class="btn" id="btnRm26OpenAnchor" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">Open ANKIT SINGH (226130049110) Scorecard ↗</a>
+              </div>
+            </div>
+            <div class="sub" style="border-top:1px solid var(--border);padding-top:10px;">
+              Note: RankMitra labels 30+ marks as "Serious Candidates Only" (45,938/49,733); production RankPulse snapshots currently use 10% (10+).
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin:0 0 14px 0;padding:14px;">
+          <div class="card-head" style="margin-bottom:8px;">
+            <h3 style="margin:0;">6-Check RankMitra Parity Verification</h3>
+            <span class="pill p-blue" id="rm26VerifyPill">Not run yet</span>
+          </div>
+          <div id="rm26ChecksBody" class="empty-state">Click <strong>Run RankMitra Parity Check</strong> to compare our SSC June 2025 equipercentile engine against real RankMitra CPO 2026 benchmarks.</div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card" style="margin:0;padding:14px;">
+            <h3 style="margin-top:0;">Anchor Side-by-Side (Ours vs RankMitra Real)</h3>
+            <div id="rm26AnchorBody" class="empty-state">Run parity check to compare <code>226130049110</code> normalized score and standings.</div>
+          </div>
+          <div class="card" style="margin:0;padding:14px;">
+            <h3 style="margin-top:0;">12-Shift Comparison (Real vs Lab)</h3>
+            <div id="rm26ShiftsBody" class="empty-state">Run parity check to compare all 12 shifts against RankMitra real means and counts.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>SSC CPO Paper 1 (2025) — Calibration Lab</h2>
+            <p class="sub">Real published SSC CPO 2025 parameters &amp; official cutoffs paired with a clearly tagged deterministic synthetic cohort inside an isolated cycle (<code>ssc-cpo-paper-1-2025</code>). Leaves <code>ssc-cpo-tier-1-2026</code> untouched.</p>
+          </div>
+          <span class="pill p-blue" id="labStatusPill">Checking lab...</span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div class="card" style="margin:0;padding:14px;background:var(--bg-soft, rgba(148,163,184,0.06));">
+            <h3 style="margin-top:0;">Official Published Parameters</h3>
+            <p class="sub" style="margin-bottom:8px;">09–12 Dec 2025 · 12 shifts (3/day) · 200 marks (4×50, +1 / −0.25) · 3,073 vacancies · Result 30 Mar 2026 · 44,067M / 4,320F shortlisted</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Category</th><th>Male Cutoff</th><th>Female Cutoff</th></tr></thead>
+                <tbody id="labOfficialCutoffsBody">
+                  <tr><td>UR</td><td class="mono">119.47517</td><td class="mono">128.01610</td></tr>
+                  <tr><td>OBC</td><td class="mono">115.03056</td><td class="mono">124.22057</td></tr>
+                  <tr><td>EWS</td><td class="mono">114.60334</td><td class="mono">126.55856</td></tr>
+                  <tr><td>SC</td><td class="mono">88.95159</td><td class="mono">100.91972</td></tr>
+                  <tr><td>ST</td><td class="mono">89.06346</td><td class="mono">95.19641</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin:0;padding:14px;background:var(--bg-soft, rgba(148,163,184,0.06));display:flex;flex-direction:column;justify-content:space-between;gap:12px;">
+            <div>
+              <h3 style="margin-top:0;">Live Lab Controls</h3>
+              <p class="sub" id="labMetricsLine">Loading cohort metrics...</p>
+              <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+                <label class="sub" for="labCohortSize">Cohort:</label>
+                <select id="labCohortSize" class="select" style="width:auto;">
+                  <option value="360">360 (30 / shift)</option>
+                  <option value="480" selected>480 (40 / shift)</option>
+                  <option value="960">960 (80 / shift)</option>
+                  <option value="1200">1,200 (100 / shift)</option>
+                </select>
+                <button class="btn btn-primary" id="btnLabSeed">Seed CPO 2025 Cohort</button>
+                <button class="btn" id="btnLabVerify">Run 7-Check Verification</button>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <button class="btn" id="btnLabSwitchEq">Use SSC Equipercentile New</button>
+                <button class="btn" id="btnLabSwitchOld">Use SSC Old Mean-SD</button>
+                <button class="btn btn-danger" id="btnLabReset">Reset Lab Data</button>
+              </div>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:10px;">
+              <a class="btn" href="/__testing/report?format=json" id="btnLabExportJson">Download JSON Report</a>
+              <a class="btn" href="/__testing/report?format=csv" id="btnLabExportCsv">Download CSV Report</a>
+              <a class="btn" href="http://localhost:3000/admin/normalization" target="_blank" rel="noopener noreferrer">Open Normalization Studio</a>
+            </div>
+          </div>
+        </div>
+
+        <div id="labChecksArea" class="card" style="margin:0 0 14px 0;padding:14px;">
+          <div class="card-head" style="margin-bottom:8px;">
+            <h3 style="margin:0;">7-Check Independent Verification Suite</h3>
+            <span class="pill p-blue" id="labVerifyPill">Not run yet</span>
+          </div>
+          <div id="labChecksBody" class="empty-state">Click <strong>Run 7-Check Verification</strong> to independently validate scoring, SSC New Equipercentile parity, variance convergence, ranks/ties, quarantine isolation, subject sums, and wrong-question detection.</div>
+        </div>
+
+        <div id="labShiftChartArea" class="card" style="margin:0 0 14px 0;padding:14px;">
+          <h3 style="margin-top:0;">12-Shift Difficulty &amp; Normalization Adjustment</h3>
+          <div id="labShiftChartBody" class="empty-state">Run verification to render raw vs normalized shift means.</div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card" style="margin:0;padding:14px;">
+            <h3 style="margin-top:0;">Official Cutoff vs Lab Pass Rate</h3>
+            <div id="labCutoffBody" class="empty-state">Run verification to compare lab cohorts against official SSC CPO 2025 cutoffs.</div>
+          </div>
+          <div class="card" style="margin:0;padding:14px;">
+            <h3 style="margin-top:0;">Inspect Live Scorecards (:3000)</h3>
+            <div id="labSamplesBody" class="empty-state">Seed the cohort to unlock 1-click links to live scorecards (Hardest Shift, Median, Easiest, Tied Pair, Borderline UR Cutoff).</div>
+          </div>
         </div>
       </div>
     </section>
@@ -2438,11 +2600,317 @@ export function renderMockDashboardHtml(
       };
     });
 
+    // --- Testing Lab (SSC CPO 2025 Calibration) ---
+    function renderLabSamples(samples) {
+      const box = document.getElementById("labSamplesBody");
+      if (!box) return;
+      if (!samples || samples.length === 0) {
+        box.className = "empty-state";
+        box.textContent = "No tagged lab sample scorecards yet. Click Seed CPO 2025 Cohort.";
+        return;
+      }
+      box.className = "table-wrap";
+      box.innerHTML =
+        '<table><thead><tr><th>Probe</th><th>Shift</th><th>Cat</th><th>Raw</th><th>Action</th></tr></thead><tbody>' +
+        samples.map((s) => {
+          const link = s.isQuarantined
+            ? '<span class="pill p-amber">Quarantined</span>'
+            : '<a class="btn" style="padding:4px 8px;font-size:11px;" href="http://localhost:3000/scorecard/' + esc(s.id) + '" target="_blank" rel="noopener noreferrer">Open ↗</a>';
+          return '<tr><td><strong>' + esc(s.tag) + '</strong></td><td>' + esc((s.shiftKey || "").replace("|", " · ")) + '</td><td>' + esc(s.category) + ' ' + esc(s.gender) + '</td><td class="mono">' + Number(s.rawScore || 0).toFixed(2) + '</td><td>' + link + '</td></tr>';
+        }).join("") +
+        '</tbody></table>';
+    }
+
+    async function loadLabStatus() {
+      const pill = document.getElementById("labStatusPill");
+      const line = document.getElementById("labMetricsLine");
+      if (!pill || !line) return;
+      try {
+        const res = await fetch("/__testing/status");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Status failed");
+        const c = data.counts || { total: 0, verified: 0, quarantined: 0 };
+        pill.textContent = data.eligibleShiftCount >= 12 ? "12/12 shifts ready" : (c.verified + " verified");
+        pill.className = data.eligibleShiftCount >= 12 ? "pill p-green" : (c.total > 0 ? "pill p-amber" : "pill p-blue");
+        line.textContent =
+          "Formula: " + (data.primaryFormulaLabel || "—") +
+          " · Verified: " + c.verified +
+          " · Quarantined: " + c.quarantined +
+          " · Shifts Ready: " + (data.eligibleShiftCount || 0) + "/" + (data.totalShiftCount || 0) +
+          (data.overallAvgRaw ? " · Cohort Avg: " + Number(data.overallAvgRaw).toFixed(2) : "") +
+          (data.overallUnweightedShiftAvgRaw ? " · Shift Mean (eq.wt): " + Number(data.overallUnweightedShiftAvgRaw).toFixed(2) : "");
+        renderLabSamples(data.sampleScorecards || []);
+      } catch (err) {
+        pill.textContent = "Error";
+        pill.className = "pill p-red";
+        line.textContent = err && err.message ? err.message : "Could not load lab status.";
+      }
+    }
+
+    function renderLabReport(report) {
+      const pill = document.getElementById("labVerifyPill");
+      const body = document.getElementById("labChecksBody");
+      const shiftBox = document.getElementById("labShiftChartBody");
+      const cutBox = document.getElementById("labCutoffBody");
+      pill.textContent = report.passed + "/" + report.total + " PASS (" + report.durationMs + "ms)";
+      pill.className = report.passed === report.total ? "pill p-green" : "pill p-red";
+
+      body.className = "table-wrap";
+      body.innerHTML =
+        '<table><thead><tr><th>Status</th><th>Check</th><th>Metric</th><th>Details</th></tr></thead><tbody>' +
+        report.checks.map((ck) =>
+          '<tr><td><span class="pill ' + (ck.pass ? "p-green" : "p-red") + '">' + (ck.pass ? "PASS" : "FAIL") + '</span></td>' +
+          '<td><strong>' + esc(ck.name) + '</strong></td>' +
+          '<td class="mono">' + esc(ck.metric) + '</td>' +
+          '<td>' + esc(ck.detail) + '</td></tr>'
+        ).join("") +
+        '</tbody></table>';
+
+      const shifts = report.shiftComparison || [];
+      if (shifts.length > 0) {
+        const vals = shifts.flatMap((s) => [Number(s.rawMean) || 0, s.normMean !== null ? Number(s.normMean) : (Number(s.rawMean) || 0)]);
+        const minV = Math.max(0, Math.min(...vals) - 6);
+        const maxV = Math.max(...vals) + 6;
+        const span = Math.max(1, maxV - minV);
+        shiftBox.className = "";
+        shiftBox.innerHTML = shifts.map((s) => {
+          const rPct = Math.max(4, Math.min(100, ((Number(s.rawMean) - minV) / span) * 100));
+          const nPct = s.normMean !== null ? Math.max(4, Math.min(100, ((Number(s.normMean) - minV) / span) * 100)) : 0;
+          const dNum = s.deltaAvg !== null ? Number(s.deltaAvg) : null;
+          const dStr = dNum !== null ? ((dNum >= 0 ? "+" : "") + dNum.toFixed(2)) : "—";
+          return (
+            '<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px;">' +
+            '<div class="row" style="justify-content:space-between;margin-bottom:4px;">' +
+            '<span><strong>' + esc(s.shiftKey.replace("|", " · ")) + '</strong> <span class="sub">(' + s.candidateCount + ' students)</span></span>' +
+            '<span class="mono">Raw <strong>' + Number(s.rawMean).toFixed(2) + '</strong>' +
+            (s.normMean !== null ? ' → Norm <strong>' + Number(s.normMean).toFixed(2) + '</strong> (' + dStr + ')' : '') +
+            '</span></div>' +
+            '<div style="position:relative;height:8px;border-radius:99px;background:rgba(148,163,184,.2);overflow:hidden;margin-bottom:2px;">' +
+            '<div style="height:100%;width:' + rPct.toFixed(1) + '%;background:#2563eb;border-radius:99px;"></div></div>' +
+            (s.normMean !== null
+              ? '<div style="position:relative;height:8px;border-radius:99px;background:rgba(148,163,184,.16);overflow:hidden;">' +
+                '<div style="height:100%;width:' + nPct.toFixed(1) + '%;background:#10b981;border-radius:99px;"></div></div>'
+              : '') +
+            '</div>'
+          );
+        }).join("") +
+        '<div class="sub" style="margin-top:8px;">Blue = Raw shift mean · Green = Normalized shift mean (scale ' + Math.floor(minV) + '–' + Math.ceil(maxV) + ')</div>';
+      }
+
+      const cuts = report.cutoffComparison || [];
+      cutBox.className = "table-wrap";
+      cutBox.innerHTML =
+        '<table><thead><tr><th>Group</th><th>Official Cutoff</th><th>Lab n</th><th>Raw ≥</th><th>Norm ≥</th></tr></thead><tbody>' +
+        cuts.map((r) =>
+          '<tr><td><strong>' + esc(r.category + " " + r.gender) + '</strong></td>' +
+          '<td class="mono">' + esc(r.officialCutoff) + '</td>' +
+          '<td class="mono">' + r.labTotal + '</td>' +
+          '<td class="mono">' + esc(r.rawPassPct) + '</td>' +
+          '<td class="mono"><strong>' + esc(r.normPassPct) + '</strong></td></tr>'
+        ).join("") +
+        '</tbody></table>';
+      renderLabSamples(report.sampleScorecards || []);
+    }
+
+    document.getElementById("btnLabSeed").onclick = async () => {
+      const size = Number(document.getElementById("labCohortSize").value || 480);
+      toast("Seeding " + size + " SSC CPO 2025 calibrated candidates...");
+      const res = await fetch("/__testing/cpo-2025/seed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cohortSize: size }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.error || "Seed failed");
+        return;
+      }
+      toast("Seeded " + data.verifiedCount + " verified + " + data.quarantinedCount + " quarantined in " + data.durationMs + "ms!");
+      await loadLabStatus();
+      await loadRmCycles(true);
+    };
+
+    document.getElementById("btnLabVerify").onclick = async () => {
+      const pill = document.getElementById("labVerifyPill");
+      pill.textContent = "Running...";
+      pill.className = "pill p-blue";
+      const res = await fetch("/__testing/verify", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        pill.textContent = "Error";
+        pill.className = "pill p-red";
+        toast(data.error || "Verification failed");
+        return;
+      }
+      renderLabReport(data);
+      toast(data.passed + "/" + data.total + " verification checks passed!");
+      await loadLabStatus();
+    };
+
+    document.getElementById("btnLabSwitchEq").onclick = async () => {
+      const res = await fetch("/__testing/cpo-2025/switch-formula", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "equipercentile" }),
+      });
+      const data = await res.json();
+      toast(res.ok ? ("Switched lab PRIMARY to " + data.primaryFormulaLabel) : (data.error || "Switch failed"));
+      await loadLabStatus();
+    };
+
+    document.getElementById("btnLabSwitchOld").onclick = async () => {
+      const res = await fetch("/__testing/cpo-2025/switch-formula", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "old_mean_sd" }),
+      });
+      const data = await res.json();
+      toast(res.ok ? ("Switched lab PRIMARY to " + data.primaryFormulaLabel) : (data.error || "Switch failed"));
+      await loadLabStatus();
+    };
+
+    document.getElementById("btnLabReset").onclick = async () => {
+      const res = await fetch("/__testing/cpo-2025/reset", { method: "POST" });
+      const data = await res.json();
+      toast(res.ok ? ("Removed " + data.deletedCount + " synthetic lab row(s).") : (data.error || "Reset failed"));
+      await loadLabStatus();
+    };
+
+    // --- SSC CPO Tier-I 2026 Real RankMitra Benchmark ---
+    function updateRm26AnchorLink(anchorSubmissionId) {
+      const link = document.getElementById("btnRm26OpenAnchor");
+      if (!link) return;
+      if (anchorSubmissionId) {
+        link.href = "http://localhost:3000/scorecard/" + encodeURIComponent(anchorSubmissionId) + "?view=normalized";
+        link.style.display = "inline-flex";
+      } else {
+        link.style.display = "none";
+      }
+    }
+
+    async function loadCpo2026Status() {
+      const pill = document.getElementById("rm26StatusPill");
+      const line = document.getElementById("rm26MetricsLine");
+      if (!pill || !line) return;
+      try {
+        const res = await fetch("/__testing/cpo-2026/status");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Status failed");
+        const cnt = Number(data.count || 0);
+        const elig = Number(data.eligibleShiftCount || 0);
+        const totSh = Number(data.totalShiftCount || 0);
+        pill.textContent = elig >= 12 ? "12/12 shifts ready" : (cnt > 0 ? cnt + " seeded" : "Not seeded");
+        pill.className = elig >= 12 ? "pill p-green" : (cnt > 0 ? "pill p-amber" : "pill p-blue");
+        line.textContent =
+          "Formula: " + (data.primaryFormulaLabel || "—") +
+          " · Candidates: " + cnt +
+          " · Shifts Ready: " + elig + "/" + totSh +
+          (data.overallAvgRaw ? " · Lab Mean: " + Number(data.overallAvgRaw).toFixed(2) + " (RM 51.47)" : "");
+        updateRm26AnchorLink(data.anchorSubmissionId || null);
+      } catch (err) {
+        pill.textContent = "Error";
+        pill.className = "pill p-red";
+        line.textContent = err && err.message ? err.message : "Could not load CPO 2026 bench status.";
+      }
+    }
+
+    function renderRm26Report(report) {
+      const pill = document.getElementById("rm26VerifyPill");
+      const checksBox = document.getElementById("rm26ChecksBody");
+      const anchorBox = document.getElementById("rm26AnchorBody");
+      const shiftsBox = document.getElementById("rm26ShiftsBody");
+      pill.textContent = report.passed + "/" + report.total + " PASS (" + report.durationMs + "ms)";
+      pill.className = report.passed === report.total ? "pill p-green" : "pill p-red";
+      updateRm26AnchorLink(report.anchorSubmissionId || null);
+
+      checksBox.className = "table-wrap";
+      checksBox.innerHTML =
+        '<table><thead><tr><th>Status</th><th>Check</th><th>Metric</th><th>Details</th></tr></thead><tbody>' +
+        (report.checks || []).map((ck) =>
+          '<tr><td><span class="pill ' + (ck.pass ? "p-green" : "p-red") + '">' + (ck.pass ? "PASS" : "FAIL") + '</span></td>' +
+          '<td><strong>' + esc(ck.name) + '</strong></td>' +
+          '<td class="mono">' + esc(ck.metric) + '</td>' +
+          '<td>' + esc(ck.detail) + '</td></tr>'
+        ).join("") +
+        '</tbody></table>';
+
+      const ac = report.anchorComparison || {};
+      anchorBox.className = "table-wrap";
+      anchorBox.innerHTML =
+        '<table><thead><tr><th>Standing</th><th>Lab (Ours)</th><th>RankMitra Real</th></tr></thead><tbody>' +
+        '<tr><td>Raw Score</td><td class="mono">' + esc(ac.rawScore || "—") + '</td><td class="mono">60.25</td></tr>' +
+        '<tr><td>Normalized Score</td><td class="mono"><strong>' + esc(ac.labNormScore || "—") + '</strong></td><td class="mono"><strong>' + esc(ac.rmNormScore || "55.68") + '</strong></td></tr>' +
+        '<tr><td>Overall Raw %ile</td><td class="mono">' + esc(ac.labRawPct || "—") + '%ile</td><td class="mono">' + esc(ac.rmRawPct || "72.75") + '%ile</td></tr>' +
+        '<tr><td>Overall Norm %ile</td><td class="mono">' + esc(ac.labNormPct || "—") + '%ile</td><td class="mono">' + esc(ac.rmNormPct || "58.64") + '%ile</td></tr>' +
+        '<tr><td>Within-Shift %ile</td><td class="mono">' + esc(ac.labShiftPct || "—") + '%ile</td><td class="mono">' + esc(ac.rmShiftPct || "59.15") + '%ile</td></tr>' +
+        '<tr><td>SC Category Raw %ile</td><td class="mono">' + esc(ac.labCatPct || "—") + '%ile</td><td class="mono">' + esc(ac.rmCatPct || "86.75") + '%ile</td></tr>' +
+        '</tbody></table>';
+
+      shiftsBox.className = "table-wrap";
+      shiftsBox.innerHTML =
+        '<table><thead><tr><th>#</th><th>Shift</th><th>RM Mean (n)</th><th>Lab Mean (n)</th><th>Lab Norm</th><th>Delta</th></tr></thead><tbody>' +
+        (report.shiftComparison || []).map((s) => {
+          const dNum = s.deltaVsReal !== "—" ? Number(s.deltaVsReal) : null;
+          const dStr = dNum !== null ? ((dNum >= 0 ? "+" : "") + dNum.toFixed(2)) : "—";
+          return '<tr><td>' + esc(s.realRank) + '</td>' +
+            '<td>' + esc((s.shiftKey || "").replace("|", " · ")) + '</td>' +
+            '<td class="mono">' + esc(s.realMean) + ' <span class="sub">(' + esc(s.realCount) + ')</span></td>' +
+            '<td class="mono">' + esc(s.labMean) + ' <span class="sub">(' + esc(s.labCount) + ')</span></td>' +
+            '<td class="mono">' + esc(s.labNormMean) + '</td>' +
+            '<td class="mono">' + esc(dStr) + '</td></tr>';
+        }).join("") +
+        '</tbody></table>';
+    }
+
+    document.getElementById("btnRm26Seed").onclick = async () => {
+      const size = Number(document.getElementById("rm26CohortSize").value || 1200);
+      toast("Seeding " + size + " CPO 2026 RankMitra benchmark candidates...");
+      const res = await fetch("/__testing/cpo-2026/seed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cohortSize: size }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.error || "CPO 2026 seed failed");
+        return;
+      }
+      toast("Seeded " + data.totalInserted + " CPO 2026 candidates (" + data.eligibleShiftCount + "/" + data.totalShiftCount + " shifts) in " + data.durationMs + "ms!");
+      await loadCpo2026Status();
+      await loadRmCycles(true);
+    };
+
+    document.getElementById("btnRm26Verify").onclick = async () => {
+      const pill = document.getElementById("rm26VerifyPill");
+      pill.textContent = "Running...";
+      pill.className = "pill p-blue";
+      const res = await fetch("/__testing/cpo-2026/verify", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        pill.textContent = "Error";
+        pill.className = "pill p-red";
+        toast(data.error || "Parity check failed");
+        return;
+      }
+      renderRm26Report(data);
+      toast(data.passed + "/" + data.total + " RankMitra parity checks passed!");
+      await loadCpo2026Status();
+    };
+
+    document.getElementById("btnRm26Reset").onclick = async () => {
+      const res = await fetch("/__testing/cpo-2026/reset", { method: "POST" });
+      const data = await res.json();
+      toast(res.ok ? ("Removed " + data.deletedCount + " CPO 2026 bench row(s).") : (data.error || "Reset failed"));
+      await loadCpo2026Status();
+    };
+
     // Initial boot
     refreshStatusAndLogs();
     loadPair("demo-shift");
     refreshDiff(DEFAULT_KEY);
     loadRmCycles(true);
+    loadLabStatus();
+    loadCpo2026Status();
     setInterval(refreshStatusAndLogs, 2000);
   </script>
 </body>

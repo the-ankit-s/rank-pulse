@@ -775,16 +775,68 @@ export async function buildStatsSnapshot(
       paperLanguage: String(r.paper_language),
       rawScore: String(r.raw_score),
       normalizedScore:
-        typeof r.normalized_score === "string"
-          ? r.normalized_score
-          : (normByShift[String(r.shift_key)]?.[String(r.raw_score)] ?? null),
+        normByShift[String(r.shift_key)]?.[String(r.raw_score)] ?? null,
     }));
+
+    let sumShiftMeans5 = 0n;
+    for (const sh of shifts) {
+      sumShiftMeans5 += parseDecimal(sh.meanRawScore);
+    }
+    const overallUnweightedShiftAvgRaw =
+      shifts.length > 0
+        ? formatDecimal(
+            divBigIntRoundHalfUp(sumShiftMeans5, BigInt(shifts.length)),
+          )
+        : null;
+    const eligibleShiftCount = shifts.filter(
+      (s) => s.candidateCount >= minShiftSamples,
+    ).length;
+    const totalShiftCount = shifts.length;
+
+    const normOverallAvg = weightedMean(normOverallFreq);
+    const normShiftAverages: Record<string, string> = {};
+    for (const [shift, m] of normByShiftFreq.entries()) {
+      const avg = weightedMean(m);
+      if (avg !== null) normShiftAverages[shift] = avg;
+    }
+    const normCategoryAverages: Record<string, string> = {};
+    for (const [cat, m] of normByCatFreq.entries()) {
+      const avg = weightedMean(m);
+      if (avg !== null) normCategoryAverages[cat] = avg;
+    }
+
+    const primaryFormulaMeta = primaryCfg
+      ? {
+          strategyType: primaryCfg.strategyType,
+          tieRule:
+            primaryCfg.strategyType === "equipercentile" ||
+            primaryCfg.strategyType === "percentile_only"
+              ? (primaryCfg.tieRule ?? "inclusive")
+              : null,
+          percentileDecimals:
+            primaryCfg.strategyType === "equipercentile" ||
+            primaryCfg.strategyType === "percentile_only"
+              ? (primaryCfg.percentileDecimals ?? 7)
+              : null,
+          baseShiftRule:
+            primaryCfg.strategyType === "equipercentile"
+              ? (primaryCfg.baseShiftRule ?? "all_shifts_mean")
+              : null,
+          minSampleCount: minShiftSamples,
+        }
+      : null;
 
     const payload: StatsSnapshotPayload = {
       keyVersion: 1,
       totalVerified: rawCurves.overall.total,
       minShiftSamplesForNorm: minShiftSamples,
       overallAvgRaw: weightedMean(overallFreq),
+      overallUnweightedShiftAvgRaw,
+      eligibleShiftCount,
+      totalShiftCount,
+      normOverallAvg,
+      normShiftAverages,
+      normCategoryAverages,
       shiftAverages,
       shiftCounts,
       categoryAverages,
@@ -798,6 +850,7 @@ export async function buildStatsSnapshot(
       seriousThresholdMarks,
       seriousFallbackUsed,
       primaryFormulaLabel,
+      primaryFormulaMeta,
       secondaryNormSlots,
       rawCurves,
       normByShift,

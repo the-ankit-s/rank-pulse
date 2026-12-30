@@ -1,18 +1,30 @@
 import type { CumulativeCurve } from "@repo/db";
 import {
+  addDecimal,
+  clampDecimal,
   divBigIntRoundHalfUp,
+  divDecimalScaled,
+  type EquipercentileTieRule,
   formatDecimal,
   fromInternalRoundHalfUp,
+  fromInternalWithRounding,
+  INTERNAL_PLACES,
   INTERNAL_SCALE,
   mulDecimalScaled,
   type NormalizationFormulaConfig,
   parseDecimal,
+  roundDecimalScaled,
   SCALE_FACTOR,
   sqrtDecimalScaled,
   subDecimal,
   toInternal,
 } from "@repo/shared";
 import { evaluateSingleStrategyCase } from "../../normalization/strategies/dispatch";
+import {
+  formatPercentileAtPlaces,
+  interpolateShiftScore,
+  type ShiftCurvePoint,
+} from "../../normalization/strategies/equipercentile";
 
 export function computeStrategyBuckets(params: {
   cfg: NormalizationFormulaConfig | null;
@@ -33,7 +45,6 @@ export function computeStrategyBuckets(params: {
   const eligibleEntries = Object.entries(byShiftCurves).filter(
     ([, c]) => c.total >= minShiftSamples,
   );
-  const eligibleCurves = eligibleEntries.map(([, c]) => c);
   const result: Record<string, Record<string, string> | null> = {};
 
   if (cfg?.strategyType === "percentile_only") {
@@ -105,55 +116,180 @@ export function computeStrategyBuckets(params: {
     return result;
   }
 
-  // Equipercentile (SSC all_shifts_mean OR RRB largest_sample/highest_mean/median_mean/custom).
-  let referenceCurves = eligibleCurves;
-  if (
-    cfg?.strategyType === "equipercentile" &&
-    eligibleEntries.length > 0 &&
-    cfg.baseShiftRule !== "all_shifts_mean"
-  ) {
-    if (cfg.baseShiftRule === "largest_sample") {
+  // Equipercentile (single source of truth with runSsc2025Equipercentile).
+  const eqCfg = cfg?.strategyType === "equipercentile" ? cfg : null;
+  const tieRule: EquipercentileTieRule = eqCfg?.tieRule ?? "inclusive";
+  const baseShiftRule = eqCfg?.baseShiftRule ?? "all_shifts_mean";
+  const boundaryClamp = eqCfg?.boundaryClamp ?? true;
+  const mode = eqCfg?.roundingMode ?? "ROUND_HALF_UP";
+  const decimalPlaces = Math.max(0, Math.min(5, eqCfg?.decimalPlaces ?? 5));
+  const floor5 =
+    eqCfg?.scoreFloor != null ? parseDecimal(eqCfg.scoreFloor) : null;
+  const ceiling5 =
+    eqCfg?.scoreCeiling != null ? parseDecimal(eqCfg.scoreCeiling) : null;
+
+  const buildCurvePoints = (curve: CumulativeCurve): ShiftCurvePoint[] => {
+    const n = BigInt(curve.total);
+    if (n === 0n) return [];
+    const parsedScores = getParsedCurveScores(curve);
+    const pts: ShiftCurvePoint[] = [];
+    for (let i = 0; i < curve.scores.length; i++) {
+      const prevC = i === 0 ? 0 : (curve.cumCounts[i - 1] ?? 0);
+      const currC = curve.cumCounts[i] ?? 0;
+      const tieCount = BigInt(currC - prevC);
+      const belowCount = BigInt(prevC);
+      let p10: bigint;
+      if (tieRule === "exclusive") {
+        p10 = divDecimalScaled(
+          belowCount * INTERNAL_SCALE,
+          n * INTERNAL_SCALE,
+          INTERNAL_SCALE,
+        );
+      } else if (tieRule === "midpoint") {
+        p10 = divDecimalScaled(
+          (belowCount * 2n + tieCount) * INTERNAL_SCALE,
+          n * 2n * INTERNAL_SCALE,
+          INTERNAL_SCALE,
+        );
+      } else {
+        // inclusive (SSC June 2025 PDF): P = m / N where m = count(score <= T)
+        p10 = divDecimalScaled(
+          BigInt(currC) * INTERNAL_SCALE,
+          n * INTERNAL_SCALE,
+          INTERNAL_SCALE,
+        );
+      }
+      pts.push({
+        percentile10: p10,
+        score10: toInternal(parsedScores[i] as bigint),
+      });
+    }
+    return pts.sort((a, b) =>
+      a.percentile10 < b.percentile10
+        ? -1
+        : a.percentile10 > b.percentile10
+          ? 1
+          : 0,
+    );
+  };
+
+  const eligiblePointsByShift = new Map<string, ShiftCurvePoint[]>();
+  for (const [shiftKey, curve] of eligibleEntries) {
+    eligiblePointsByShift.set(shiftKey, buildCurvePoints(curve));
+  }
+
+  let anchorShiftKey: string | null = null;
+  let referenceEntries = eligibleEntries;
+  if (eligibleEntries.length > 0 && baseShiftRule !== "all_shifts_mean") {
+    if (baseShiftRule === "largest_sample") {
       const best = [...eligibleEntries].sort(
         (a, b) => b[1].total - a[1].total,
       )[0];
-      if (best) referenceCurves = [best[1]];
-    } else if (cfg.baseShiftRule === "highest_mean") {
+      if (best) {
+        anchorShiftKey = best[0];
+        referenceEntries = [best];
+      }
+    } else if (baseShiftRule === "highest_mean") {
       const best = [...eligibleEntries].sort((a, b) => {
         const am = shiftStatsByKey.get(a[0])?.mean5 ?? 0n;
         const bm = shiftStatsByKey.get(b[0])?.mean5 ?? 0n;
-        return bm > am ? 1 : bm < am ? -1 : 0;
+        return bm > am ? 1 : bm < am ? -1 : a[0].localeCompare(b[0]);
       })[0];
-      if (best) referenceCurves = [best[1]];
-    } else if (cfg.baseShiftRule === "median_mean") {
+      if (best) {
+        anchorShiftKey = best[0];
+        referenceEntries = [best];
+      }
+    } else if (baseShiftRule === "median_mean") {
       const sorted = [...eligibleEntries].sort((a, b) => {
         const am = shiftStatsByKey.get(a[0])?.mean5 ?? 0n;
         const bm = shiftStatsByKey.get(b[0])?.mean5 ?? 0n;
-        return am < bm ? -1 : am > bm ? 1 : 0;
+        return am < bm ? -1 : am > bm ? 1 : a[0].localeCompare(b[0]);
       });
       const mid = sorted[Math.floor(sorted.length / 2)];
-      if (mid) referenceCurves = [mid[1]];
-    } else if (cfg.baseShiftRule === "custom" && cfg.customBaseShiftKey) {
-      const match = eligibleEntries.find(([k]) => k === cfg.customBaseShiftKey);
-      if (match) referenceCurves = [match[1]];
+      if (mid) {
+        anchorShiftKey = mid[0];
+        referenceEntries = [mid];
+      }
+    } else if (
+      baseShiftRule === "custom" &&
+      eqCfg?.customBaseShiftKey &&
+      eligiblePointsByShift.has(eqCfg.customBaseShiftKey)
+    ) {
+      const match = eligibleEntries.find(
+        ([k]) => k === eqCfg.customBaseShiftKey,
+      );
+      if (match) {
+        anchorShiftKey = match[0];
+        referenceEntries = [match];
+      }
     }
   }
 
+  // Multi-shift all_shifts_mean requires at least 2 eligible shifts; 1 shift alone would just echo rawScore.
+  const insufficientShifts =
+    referenceEntries.length === 0 ||
+    (baseShiftRule === "all_shifts_mean" && referenceEntries.length < 2);
+
   for (const [shift, curve] of Object.entries(byShiftCurves)) {
-    if (curve.total < minShiftSamples || referenceCurves.length === 0) {
+    if (curve.total < minShiftSamples || insufficientShifts) {
       result[shift] = null;
       continue;
     }
     const lk: Record<string, string> = {};
-    const ownDen = BigInt(curve.total);
-    const refCount = BigInt(referenceCurves.length);
+    const parsedScores = getParsedCurveScores(curve);
+    const ownPoints =
+      eligiblePointsByShift.get(shift) ?? buildCurvePoints(curve);
+    const refCount = BigInt(referenceEntries.length);
+
     for (let i = 0; i < curve.scores.length; i++) {
       const scoreStr = curve.scores[i] as string;
-      const ownNum = BigInt(curve.cumCounts[i] as number);
-      let sumScaled = 0n;
-      for (const c of referenceCurves) {
-        sumScaled += scoreAtPercentileExact(c, ownNum, ownDen);
+      const raw5 = parsedScores[i] as bigint;
+      const targetP10 = ownPoints[i]?.percentile10 ?? 0n;
+      let result10 = 0n;
+
+      if (anchorShiftKey && baseShiftRule !== "all_shifts_mean") {
+        if (anchorShiftKey === shift) {
+          result10 = toInternal(raw5);
+        } else {
+          const anchorPts = eligiblePointsByShift.get(anchorShiftKey);
+          result10 = anchorPts
+            ? interpolateShiftScore(anchorPts, targetP10, boundaryClamp).score10
+            : toInternal(raw5);
+        }
+      } else {
+        let sum10 = 0n;
+        for (const [refShift] of referenceEntries) {
+          if (refShift === shift) {
+            sum10 = addDecimal(sum10, toInternal(raw5));
+          } else {
+            const refPts = eligiblePointsByShift.get(refShift);
+            if (!refPts) continue;
+            sum10 = addDecimal(
+              sum10,
+              interpolateShiftScore(refPts, targetP10, boundaryClamp).score10,
+            );
+          }
+        }
+        result10 = divDecimalScaled(
+          sum10,
+          refCount * INTERNAL_SCALE,
+          INTERNAL_SCALE,
+        );
       }
-      lk[scoreStr] = formatDecimal(divBigIntRoundHalfUp(sumScaled, refCount));
+
+      const roundedInternal =
+        decimalPlaces < 5
+          ? roundDecimalScaled(result10, INTERNAL_PLACES, decimalPlaces, mode)
+          : result10;
+      let normalized5 = fromInternalWithRounding(roundedInternal, mode);
+      if (floor5 !== null && ceiling5 !== null) {
+        normalized5 = clampDecimal(normalized5, floor5, ceiling5);
+      } else if (floor5 !== null && normalized5 < floor5) {
+        normalized5 = floor5;
+      } else if (ceiling5 !== null && normalized5 > ceiling5) {
+        normalized5 = ceiling5;
+      }
+      lk[scoreStr] = formatDecimal(normalized5);
     }
     result[shift] = lk;
   }
@@ -242,45 +378,66 @@ export function weightedMean(freqMap: Map<string, number>): string | null {
   return formatDecimal(divBigIntRoundHalfUp(sumScaled, totalWeight));
 }
 
-/**
- * Exact fixed-point O(log B) equipercentile lookup using binary search + BigInt cross-multiplication.
- * Zero IEEE-754 drift: target proportion is represented as rational `cumNum / cumDen`.
- */
-function scoreAtPercentileExact(
-  curve: CumulativeCurve,
-  cumNum: bigint,
-  cumDen: bigint,
-): bigint {
-  const n = curve.scores.length;
-  if (n === 0 || curve.total <= 0 || cumDen <= 0n) return 0n;
+export function computeExactScoreCounts(
+  curve: CumulativeCurve | undefined,
+  targetScoreStr: string,
+): { atOrAbove: number; below: number; exact: number; total: number } {
+  if (!curve || curve.total <= 0 || curve.scores.length === 0) {
+    return { atOrAbove: 0, below: 0, exact: 0, total: 0 };
+  }
   const parsedScores = getParsedCurveScores(curve);
-  const targetScaled = BigInt(curve.total) * cumNum;
-
-  // Binary search smallest idx where cumCounts[idx] * cumDen >= targetScaled.
+  const target = parseDecimal(targetScoreStr);
   let lo = 0;
-  let hi = n - 1;
-  let idx = -1;
+  let hi = parsedScores.length - 1;
+  let ltIdx = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (BigInt(curve.cumCounts[mid] as number) * cumDen >= targetScaled) {
-      idx = mid;
-      hi = mid - 1;
-    } else {
+    if ((parsedScores[mid] as bigint) < target) {
+      ltIdx = mid;
       lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
-  if (idx === -1) return parsedScores[n - 1] as bigint;
-  if (idx === 0) return parsedScores[0] as bigint;
+  const below = ltIdx >= 0 ? (curve.cumCounts[ltIdx] ?? 0) : 0;
+  const nextScore = parsedScores[ltIdx + 1];
+  const exact =
+    nextScore === target ? (curve.cumCounts[ltIdx + 1] ?? 0) - below : 0;
+  return {
+    atOrAbove: Math.max(0, curve.total - below),
+    below,
+    exact,
+    total: curve.total,
+  };
+}
 
-  const prevC = BigInt(curve.cumCounts[idx - 1] as number);
-  const currC = BigInt(curve.cumCounts[idx] as number);
-  const prevS = parsedScores[idx - 1] as bigint;
-  const currS = parsedScores[idx] as bigint;
-  if (currC === prevC) return currS;
-
-  const num = (currS - prevS) * (targetScaled - prevC * cumDen);
-  const den = (currC - prevC) * cumDen;
-  return prevS + divBigIntRoundHalfUp(num, den);
+export function computeInclusivePercentileFormatted(
+  curve: CumulativeCurve | undefined,
+  targetScoreStr: string,
+  places: 5 | 7 = 7,
+): string | null {
+  if (!curve || curve.total <= 0 || curve.scores.length === 0) return null;
+  const parsedScores = getParsedCurveScores(curve);
+  const target = parseDecimal(targetScoreStr);
+  let lo = 0;
+  let hi = parsedScores.length - 1;
+  let foundIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((parsedScores[mid] as bigint) <= target) {
+      foundIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const atOrBelow = foundIdx >= 0 ? (curve.cumCounts[foundIdx] ?? 0) : 0;
+  const p10 = divDecimalScaled(
+    BigInt(atOrBelow) * INTERNAL_SCALE,
+    BigInt(curve.total) * INTERNAL_SCALE,
+    INTERNAL_SCALE,
+  );
+  return formatPercentileAtPlaces(p10, places, "ROUND_HALF_UP");
 }
 
 export function addToFreq(

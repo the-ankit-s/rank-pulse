@@ -40,11 +40,25 @@ export interface SecondaryNormSlot {
   byShift: Record<string, Record<string, string> | null>;
 }
 
+export interface PrimaryFormulaMeta {
+  strategyType: string;
+  tieRule: string | null;
+  percentileDecimals: number | null;
+  baseShiftRule: string | null;
+  minSampleCount: number;
+}
+
 export interface StatsSnapshotPayload {
   keyVersion: number;
   totalVerified: number;
   minShiftSamplesForNorm: number;
   overallAvgRaw: string | null;
+  overallUnweightedShiftAvgRaw?: string | null;
+  eligibleShiftCount?: number;
+  totalShiftCount?: number;
+  normOverallAvg?: string | null;
+  normShiftAverages?: Record<string, string>;
+  normCategoryAverages?: Record<string, string>;
   shiftAverages: Record<string, string>;
   shiftCounts: Record<string, number>;
   categoryAverages: Record<string, string>;
@@ -58,6 +72,7 @@ export interface StatsSnapshotPayload {
   seriousThresholdMarks?: string;
   seriousFallbackUsed?: boolean;
   primaryFormulaLabel?: string | null;
+  primaryFormulaMeta?: PrimaryFormulaMeta | null;
   secondaryNormSlots?: SecondaryNormSlot[];
   /** Raw cumulative curves for O(log N) binary-search ranks. */
   rawCurves: {

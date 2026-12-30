@@ -757,10 +757,14 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               overallRank={ranks.overall}
               normalizedScore={submission.normalizedScore}
               primaryFormulaLabel={submission.primaryFormulaLabel}
+              primaryFormulaMeta={data.primaryFormulaMeta}
               secondaryNormalizedScores={submission.secondaryNormalizedScores}
               normalizedRanks={data.normalizedRanks}
               minShiftSamplesForNorm={data.minShiftSamplesForNorm}
               shiftSampleCount={data.shiftSampleCount}
+              eligibleShiftCount={data.eligibleShiftCount}
+              totalShiftCount={data.totalShiftCount}
+              userShiftPercentileInclusive={data.userShiftPercentileInclusive}
               cutoffBand={cutoffBand}
               overallAvg={averages.all.avg}
               normScheduleSummary={data.normScheduleSummary}
@@ -827,6 +831,7 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
           averages={averages}
           category={submission.verticalCategory}
           shiftKey={submission.shiftKey}
+          minSampleThreshold={data.minShiftSamplesForNorm ?? 30}
         />
 
         {/* Row 3: Subject Breakdown (7) + Your Edge vs. Average (5) */}
@@ -883,6 +888,21 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
               stepSize={data.histogram.stepSize}
               totalCandidates={activeHistogram.totalCandidates}
               userScore={activeScore}
+              exactMeanScore={
+                histCategory === "ALL" && histGender === "ALL"
+                  ? averages.all.avg
+                  : histCategory !== "ALL" && histGender === "ALL"
+                    ? (data.categoryStats?.find(
+                        (c) => c.category === histCategory,
+                      )?.avgRawScore ?? null)
+                    : histCategory === "ALL" && histGender !== "ALL"
+                      ? (data.genderStats?.find((g) => g.gender === histGender)
+                          ?.avgRawScore ?? null)
+                      : null
+              }
+              exactOverallAtOrAbove={data.exactOverallAtOrAbove}
+              exactOverallBelow={data.exactOverallBelow}
+              exactOverallBand={data.exactOverallBand}
               activeCategory={histCategory}
               activeGender={histGender}
               snapshotBuiltAt={data.snapshotBuiltAt}
@@ -913,6 +933,13 @@ export function ScorecardView({ scorecardId }: { scorecardId?: string }) {
                   shifts={data.shifts}
                   userShiftKey={submission.shiftKey}
                   overallAvgRaw={averages.all.avg}
+                  overallUnweightedShiftAvgRaw={
+                    data.overallUnweightedShiftAvgRaw
+                  }
+                  eligibleShiftCount={data.eligibleShiftCount}
+                  totalShiftCount={data.totalShiftCount}
+                  minShiftSamplesForNorm={data.minShiftSamplesForNorm}
+                  primaryFormulaMeta={data.primaryFormulaMeta}
                   categoryStats={data.categoryStats}
                   userCategory={submission.verticalCategory}
                   genderStats={data.genderStats}

@@ -492,10 +492,14 @@ export function NormalisedGaugeBentoCard({
   overallRank,
   normalizedScore,
   primaryFormulaLabel,
+  primaryFormulaMeta,
   secondaryNormalizedScores,
   normalizedRanks,
   minShiftSamplesForNorm,
   shiftSampleCount,
+  eligibleShiftCount,
+  totalShiftCount,
+  userShiftPercentileInclusive,
   cutoffBand,
   overallAvg,
   normScheduleSummary,
@@ -506,6 +510,13 @@ export function NormalisedGaugeBentoCard({
   overallRank: { rank: number; total: number; percentile: string };
   normalizedScore: string | null;
   primaryFormulaLabel?: string;
+  primaryFormulaMeta?: {
+    strategyType: string;
+    tieRule: string | null;
+    percentileDecimals: number | null;
+    baseShiftRule: string | null;
+    minSampleCount: number;
+  } | null;
   secondaryNormalizedScores?: {
     slot: "SECONDARY_1" | "SECONDARY_2";
     label: string;
@@ -515,6 +526,9 @@ export function NormalisedGaugeBentoCard({
   normalizedRanks?: LiveScorecardRankSet;
   minShiftSamplesForNorm?: number;
   shiftSampleCount?: number;
+  eligibleShiftCount?: number;
+  totalShiftCount?: number;
+  userShiftPercentileInclusive?: string | null;
   cutoffBand: CategoryCutoffBand | null;
   overallAvg: string | null;
   normScheduleSummary?: string;
@@ -632,6 +646,18 @@ export function NormalisedGaugeBentoCard({
                 +{Number(score.bonusMarks).toFixed(2)}
               </strong>
             </p>
+            {primaryFormulaMeta?.strategyType === "equipercentile" && (
+              <p className="mt-1 text-[10.5px] text-muted-foreground">
+                {primaryFormulaMeta.baseShiftRule === "all_shifts_mean"
+                  ? "Equal shift weight"
+                  : primaryFormulaMeta.baseShiftRule?.replaceAll("_", " ")}{" "}
+                ·{" "}
+                {primaryFormulaMeta.tieRule === "inclusive"
+                  ? "Inclusive P = m/N"
+                  : `${primaryFormulaMeta.tieRule ?? "inclusive"} ties`}{" "}
+                ({primaryFormulaMeta.percentileDecimals ?? 7}dp)
+              </p>
+            )}
           </div>
 
           {normalizedRanks ? (
@@ -668,12 +694,26 @@ export function NormalisedGaugeBentoCard({
               </div>
             </div>
           ) : (
-            <div className="rounded-lg border border-border bg-surface-muted/50 px-3 py-2 text-[11px] text-muted-foreground tabular-nums">
-              {minShiftSamplesForNorm && minShiftSamplesForNorm > 0
-                ? `Needs ${minShiftSamplesForNorm}+ verified candidates in your shift (${shiftSampleCount ?? 0}/${minShiftSamplesForNorm}).`
-                : normScheduleSummary
-                  ? `Auto-updates: ${normScheduleSummary}`
-                  : "Normalised ranks publish automatically when ready."}
+            <div className="space-y-1 rounded-lg border border-border bg-surface-muted/50 px-3 py-2 text-[11px] text-muted-foreground tabular-nums">
+              <p>
+                {minShiftSamplesForNorm && minShiftSamplesForNorm > 0
+                  ? totalShiftCount && totalShiftCount > 0
+                    ? `${eligibleShiftCount ?? 0} of ${totalShiftCount} shifts ready (${minShiftSamplesForNorm}+ needed per shift) · Your shift: ${shiftSampleCount ?? 0}/${minShiftSamplesForNorm}.`
+                    : `Needs ${minShiftSamplesForNorm}+ verified candidates in your shift (${shiftSampleCount ?? 0}/${minShiftSamplesForNorm}).`
+                  : normScheduleSummary
+                    ? `Auto-updates: ${normScheduleSummary}`
+                    : "Normalised ranks publish automatically when ready."}
+              </p>
+              {userShiftPercentileInclusive &&
+                primaryFormulaMeta?.strategyType === "equipercentile" && (
+                  <p className="text-[10.5px]">
+                    Provisional shift P ={" "}
+                    <strong className="font-mono text-foreground">
+                      {userShiftPercentileInclusive}
+                    </strong>{" "}
+                    (needs 2+ eligible shifts)
+                  </p>
+                )}
             </div>
           )}
         </div>
@@ -854,6 +894,7 @@ export function RankBreakdownBentoRow({
   averages,
   category,
   shiftKey,
+  minSampleThreshold = 30,
 }: {
   ranks: LiveScorecardRankSet;
   normalizedRanks?: LiveScorecardRankSet;
@@ -864,21 +905,22 @@ export function RankBreakdownBentoRow({
   };
   category: VerticalCategory;
   shiftKey: string;
+  minSampleThreshold?: number;
 }) {
+  const formatTopPill = (r: { rank: number; total: number }) =>
+    r.total > 0 ? `Top ${((r.rank / r.total) * 100).toFixed(2)}%` : "—";
+
   const cards = [
     {
       title: "Overall raw rank",
       rank: ranks.overall,
       genderRank: ranks.overallGender,
-      pill:
-        ranks.overall.total > 0
-          ? `Top ${((ranks.overall.rank / ranks.overall.total) * 100).toFixed(2)}%`
-          : "—",
+      pill: formatTopPill(ranks.overall),
       pillVariant: "safe" as const,
       barClass: "bg-success",
       subLeft:
         ranks.overall.total > 0
-          ? `Ahead of ${Math.max(0, ranks.overall.total - ranks.overall.rank).toLocaleString()} students`
+          ? `${Number(ranks.overall.percentile).toFixed(2)}%ile · ahead of ${Math.max(0, ranks.overall.total - ranks.overall.rank).toLocaleString()}`
           : "No verified cohort yet",
       delta: averages.all.delta,
     },
@@ -886,67 +928,96 @@ export function RankBreakdownBentoRow({
       title: "Your shift rank",
       rank: ranks.shift,
       genderRank: ranks.shiftGender,
-      pill:
-        ranks.shift.total > 0
-          ? `${Number(ranks.shift.percentile).toFixed(2)}%ile`
-          : "—",
+      pill: formatTopPill(ranks.shift),
       pillVariant: "info" as const,
       barClass: "bg-accent",
-      subLeft: formatShiftPretty(shiftKey),
+      subLeft:
+        ranks.shift.total > 0
+          ? `${Number(ranks.shift.percentile).toFixed(2)}%ile · ${formatShiftPretty(shiftKey)}`
+          : formatShiftPretty(shiftKey),
       delta: averages.shift.delta,
     },
     {
       title: `${category} category rank`,
       rank: ranks.category,
       genderRank: ranks.categoryGender,
-      pill:
-        ranks.category.total > 0
-          ? `Top ${((ranks.category.rank / ranks.category.total) * 100).toFixed(2)}%`
-          : "—",
+      pill: formatTopPill(ranks.category),
       pillVariant: "safe" as const,
       barClass: "bg-success",
       subLeft:
-        normalizedRanks && normalizedRanks.category.total > 0
-          ? `Norm. rank: ${normalizedRanks.category.rank.toLocaleString()} / ${normalizedRanks.category.total.toLocaleString()}`
+        ranks.category.total > 0
+          ? normalizedRanks && normalizedRanks.category.total > 0
+            ? `${Number(ranks.category.percentile).toFixed(2)}%ile · Norm. #${normalizedRanks.category.rank.toLocaleString()}`
+            : `${Number(ranks.category.percentile).toFixed(2)}%ile · ${category} standing`
           : `${category} raw standing`,
       delta: averages.category.delta,
     },
   ];
 
   return (
-    <div className="grid gap-3 md:grid-cols-3 md:gap-4">
-      {cards.map((card) => {
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 lg:gap-4">
+      {cards.map((card, idx) => {
         const pctWidth =
           card.rank.total > 0
             ? Math.max(4, Math.min(100, Number(card.rank.percentile) || 0))
             : 0;
         const deltaNum = card.delta !== null ? Number(card.delta) : null;
+        const isLowSample =
+          card.rank.total > 0 && card.rank.total < minSampleThreshold;
         return (
           <section
             key={card.title}
-            className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface p-4 shadow-xs"
+            className={cn(
+              "flex flex-col justify-between gap-2.5 rounded-2xl border border-border bg-surface p-3.5 shadow-xs sm:gap-3 sm:p-4",
+              idx === 2 && "sm:col-span-2 lg:col-span-1",
+            )}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                {card.title}
-              </span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-foreground">
+                  {card.title}
+                </span>
+                {isLowSample && (
+                  <span
+                    title={`Only ${card.rank.total} verified candidate(s); ${minSampleThreshold}+ recommended for stable percentiles`}
+                    className="shrink-0 rounded-full bg-warning-soft px-1.5 py-0.5 text-[9.5px] font-semibold text-warning-foreground"
+                  >
+                    Low sample
+                  </span>
+                )}
+              </div>
               <Badge
                 variant={card.pillVariant}
-                className="text-[10px] tabular-nums"
+                className="shrink-0 text-[10px] tabular-nums"
               >
                 {card.pill}
               </Badge>
             </div>
 
             <div>
-              <p className="font-mono text-2xl font-extrabold tracking-tight text-foreground tabular-nums">
-                {card.rank.total > 0 ? card.rank.rank.toLocaleString() : "—"}
-                <span className="ml-1 text-xs font-normal text-muted-foreground">
-                  / {card.rank.total.toLocaleString()}
-                </span>
-              </p>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="font-mono text-xl font-extrabold tracking-tight text-foreground tabular-nums sm:text-2xl">
+                  {card.rank.total > 0 ? card.rank.rank.toLocaleString() : "—"}
+                  <span className="ml-1 text-xs font-normal text-muted-foreground">
+                    / {card.rank.total.toLocaleString()}
+                  </span>
+                </p>
+                {deltaNum !== null && (
+                  <span
+                    className={cn(
+                      "shrink-0 font-mono text-[11px] font-semibold tabular-nums sm:hidden",
+                      deltaNum >= 0
+                        ? "text-success-foreground"
+                        : "text-danger-foreground",
+                    )}
+                  >
+                    {deltaNum >= 0 ? "+" : ""}
+                    {deltaNum.toFixed(2)} vs avg
+                  </span>
+                )}
+              </div>
 
-              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-surface-hover">
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-hover sm:mt-2.5">
                 <motion.div
                   className={cn("h-full rounded-full", card.barClass)}
                   initial={{ width: 0 }}
@@ -955,14 +1026,14 @@ export function RankBreakdownBentoRow({
                 />
               </div>
 
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                <span className="truncate text-muted-foreground">
+              <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+                <span className="min-w-0 truncate text-muted-foreground">
                   {card.subLeft}
                 </span>
                 {deltaNum !== null && (
                   <span
                     className={cn(
-                      "shrink-0 font-semibold",
+                      "hidden shrink-0 font-mono font-semibold sm:inline",
                       deltaNum >= 0
                         ? "text-success-foreground"
                         : "text-danger-foreground",
@@ -975,7 +1046,7 @@ export function RankBreakdownBentoRow({
               </div>
             </div>
 
-            <div className="flex items-center justify-between border-t border-border/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
               <span>
                 Gender rank:{" "}
                 <strong className="font-mono text-foreground">
