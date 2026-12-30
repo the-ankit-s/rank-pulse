@@ -16,6 +16,7 @@ export * from "./normalization-formulas";
 export * from "./objection-reviews";
 export * from "./parser-profiles";
 export * from "./post-vacancies";
+export * from "./private-html-captures";
 export * from "./profile-change-requests";
 export * from "./quarantine";
 export * from "./responses";

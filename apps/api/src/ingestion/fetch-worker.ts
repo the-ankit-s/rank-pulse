@@ -2412,6 +2412,109 @@ async function releaseOwnedWorkerLocks(): Promise<number> {
   }
 }
 
+/**
+ * Serverless-safe single-pass fetch queue drainer (used by POST /api/internal/cron/*).
+ * Claims and awaits up to `maxJobs` queued jobs within `timeBudgetMs`, releasing any
+ * owned locks on exit so ephemeral hosts (e.g. AWS Amplify SSR) never strand rows.
+ */
+export async function runFetchWorkerDrainBatch(options?: {
+  maxJobs?: number;
+  timeBudgetMs?: number;
+}): Promise<{
+  enabled: boolean;
+  processed: number;
+  completed: number;
+  requeued: number;
+  failed: number;
+  timedOut: boolean;
+}> {
+  const maxJobs = Math.min(25, Math.max(1, options?.maxJobs ?? 8));
+  const timeBudgetMs = Math.min(
+    55_000,
+    Math.max(1_000, options?.timeBudgetMs ?? 30_000),
+  );
+  const deadlineMs = Date.now() + timeBudgetMs;
+
+  recordWorkerHeartbeat();
+  const db = getDb();
+  if (!db) {
+    return {
+      enabled: false,
+      processed: 0,
+      completed: 0,
+      requeued: 0,
+      failed: 0,
+      timedOut: false,
+    };
+  }
+
+  const runtimeSettings = await getRuntimeSettings();
+  applyRuntimeHostConfig(hostController, runtimeSettings);
+  await recoverStaleLocks(runtimeSettings.staleLockMs);
+
+  if (!runtimeSettings.fetchWorkerEnabled) {
+    return {
+      enabled: false,
+      processed: 0,
+      completed: 0,
+      requeued: 0,
+      failed: 0,
+      timedOut: false,
+    };
+  }
+
+  let processed = 0;
+  let completed = 0;
+  let requeued = 0;
+  let failed = 0;
+  let timedOut = false;
+
+  try {
+    const hostRows = await db.execute(sql`
+      SELECT DISTINCT target_host
+      FROM fetch_jobs
+      WHERE status IN ('QUEUED', 'REQUEUED')
+        AND next_run_at <= NOW()
+    `);
+    const hosts = (Array.from(hostRows) as Array<{ target_host: string }>).map(
+      (r) => r.target_host,
+    );
+
+    for (const host of hosts) {
+      while (processed < maxJobs) {
+        if (Date.now() >= deadlineMs) {
+          timedOut = true;
+          break;
+        }
+        if (!hostController.tryAcquire(host)) break;
+        const job = await claimNextJobForHost(host);
+        if (!job) {
+          hostController.releaseUnused(host);
+          break;
+        }
+        processed++;
+        inFlightJobIds.add(job.id);
+        try {
+          const outcome = await processSingleFetchJob(job);
+          if (outcome === "completed") completed++;
+          else if (outcome === "requeued") requeued++;
+          else failed++;
+        } catch (err) {
+          failed++;
+          logger.error({ err, jobId: job.id }, "Cron fetch job error");
+        } finally {
+          inFlightJobIds.delete(job.id);
+        }
+      }
+      if (processed >= maxJobs || timedOut) break;
+    }
+  } finally {
+    await releaseOwnedWorkerLocks();
+  }
+
+  return { enabled: true, processed, completed, requeued, failed, timedOut };
+}
+
 export function startFetchWorker(): (drainTimeoutMs?: number) => Promise<void> {
   if (!env.FETCH_WORKER_ENABLED || !getDb()) {
     logger.info("Polite SSC fetch worker disabled (no DB or env flag)");

@@ -8,10 +8,23 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3001),
     CORS_ORIGIN: z.url().default("http://localhost:3000"),
     DATABASE_URL: z.url().optional(),
+    /** Maximum Postgres connections per process (use 2 for serverless hosts like AWS Amplify SSR). */
+    DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
     REDIS_URL: z.url().optional(),
     BETTER_AUTH_SECRET: z.string().min(32).optional(),
     BETTER_AUTH_URL: z.url().default("http://localhost:3001"),
+    /** Optional shared cookie domain (e.g. ".rankpulse.in") when web and API live on sibling subdomains. */
+    COOKIE_DOMAIN: z.string().min(1).optional(),
+    /** Enable SameSite=None; Secure cookies when web and API live on different root domains. */
+    CROSS_SITE_COOKIES: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((val) => val === "true"),
     CAPTURE_ENCRYPTION_KEY: z.string().min(1).optional(),
+    /** Private HTML capture backend: "fs" (local/persistent volume) or "db" (gzip+AES in Postgres for serverless). */
+    CAPTURE_STORAGE_MODE: z.enum(["fs", "db"]).default("fs"),
+    /** Bearer token guarding POST /api/internal/cron/* (returns 503 when unset so endpoints fail closed). */
+    CRON_SECRET: z.string().min(24).optional(),
     /** Server-secret HMAC key used to compute non-guessable candidate_key from roll numbers. */
     CANDIDATE_HMAC_SECRET: z.string().min(16).optional(),
     /** Minimum verified submissions in a shift before displaying normalized scores (default 500). */

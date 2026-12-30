@@ -32,6 +32,7 @@ import { adminObjectionsRouter } from "./routes/admin-objections";
 import { adminOperationsRouter } from "./routes/admin-operations";
 import { adminParserRouter } from "./routes/admin-parser";
 import { analyticsRouter } from "./routes/analytics";
+import { internalCronRouter } from "./routes/internal-cron";
 import { publicRouter } from "./routes/public";
 import { submissionsRouter } from "./routes/submissions";
 
@@ -122,6 +123,10 @@ const app = new Hono()
     }),
   )
   .use("/api/*", async (c, next) => {
+    // Bearer-token cron endpoints have their own secret check and run off-request from GitHub Actions.
+    if (c.req.path.startsWith("/api/internal/cron/")) {
+      return next();
+    }
     // Cached read-only exam catalog serves Next.js SSR from a shared IP; give it its own generous bucket.
     if (
       c.req.method === "GET" &&
@@ -153,7 +158,21 @@ const app = new Hono()
       timestamp: new Date().toISOString(),
     })),
   )
+  .get(
+    "/api/health",
+    defineHandler({ response: healthResponseSchema })(() => ({
+      status: "ok" as const,
+      runtime: getRuntimeKey(),
+      timestamp: new Date().toISOString(),
+    })),
+  )
   .get("/health/ready", async (c) => {
+    const snap = await computeReadinessSnapshot();
+    const httpStatus =
+      snap.status === "draining" || snap.status === "unhealthy" ? 503 : 200;
+    return c.json(snap, httpStatus);
+  })
+  .get("/api/health/ready", async (c) => {
     const snap = await computeReadinessSnapshot();
     const httpStatus =
       snap.status === "draining" || snap.status === "unhealthy" ? 503 : 200;
@@ -175,6 +194,7 @@ const app = new Hono()
       }),
   )
   .route("/api/public", publicRouter)
+  .route("/api/internal/cron", internalCronRouter)
   .route("/api/submissions", submissionsRouter)
   .route("/api/analytics", analyticsRouter)
   .route("/api/admin/exam-cycles", adminExamCyclesRouter)

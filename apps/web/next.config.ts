@@ -1,7 +1,15 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@repo/shared"],
+  transpilePackages: ["@repo/shared", "@repo/db", "@repo/api"],
+  serverExternalPackages: [
+    "postgres",
+    "ioredis",
+    "pino",
+    "pino-pretty",
+    "cheerio",
+    "unstorage",
+  ],
   allowedDevOrigins: ["localhost", "127.0.0.1", "192.168.31.235"],
   async headers() {
     return [

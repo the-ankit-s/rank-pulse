@@ -3,7 +3,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAccessControl } from "better-auth/plugins/access";
 import { admin } from "better-auth/plugins/admin";
 import { env } from "../env";
-import { createDb, schema } from "./db";
+import { getDb, schema } from "./db";
 import { getActiveAllowedOriginsSync } from "./runtime-settings";
 
 const statement = {
@@ -51,7 +51,12 @@ export const rbacRoles = {
 function createAuthInstance() {
   if (!env.DATABASE_URL) return null;
 
-  const { db } = createDb(env.DATABASE_URL);
+  const db = getDb();
+  if (!db) return null;
+
+  const hasCookieDomain = Boolean(env.COOKIE_DOMAIN);
+  const useCrossSite = env.CROSS_SITE_COOKIES;
+
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET ?? "dev-only-change-me-32-character-secret",
@@ -68,6 +73,29 @@ function createAuthInstance() {
       expiresIn: 60 * 60 * 8,
       updateAge: 60 * 30,
     },
+    ...(hasCookieDomain || useCrossSite
+      ? {
+          advanced: {
+            ...(hasCookieDomain
+              ? {
+                  crossSubDomainCookies: {
+                    enabled: true,
+                    domain: env.COOKIE_DOMAIN,
+                  },
+                }
+              : {}),
+            ...(useCrossSite
+              ? {
+                  defaultCookieAttributes: {
+                    sameSite: "none" as const,
+                    secure: true,
+                    httpOnly: true,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
     plugins: [
       admin({
         ac,

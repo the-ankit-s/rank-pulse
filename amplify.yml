@@ -1,0 +1,25 @@
+version: 1
+applications:
+  - appRoot: apps/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - nvm install 22 && nvm use 22
+            - corepack enable
+            - corepack prepare pnpm@11.11.0 --activate
+            - cd ../.. && pnpm install --frozen-lockfile
+        build:
+          commands:
+            # Expose Amplify Console server-side secrets to Next.js SSR runtime without committing .env files.
+            - rm -f .env.production
+            - env | grep -E '^(DATABASE_URL|DB_POOL_MAX|REDIS_URL|BETTER_AUTH_|COOKIE_DOMAIN|CROSS_SITE_COOKIES|CAPTURE_|CRON_SECRET|CANDIDATE_HMAC_SECRET|CORS_ORIGIN|NEXT_PUBLIC_|LOG_|ALERT_|FETCH_|MIN_SHIFT_|AGGREGATOR_)' >> .env.production || true
+            - pnpm --filter @repo/web build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - "**/*"
+      cache:
+        paths:
+          - ../../.pnpm-store/**/*
+          - .next/cache/**/*
