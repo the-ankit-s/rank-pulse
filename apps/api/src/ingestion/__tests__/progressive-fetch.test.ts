@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { buildStatusMessage, computeSiblingConcurrency } from "./fetch-worker";
+import {
+  buildStatusMessage,
+  computeSiblingConcurrency,
+} from "../worker/progress";
 
 describe("progressive section messaging & sibling concurrency", () => {
   it("explains clearly when PART-A alone is loaded without candidate metadata yet", () => {

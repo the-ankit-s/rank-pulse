@@ -7,7 +7,7 @@ import type {
   VariantRouteDiagnostic,
 } from "@repo/shared";
 import { load } from "cheerio";
-import { isHostAllowed } from "../ingestion/ssrf";
+import { isHostAllowed } from "../ingestion/fetch/ssrf";
 import { querySelectorEntry, roundMs } from "./selectors/query";
 import { dispatchTraceStrategy } from "./strategies/registry";
 import type { StrategyContext } from "./strategies/types";

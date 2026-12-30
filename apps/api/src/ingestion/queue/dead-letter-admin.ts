@@ -1,5 +1,4 @@
 import type {
-  AdminRole,
   DeadLetterJobRow,
   DeadLetterListResponse,
   DlqBulkReplayInput,
@@ -19,18 +18,15 @@ import {
   or,
   schema,
   sql,
-} from "../lib/infra/db";
-import { logger } from "../logger";
+} from "../../lib/infra/db";
+import { logger } from "../../logger";
 
 type DbOrTx = Pick<
   NonNullable<ReturnType<typeof getDb>>,
   "select" | "insert" | "update" | "delete" | "execute"
 >;
 
-interface ActorInfo {
-  id: string;
-  role: AdminRole;
-}
+import type { ActorInfo } from "./types";
 
 const BULK_REPLAY_CAP = 200;
 

@@ -4,7 +4,7 @@ import {
   dlqDiscardInputSchema,
   dlqJobsQuerySchema,
 } from "@repo/shared";
-import { classifyDlqFailureCategory } from "./dead-letter-admin";
+import { classifyDlqFailureCategory } from "../queue/dead-letter-admin";
 
 describe("DLQ contracts & failure classification", () => {
   it("classifies terminal error codes accurately", () => {

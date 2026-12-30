@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { fetchResponseSheetSafely } from "./fetcher";
+import { fetchResponseSheetSafely } from "../fetch/fetcher";
 import {
   isBlockedIp,
   isHostAllowed,
   SsrfBlockedError,
   validateOutboundUrl,
-} from "./ssrf";
+} from "../fetch/ssrf";
 
 const publicDns = async () => ["93.184.216.34"];
 

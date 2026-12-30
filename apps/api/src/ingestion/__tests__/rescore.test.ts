@@ -7,7 +7,7 @@ import type {
 import {
   computeFinalKeyImpactPreview,
   evaluateSubmissionAgainstFinalKey,
-} from "./rescore";
+} from "../keys/rescore";
 
 function makeQuestion(
   questionId: string,

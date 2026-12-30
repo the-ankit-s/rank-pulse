@@ -12,8 +12,10 @@ import {
   listDeadLetterJobs,
   replayDeadLetterJob,
   resolveDeadLetterJob,
-} from "../../../ingestion/dead-letter-admin";
-import { wakeFetchWorker } from "../../../ingestion/fetch-worker";
+} from "../../../ingestion/queue/dead-letter-admin";
+import {
+  wakeFetchWorker,
+} from "../../../ingestion/worker/runner";
 import {
   type AuthVariables,
   getAuthUser,

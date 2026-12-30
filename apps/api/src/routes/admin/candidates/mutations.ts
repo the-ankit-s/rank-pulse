@@ -6,7 +6,7 @@ import {
   parseDecimal,
 } from "@repo/shared";
 import { env } from "../../../env";
-import { scoreParsedQuestions } from "../../../ingestion/scoring";
+import { scoreParsedQuestions } from "../../../ingestion/scoring/scoring";
 import { readUnstrippedCapture, sha256Hex } from "../../../lib/storage/capture-storage";
 import { and, desc, eq, getDb, inArray, schema } from "../../../lib/infra/db";
 import { parseMultiPartResponseSheets } from "../../../parser";

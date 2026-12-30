@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import type { ParsedQuestion } from "@repo/shared";
-import { diffQuestionKeys, evaluateShiftKeyConsensus } from "./auto-key-sync";
+import {
+  diffQuestionKeys,
+  evaluateShiftKeyConsensus,
+} from "../keys/auto-key-sync";
 
 function mkQ(
   questionId: string,

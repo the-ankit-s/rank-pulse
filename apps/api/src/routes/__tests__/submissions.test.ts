@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ParserProfileConfig } from "@repo/shared";
 import { app } from "../../app";
-import { MAX_HTML_BYTES } from "../../ingestion/fetcher";
+import { MAX_HTML_BYTES } from "../../ingestion/fetch/fetcher";
 import {
   hashPasswordArgon2id,
   verifyPasswordArgon2id,

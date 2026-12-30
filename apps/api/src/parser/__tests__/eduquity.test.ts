@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { evaluateQuarantine } from "../../ingestion/quarantine";
-import { scoreParsedQuestions } from "../../ingestion/scoring";
+import { evaluateQuarantine } from "../../ingestion/scoring/quarantine";
+import { scoreParsedQuestions } from "../../ingestion/scoring/scoring";
 import {
   extractMultiPartLinks,
   parseMultiPartResponseSheets,

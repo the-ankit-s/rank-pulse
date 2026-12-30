@@ -7,13 +7,13 @@ import type { ParserProfileConfig } from "@repo/shared";
 import {
   readUnstrippedCapture,
   storeUnstrippedCapture,
-} from "../lib/storage/capture-storage";
+} from "../../lib/storage/capture-storage";
 import {
   recordParseAttempt,
   resetMemoryFailureWindows,
-} from "./failure-tracker";
-import { evaluateQuarantine } from "./quarantine";
-import { calculateGenericScore } from "./scoring";
+} from "../scoring/failure-tracker";
+import { evaluateQuarantine } from "../scoring/quarantine";
+import { calculateGenericScore } from "../scoring/scoring";
 
 const MIN_PROFILE: ParserProfileConfig = {
   schemaVersion: 1,

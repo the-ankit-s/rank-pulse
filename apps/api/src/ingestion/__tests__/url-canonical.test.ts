@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { canonicalizeSheetUrl } from "./url-canonical";
+import { canonicalizeSheetUrl } from "../fetch/url-canonical";
 
 describe("canonicalizeSheetUrl", () => {
   it("normalizes scheme, host, default port, fragment, and query order while preserving enckey case", () => {

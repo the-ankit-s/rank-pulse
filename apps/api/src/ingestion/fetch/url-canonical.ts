@@ -1,4 +1,4 @@
-import { sha256Hex } from "../lib/storage/capture-storage";
+import { sha256Hex } from "../../lib/storage/capture-storage";
 
 export interface CanonicalSheetUrl {
   canonicalUrl: string;

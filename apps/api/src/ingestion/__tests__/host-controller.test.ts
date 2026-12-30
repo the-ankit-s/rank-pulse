@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { HostController } from "./host-controller";
+import { HostController } from "../fetch/host-controller";
 
 describe("HostController AIMD adaptive concurrency & circuit breaker", () => {
   const host = "sscexams.cbexams.com";

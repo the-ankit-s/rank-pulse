@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ParserProfileConfig } from "@repo/shared";
-import { fetchResponseSheetSafely } from "../../ingestion/fetcher";
-import { SsrfBlockedError } from "../../ingestion/ssrf";
+import { fetchResponseSheetSafely } from "../../ingestion/fetch/fetcher";
+import { SsrfBlockedError } from "../../ingestion/fetch/ssrf";
 import { parseResponseSheetHtml } from "../core/multi-part";
 import { ParseFailureError } from "../errors";
 import {

@@ -7,8 +7,10 @@ import type {
   VerticalCategory,
 } from "@repo/shared";
 import { env } from "../../env";
-import { recordParseAttempt } from "../../ingestion/failure-tracker";
-import { persistParsedSubmission } from "../../ingestion/fetch-worker";
+import { recordParseAttempt } from "../../ingestion/scoring/failure-tracker";
+import {
+  persistParsedSubmission,
+} from "../../ingestion/worker/persist";
 import { sha256Hex, storeUnstrippedCapture } from "../../lib/storage/capture-storage";
 import { getDb, schema } from "../../lib/infra/db";
 import { hashPasswordArgon2id } from "../../lib/security/password";

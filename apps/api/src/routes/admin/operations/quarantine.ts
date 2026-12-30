@@ -12,7 +12,7 @@ import { env } from "../../../env";
 import {
   formatDecisionNote,
   retryParseQuarantineRecord,
-} from "../../../ingestion/retry-parse";
+} from "../../../ingestion/scoring/retry-parse";
 import { readUnstrippedCapture } from "../../../lib/storage/capture-storage";
 import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/infra/db";
 import {

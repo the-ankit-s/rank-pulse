@@ -4,7 +4,9 @@ import { runStatsAggregatorTick } from "../../analytics/aggregator";
 import { runLatestExamsMaintenancePass } from "../../discovery/latest-exams-service";
 import { runExamDiscoveryScan } from "../../discovery/scheduler";
 import { env } from "../../env";
-import { runFetchWorkerDrainBatch } from "../../ingestion/fetch-worker";
+import {
+  runFetchWorkerDrainBatch,
+} from "../../ingestion/worker/runner";
 import { logger } from "../../logger";
 
 function verifyBearerSecret(

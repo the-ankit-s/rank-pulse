@@ -7,7 +7,7 @@ import {
 import {
   DECISION_REASON_LABELS,
   formatDecisionNote,
-} from "../../ingestion/retry-parse";
+} from "../../ingestion/scoring/retry-parse";
 
 describe("Quarantine HTML preview sanitizer", () => {
   it("strips scripts, iframes, objects, embeds, forms, event handlers, and dangerous URIs", () => {

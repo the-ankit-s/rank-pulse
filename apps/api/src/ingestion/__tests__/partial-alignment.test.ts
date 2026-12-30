@@ -4,7 +4,7 @@ import {
   candidateExplorerFilterSchema,
   type FetchJobPartState,
 } from "@repo/shared";
-import { buildSafePartSummary, toJobRow } from "./fetch-queue-admin";
+import { buildSafePartSummary, toJobRow } from "../queue/fetch-queue-admin";
 
 describe("Admin dashboard progressive fetch alignment", () => {
   test("buildSafePartSummary sorts by index and strips raw URLs, storage keys, and hashes", () => {

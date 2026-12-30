@@ -1,5 +1,4 @@
 import type {
-  AdminRole,
   FetchJobPartState,
   FetchQueueBulkRetryInput,
   FetchQueueBulkRetryResult,
@@ -22,17 +21,15 @@ import {
   or,
   schema,
   sql,
-} from "../lib/infra/db";
-import { getRuntimeSettings } from "../lib/settings/runtime-settings";
+} from "../../lib/infra/db";
+import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
+import { hostController } from "../worker/controller";
+import { wakeFetchWorker } from "../worker/runner";
 import { archiveFetchJobToDlq } from "./dead-letter-admin";
-import { hostController, wakeFetchWorker } from "./fetch-worker";
 
 const BULK_RETRY_CAP = 200;
 
-interface ActorInfo {
-  id: string;
-  role: AdminRole;
-}
+import type { ActorInfo } from "./types";
 
 export function buildSafePartSummary(
   partStates: Record<string, FetchJobPartState> | null | undefined,

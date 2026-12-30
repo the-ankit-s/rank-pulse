@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { runtimeSettingsUpdateSchema } from "@repo/shared";
 import { Hono } from "hono";
-import { sleepWithAbort } from "../../../../scripts/mock-ssc-server/server";
-import { createScopedRateLimiter } from "../middleware/rate-limit";
+import { sleepWithAbort } from "../../../../../scripts/mock-ssc-server/server";
+import { createScopedRateLimiter } from "../../middleware/rate-limit";
 import {
   classifyUpstreamFetchError,
   fetchResponseSheetSafely,
-} from "./fetcher";
-import { HostController } from "./host-controller";
+} from "../fetch/fetcher";
+import { HostController } from "../fetch/host-controller";
 
 describe("classifyUpstreamFetchError", () => {
   it("classifies TimeoutError, AbortError, and ofetch timeout messages as FETCH_TIMEOUT", () => {

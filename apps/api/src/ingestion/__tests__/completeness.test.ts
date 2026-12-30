@@ -3,7 +3,7 @@ import type { ParsedResponseSheet, ParserProfileConfig } from "@repo/shared";
 import {
   inspectRawHtmlIntegrity,
   validateFetchedSheetCompleteness,
-} from "./completeness";
+} from "../fetch/completeness";
 
 const profile: ParserProfileConfig = {
   schemaVersion: 1,

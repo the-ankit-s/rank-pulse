@@ -16,9 +16,9 @@ import { env } from "../../env";
 import {
   enqueueUrlFetchJob,
   getFetchJobStatus,
-} from "../../ingestion/fetch-worker";
-import { calculateGenericScore } from "../../ingestion/scoring";
-import { SsrfBlockedError, validateOutboundUrl } from "../../ingestion/ssrf";
+} from "../../ingestion/worker/enqueue-status";
+import { calculateGenericScore } from "../../ingestion/scoring/scoring";
+import { SsrfBlockedError, validateOutboundUrl } from "../../ingestion/fetch/ssrf";
 import { verifySubmissionOwnerToken } from "../../lib/security/candidate-key";
 import { sha256Hex } from "../../lib/storage/capture-storage";
 import { and, desc, eq, getDb, schema, sql } from "../../lib/infra/db";

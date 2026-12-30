@@ -13,12 +13,16 @@ import {
   listFetchQueueJobs,
   releaseStaleFetchJobLock,
   retryFetchQueueJob,
-} from "../../../ingestion/fetch-queue-admin";
+} from "../../../ingestion/queue/fetch-queue-admin";
 import {
   getAdminFetchQueueStatus,
+} from "../../../ingestion/worker/enqueue-status";
+import {
   hostController,
+} from "../../../ingestion/worker/controller";
+import {
   wakeFetchWorker,
-} from "../../../ingestion/fetch-worker";
+} from "../../../ingestion/worker/runner";
 import { getDb, schema } from "../../../lib/infra/db";
 import {
   type AuthVariables,

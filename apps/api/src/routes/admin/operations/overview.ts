@@ -1,6 +1,8 @@
 import { Hono } from "hono";
-import { getParseFailureWindowStats } from "../../../ingestion/failure-tracker";
-import { hostController } from "../../../ingestion/fetch-worker";
+import { getParseFailureWindowStats } from "../../../ingestion/scoring/failure-tracker";
+import {
+  hostController,
+} from "../../../ingestion/worker/controller";
 import { and, desc, eq, getDb, inArray, schema, sql } from "../../../lib/infra/db";
 import {
   type AuthVariables,

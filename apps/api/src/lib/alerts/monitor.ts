@@ -1,5 +1,5 @@
 import { env } from "../../env";
-import { purgeResolvedDeadLetterJobs } from "../../ingestion/dead-letter-admin";
+import { purgeResolvedDeadLetterJobs } from "../../ingestion/queue/dead-letter-admin";
 import { logger } from "../../logger";
 import { purgeExpiredIdempotencyKeys } from "../domain/idempotency";
 import { isShuttingDown } from "../infra/lifecycle";

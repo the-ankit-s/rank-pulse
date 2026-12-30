@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   formatAttemptLabel,
   getQueueErrorTip,
-} from "../../../web/src/components/admin/queue/queue-labels";
+} from "../../../../web/src/components/admin/queue/queue-labels";
 
 describe("queue-labels helpers", () => {
   it("formats round-1+ requeued attempts accurately instead of '1st try R1'", () => {

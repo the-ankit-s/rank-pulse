@@ -13,7 +13,7 @@ import {
 import {
   computeFinalKeyImpactPreview,
   runChunkedFinalKeyRescore,
-} from "../../ingestion/rescore";
+} from "../../ingestion/keys/rescore";
 import { and, desc, eq, getDb, schema } from "../../lib/infra/db";
 import { getRuntimeSettings } from "../../lib/settings/runtime-settings";
 import {

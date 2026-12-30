@@ -9,7 +9,7 @@ import {
   type QuarantineReason,
   subDecimal,
 } from "@repo/shared";
-import { execSafeRegex } from "../parser/selectors/safe-regex";
+import { execSafeRegex } from "../../parser/selectors/safe-regex";
 
 export interface QuarantineCheckInput {
   html: string;

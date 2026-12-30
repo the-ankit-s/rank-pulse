@@ -2,7 +2,12 @@ import { startStatsAggregator } from "./analytics/aggregator";
 import { app } from "./app";
 import { startExamDiscoveryScheduler } from "./discovery/scheduler";
 import { env } from "./env";
-import { hostController, startFetchWorker } from "./ingestion/fetch-worker";
+import {
+  hostController,
+} from "./ingestion/worker/controller";
+import {
+  startFetchWorker,
+} from "./ingestion/worker/runner";
 import { disconnectDb } from "./lib/infra/db";
 import { markShuttingDown } from "./lib/infra/lifecycle";
 import { disconnectRedis } from "./lib/infra/redis";
